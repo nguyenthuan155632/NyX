@@ -7,9 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::base64;
 use crate::clip;
-use crate::key::TermKey;
 use crate::limits::{MAX_LINE, MAX_OFFERS};
-use crate::look_hand::{LookButton, LookMods, LookPlace};
 use crate::picture::{Mime, Size};
 
 /// Something to look at, as a phone names it: one of those that
@@ -46,22 +44,9 @@ pub enum LookOffer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         url: Option<String>,
     },
-    /// With `acts` this phone can click and type in it now.
-    Window {
-        id: u64,
-        title: String,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        acts: bool,
-    },
-    /// `width` and `height` are in pixels, and `acts` is as for a window.
-    Screen {
-        id: u64,
-        name: String,
-        width: u32,
-        height: u32,
-        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-        acts: bool,
-    },
+    Window { id: u64, title: String },
+    /// `width` and `height` are in pixels.
+    Screen { id: u64, name: String, width: u32, height: u32 },
 }
 
 /// A picture of something at one moment.
@@ -81,34 +66,33 @@ pub struct Shot {
     pub of: Size,
 }
 
-/// What a phone does to what it looks at. Places and ways are parts of the shot: 1
-/// is all of its width, or of its height. A page takes a tap, a scroll, a text, a few
-/// of the keys and what is in [`LookNav`], each without anything held down. A window
-/// and a screen take all but that last one.
+/// What a phone does to a page. Places and ways are parts of the shot: 1 is all
+/// of its width, or of its height.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LookAct {
     /// A click, `x` from the left and `y` from the top, each from 0 to 1.
-    Tap { x: f64, y: f64, mods: LookMods },
+    Tap { x: f64, y: f64 },
     /// Scroll on by `dx` to the right and `dy` down, or back when they are less
     /// than 0. Each is at most [`MAX_SCROLL`](crate::limits::MAX_SCROLL).
     Scroll { dx: f64, dy: f64 },
     /// Text for what has the focus, at most
     /// [`MAX_TYPED`](crate::limits::MAX_TYPED) bytes.
     Text(String),
-    Key(LookKey, LookMods),
+    Key(LookKey),
     Nav(LookNav),
-    /// Click with a button, `count` times in a row, from 1 to 3.
-    Press { x: f64, y: f64, button: LookButton, count: u8, mods: LookMods },
-    /// Hold the left button down at `from` and let it go at `to`, `ms` milliseconds
-    /// later: at most [`MAX_DRAG`](crate::limits::MAX_DRAG).
-    Drag { from: LookPlace, to: LookPlace, ms: u32 },
-    /// Have the pointer there, with no button down.
-    Move { x: f64, y: f64 },
 }
 
-/// The same keys as those of a terminal. A page takes only `Enter`, `Backspace`,
-/// `Tab`, `Esc` and the arrows.
-pub type LookKey = TermKey;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LookKey {
+    Enter,
+    Backspace,
+    Tab,
+    Esc,
+    Up,
+    Down,
+    Left,
+    Right,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use nyx_remote::{LookAct, LookKey, LookMods};
+use nyx_remote::{LookAct, LookKey};
 
 use crate::pagescript::phone;
 use crate::webview::compare::Both;
@@ -62,7 +62,7 @@ fn does(rig: &mut dyn Both, act: LookAct) -> Result<(), String> {
 
 /// A tap at a point of the page, which is 1000 by 700.
 fn tap(rig: &mut dyn Both, x: f64, y: f64) -> Result<(), String> {
-    does(rig, LookAct::Tap { x: x / 1000.0, y: y / 700.0, mods: LookMods::NONE })
+    does(rig, LookAct::Tap { x: x / 1000.0, y: y / 700.0 })
 }
 
 fn text(rig: &mut dyn Both, what: &str) -> String {
@@ -92,7 +92,7 @@ fn taps(rig: &mut dyn Both) {
 fn types(rig: &mut dyn Both) {
     let _site = open(rig, "/form");
     let write = |rig: &mut dyn Both, words: &str| does(rig, LookAct::Text(words.into()));
-    let key = |rig: &mut dyn Both, key| does(rig, LookAct::Key(key, LookMods::NONE));
+    let key = |rig: &mut dyn Both, key| does(rig, LookAct::Key(key));
     assert!(write(rig, "x").unwrap_err().contains("tap one first"));
     // At its right end, where a real mouse puts the caret behind the text.
     tap(rig, 330.0, 55.0).unwrap();

@@ -83,7 +83,6 @@ fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiS
         find: None,
         workers: None,
         phone: None,
-        controlled: None,
         watermark: true,
         sidebar: None,
         git: None,

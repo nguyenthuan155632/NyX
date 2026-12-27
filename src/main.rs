@@ -402,8 +402,6 @@ struct ChromeKey {
     workers: Option<SwarmKey>,
     /// The panel that pairs a phone, while it is open.
     phone: Option<(remote::panel::Panel, remote::panel::Shown)>,
-    /// Who can control this Mac, for the badge.
-    controlled: Option<String>,
     watermark: bool,
     /// Search field: the searched pane's area, the displayed query, the count.
     find: Option<(Rect, String, String)>,

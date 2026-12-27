@@ -5,7 +5,6 @@
 use nyx_remote::{DeviceId, pairing_link};
 
 use super::*;
-use crate::remote::hands::ward;
 use crate::remote::panel::{self, Code, Deed, Panel, Sights};
 use crate::remote::qr::Qr;
 use crate::sidebar_menu::Mods;
@@ -22,9 +21,6 @@ impl App {
     pub(in crate::app) fn toggle_phone(&mut self, wid: WindowId) {
         if self.windows.get(&wid).is_some_and(|win| win.phone.open) {
             return self.close_phone(wid);
-        }
-        if self.is_by_a_phone(Instant::now()) {
-            return self.say(ward::NOT_NOW.into());
         }
         // One thing over the panes at a time.
         self.close_finder(wid);
@@ -119,15 +115,14 @@ impl App {
             let row = panel::phone(phone, now, offset);
             // While it looks at something the person at the Mac is to know.
             let seen = self.looked_at_by(&looks, phone.id).filter(|_| phone.connected);
-            let may = if self.remote.control.lets(phone.id) { " · may control this Mac" } else { "" };
-            panel::Phone { seen: seen.unwrap_or(row.seen) + may, ..row }
+            panel::Phone { seen: seen.unwrap_or(row.seen), ..row }
         };
         let mut devices = running.server.devices();
         // One that looks at something shows, however many there are.
         devices.sort_by_key(|phone| !looks.iter().any(|(who, _)| *who == phone.id));
         let phones = devices.iter().map(row).collect();
         let sights = self.sights();
-        Shown { status, code, paused, place: panel::place(hosts, port), phones, talk: None, sights, controls: self.remote.controls.clone(), said: self.remote.said.clone() }
+        Shown { status, code, paused, place: panel::place(hosts, port), phones, talk: None, sights, said: self.remote.said.clone() }
     }
 
     pub(super) fn panel_due(&mut self, now: Instant) -> Option<Instant> {
@@ -140,10 +135,6 @@ impl App {
     /// Unpairs a phone, which is cut off at once.
     pub(super) fn remove_phone(&mut self, id: DeviceId) -> Result<(), String> {
         let Some(running) = &self.remote.running else { return Err(instance::QUITTING.into()) };
-        // Before all else: it may have the mouse in its hand.
-        if self.remote.control.forget(id) {
-            eprintln!("nyx: phones may not control this Mac any more: the last one was removed");
-        }
         match running.server.remove(&id) {
             Ok(true) => Ok(()),
             Ok(false) => Err("this phone is not paired any more".into()),
@@ -153,7 +144,7 @@ impl App {
 
     fn sights(&self) -> Sights {
         let remote = &self.config.remote;
-        Sights { pages: remote.show_pages, screen: remote.show_screen, pictures: remote.take_pictures, control: self.remote.control.on() }
+        Sights { pages: remote.show_pages, screen: remote.show_screen, pictures: remote.take_pictures }
     }
 
     /// It holds from the next picture on, and after the next start.
@@ -161,10 +152,6 @@ impl App {
         self.config.remote.take_pictures = sights.pictures;
         self.config.remote.show_pages = sights.pages;
         self.config.remote.show_screen = sights.screen;
-        // A phone controls only what it sees.
-        if !sights.screen {
-            self.stop_control();
-        }
         if let Err(why) = config::save_shown(sights.pages, sights.screen, sights.pictures) {
             self.remote.said = Some(format!("This is so until NyX starts again: {why}"));
         }
@@ -172,10 +159,6 @@ impl App {
 
     /// Does `deed`, chosen in the panel of window `wid`.
     pub(in crate::app) fn phone_deed(&mut self, wid: WindowId, deed: Deed) {
-        if deed.is_for_the_mac() && self.is_by_a_phone(Instant::now()) {
-            self.remote.said = Some(ward::NOT_NOW.into());
-            return self.show_phones();
-        }
         let asks = match deed {
             Deed::Remove(id) => Some(id),
             _ => None,
@@ -208,7 +191,6 @@ impl App {
             Deed::Pages(pages) => self.let_phones(Sights { pages, ..self.sights() }),
             Deed::Screen(screen) => self.let_phones(Sights { screen, ..self.sights() }),
             Deed::Pictures(pictures) => self.let_phones(Sights { pictures, ..self.sights() }),
-            Deed::Control(on) => self.let_control(on),
             Deed::Remove(_) | Deed::Keep => {}
         }
         self.sync_pairing(Instant::now());

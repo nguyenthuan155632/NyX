@@ -22,7 +22,7 @@ pub const KEPT_IN: &str = "A pane that is kept on the Mac is in this window: pho
 pub const KEPT_ON: &str = "A pane that is kept on the Mac is open in NyX: phones do not see the screen meanwhile";
 pub const CODE_IN: &str = "The Phone panel shows a code that pairs a phone in this window: close it, and the window can be seen";
 pub const CODE_ON: &str = "The Phone panel of NyX shows a code that pairs a phone: close it, and the screen can be seen";
-pub const PAGE_TAKES: &str = "A page takes a tap, a scroll, text and a few keys from a phone, and nothing held down with them";
+pub const VIEW_ONLY: &str = "View only: a phone can do something only in a web page";
 pub const NOT_THERE: &str = "This is not open any more";
 
 /// A picture of a page, which the page is asked for; nothing comes when it is
@@ -38,13 +38,6 @@ pub enum Sight {
     Window { drawn: Readback, pages: Vec<(Rect, Coming)> },
     /// macOS is asked for it.
     Screen { id: u32, width: u32, height: u32 },
-}
-
-/// Where a phone does something to a window or a screen, and how.
-pub struct Reach {
-    pub steps: Vec<super::hands::Step>,
-    /// That of the phone, and that of what it does now.
-    pub permits: [super::control::Permit; 2],
 }
 
 /// How long a page may take for its picture.

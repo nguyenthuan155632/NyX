@@ -20,7 +20,6 @@
 
 mod album;
 mod changes;
-mod desk;
 mod helper;
 mod shell;
 mod sights;
@@ -526,7 +525,6 @@ fn main() -> io::Result<()> {
             Wake::Look => {
                 server.look_changed(LookTarget::pane(PAGE));
                 server.look_changed(LookTarget::window(1));
-                server.look_changed(LookTarget::screen(1));
             }
             Wake::Notice(Notice::Paired { device }) => println!("paired: {:?} as {}", device.name, device.id),
             Wake::Notice(Notice::CodeChanged) => show_code(&server, &hosts, &name),

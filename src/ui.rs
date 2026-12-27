@@ -8,7 +8,6 @@ use crate::commands::{chip_word, keys};
 use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
 pub mod git;
-mod controlled;
 mod menu;
 mod overlays;
 mod palette;
@@ -254,8 +253,6 @@ pub struct UiState<'a> {
     pub workers: Option<&'a WorkersView<'a>>,
     /// The panel that pairs a phone, while it is open.
     pub phone: Option<&'a (crate::remote::panel::Panel, crate::remote::panel::Shown)>,
-    /// Who can control this Mac now, in words, while a phone can.
-    pub controlled: Option<&'a str>,
     /// Show the NyX mark behind the panes.
     pub watermark: bool,
     /// The file tree on the left, when shown; the panes are beside it.

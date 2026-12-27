@@ -5,8 +5,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 /// A key, pressed by itself or with Ctrl, Alt or Shift. As JSON it is its name,
-/// such as `"PageUp"` or `"F5"`, or for a character that character. `"Space"` is read
-/// as the character that it is.
+/// such as `"PageUp"` or `"F5"`, or for a character that character.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub enum TermKey {
@@ -81,9 +80,6 @@ impl std::str::FromStr for TermKey {
         }
         if let Some((key, _)) = NAMED.iter().find(|(_, known)| *known == name) {
             return Ok(*key);
-        }
-        if name == "Space" {
-            return Ok(TermKey::Character(' '));
         }
         let function = (1..=12).map(TermKey::Function).find(|key| key.to_string() == name);
         function.ok_or_else(|| "there is no key with this name".into())

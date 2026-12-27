@@ -2,13 +2,12 @@
 
 use std::io::{self, Write};
 use std::net::TcpStream;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::peers::PeerId;
 use super::shared::Shared;
 use super::{pairing, session};
-use crate::look_hand::Pace;
 use crate::noise;
 use crate::preamble::{self, Purpose, Status, Unread};
 use crate::timed::{self, Timed};
@@ -19,12 +18,11 @@ pub(crate) struct Visit {
     pub shared: Arc<Shared>,
     pub id: PeerId,
     pub stream: Arc<TcpStream>,
-    pub pace: Mutex<Pace>,
 }
 
 impl Visit {
     pub(crate) fn new(shared: Arc<Shared>, id: PeerId, stream: Arc<TcpStream>) -> Self {
-        Self { shared, id, stream, pace: Mutex::default() }
+        Self { shared, id, stream }
     }
 
     /// Answer the preamble with no, and why.

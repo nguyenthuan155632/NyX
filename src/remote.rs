@@ -6,10 +6,8 @@
 pub mod address;
 pub mod asking;
 pub mod changes;
-pub mod control;
 pub mod facts;
 pub mod front;
-pub mod hands;
 pub mod host;
 pub mod keys;
 pub mod labels;
@@ -38,10 +36,6 @@ pub const STORE: &str = "paired.json";
 pub const ROUTE: &str = "remote-route";
 /// Is there once macOS was asked to let NyX record the screen.
 pub const ASKED: &str = "screen-asked";
-/// The same for clicking and typing outside of NyX.
-pub const ASKED_CONTROL: &str = "control-asked";
-/// Is there while a phone holds a button of the mouse down.
-pub const HELD: &str = "remote-held";
 
 /// What a pane keeps for the phones.
 #[derive(Debug, Default)]

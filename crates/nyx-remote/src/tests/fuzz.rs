@@ -75,8 +75,6 @@ const REQUESTS: &[&str] = &[
     r#"{"t":"look_scroll","id":1,"target":{"type":"pane","id":7},"dx":0,"dy":0.5}"#,
     r#"{"t":"look_key","id":1,"target":{"type":"window","id":1},"key":"Tab","mods":["cmd"]}"#,
     r#"{"t":"look_nav","id":1,"target":{"type":"pane","id":7},"do":"back"}"#,
-    r#"{"t":"look_press","id":1,"target":{"type":"window","id":1},"x":0.5,"y":0.5,"button":"right","count":2}"#,
-    r#"{"t":"look_drag","id":1,"target":{"type":"window","id":1},"from":{"x":0.2,"y":0.3},"to":{"x":0.6,"y":0.3},"ms":400}"#,
     r#"{"t":"notes_watch","id":1}"#,
     r#"{"t":"note_picture","id":1,"note":1,"max":800}"#,
     r#"{"t":"upload_begin","id":1,"kind":"file","name":"a.txt","size":3,"sha256":"00"}"#,

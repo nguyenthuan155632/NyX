@@ -49,7 +49,6 @@ pub(super) fn layout_under(p: &Panel, hover: Hit, pilot: Option<&PilotView>) -> 
         find: None,
         workers: None,
         phone: None,
-        controlled: None,
         watermark: false,
         sidebar: None,
         git: Some(&v),

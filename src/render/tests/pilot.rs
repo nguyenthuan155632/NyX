@@ -223,7 +223,6 @@ fn paint(
             find: None,
             workers: None,
             phone: None,
-            controlled: None,
             watermark: false,
             sidebar: None,
             git,

@@ -5,7 +5,6 @@ use std::time::Duration;
 use super::error::RequestError;
 use super::session::Session;
 use crate::look::{LookKey, LookNav, LookOffer, LookTarget, Shot};
-use crate::look_hand::{LookButton, LookMods, LookPlace};
 use crate::request::Request;
 
 /// Each of these waits for the reply, for `timeout` at most. When the Mac says
@@ -37,9 +36,9 @@ impl Session {
     }
 
     /// Click at `x` and `y` of the picture, each from 0 to 1. This and those
-    /// after it are for pages, and for a window or a screen whose offer has `acts`.
+    /// after it are for pages: the Mac refuses them for all else.
     pub fn look_tap(&self, target: LookTarget, x: f64, y: f64, timeout: Duration) -> Result<(), RequestError> {
-        self.tell(Request::LookTap { target, x, y, mods: LookMods::NONE }, timeout)
+        self.tell(Request::LookTap { target, x, y }, timeout)
     }
 
     /// Scroll on by parts of the picture, or back when they are less than 0.
@@ -52,29 +51,7 @@ impl Session {
     }
 
     pub fn look_key(&self, target: LookTarget, key: LookKey, timeout: Duration) -> Result<(), RequestError> {
-        self.tell(Request::LookKey { target, key, mods: LookMods::NONE }, timeout)
-    }
-
-    /// The same with something held down, such as ⌘. Not for a page, as are those
-    /// after it.
-    pub fn look_key_with(&self, target: LookTarget, key: LookKey, mods: LookMods, timeout: Duration) -> Result<(), RequestError> {
-        self.tell(Request::LookKey { target, key, mods }, timeout)
-    }
-
-    /// Click with a button, from 1 to 3 times in a row.
-    pub fn look_press(&self, target: LookTarget, at: LookPlace, button: LookButton, count: u8, mods: LookMods, timeout: Duration) -> Result<(), RequestError> {
-        self.tell(Request::LookPress { target, x: at.x, y: at.y, button, count, mods }, timeout)
-    }
-
-    /// Drag from one place to another. The reply comes when that is done.
-    pub fn look_drag(&self, target: LookTarget, from: LookPlace, to: LookPlace, time: Duration, timeout: Duration) -> Result<(), RequestError> {
-        let ms = time.as_millis().try_into().unwrap_or(u32::MAX);
-        self.tell(Request::LookDrag { target, from, to, ms }, timeout)
-    }
-
-    /// Have the pointer there.
-    pub fn look_move(&self, target: LookTarget, at: LookPlace, timeout: Duration) -> Result<(), RequestError> {
-        self.tell(Request::LookMove { target, x: at.x, y: at.y }, timeout)
+        self.tell(Request::LookKey { target, key }, timeout)
     }
 
     pub fn look_nav(&self, target: LookTarget, nav: LookNav, timeout: Duration) -> Result<(), RequestError> {

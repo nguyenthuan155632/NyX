@@ -295,7 +295,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         // Fn is held, and may be to talk; or the last words are to come. Or an
         // agent's pointer moves, or a page does not answer.
-        for at in [self.dictation_due(now), self.fn_due(now), self.voice_due(now), self.pilot_due(now), self.pages_due(now), self.remote_due(event_loop, now)].into_iter().flatten() {
+        for at in [self.dictation_due(now), self.fn_due(now), self.voice_due(now), self.pilot_due(now), self.pages_due(now), self.remote_due(now)].into_iter().flatten() {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         // Whatever moved the keys outside a window's own events (a pane

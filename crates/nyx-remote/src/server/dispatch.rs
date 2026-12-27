@@ -72,15 +72,6 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
         Request::FindingsUnwatch => looks::unwatch(visit, outbox, &Topic::Findings),
         Request::LookWatch { target, max, every } => return look::watch(visit, outbox, target, max, every),
         Request::LookUnwatch { target } => look::unwatch(visit, outbox, &target),
-        Request::LookTargets => look::targets(shared, device),
-        Request::LookTap { target, x, y, mods } => look::act(visit, device, target, LookAct::Tap { x, y, mods }),
-        Request::LookScroll { target, dx, dy } => look::act(visit, device, target, LookAct::Scroll { dx, dy }),
-        Request::LookText { target, text } => look::act(visit, device, target, LookAct::Text(text)),
-        Request::LookKey { target, key, mods } => look::act(visit, device, target, LookAct::Key(key, mods)),
-        Request::LookNav { target, nav } => look::act(visit, device, target, LookAct::Nav(nav)),
-        Request::LookPress { target, x, y, button, count, mods } => look::act(visit, device, target, LookAct::Press { x, y, button, count, mods }),
-        Request::LookDrag { target, from, to, ms } => look::act(visit, device, target, LookAct::Drag { from, to, ms }),
-        Request::LookMove { target, x, y } => look::act(visit, device, target, LookAct::Move { x, y }),
         Request::NotesWatch => return notes::watch(visit, outbox),
         Request::UploadBegin { kind, name, mime, size, sha256 } => uploads::begin(visit, &device, uploads::Plan { kind, name, mime, size, sha256 }),
         Request::UploadChunk { upload, seq, data } => shared.uploads.chunk(visit.id, &upload, seq, &data),
@@ -138,7 +129,13 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         Request::FindingsAskReview { pane, note } => findings::ask_review(shared, pane, note.as_deref()),
         Request::FindingsReviewAgain { finding } => findings::review_again(shared, &finding),
         Request::FindingsContinueReview { review } => findings::continue_review(shared, &review),
+        Request::LookTargets => look::targets(shared),
         Request::LookShot { target, max } => look::shot(shared, target, max),
+        Request::LookTap { target, x, y } => look::act(shared, target, LookAct::Tap { x, y }),
+        Request::LookScroll { target, dx, dy } => look::act(shared, target, LookAct::Scroll { dx, dy }),
+        Request::LookText { target, text } => look::act(shared, target, LookAct::Text(text)),
+        Request::LookKey { target, key } => look::act(shared, target, LookAct::Key(key)),
+        Request::LookNav { target, nav } => look::act(shared, target, LookAct::Nav(nav)),
         Request::NotePicture { note, max } => notes::picture(shared, note, max),
         Request::NotesClear => notes::clear(shared),
         // These are done above, for the phone that asks.
@@ -157,15 +154,6 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         | Request::FindingsUnwatch
         | Request::LookWatch { .. }
         | Request::LookUnwatch { .. }
-        | Request::LookTargets
-        | Request::LookTap { .. }
-        | Request::LookScroll { .. }
-        | Request::LookText { .. }
-        | Request::LookKey { .. }
-        | Request::LookNav { .. }
-        | Request::LookPress { .. }
-        | Request::LookDrag { .. }
-        | Request::LookMove { .. }
         | Request::NotesWatch
         | Request::UploadBegin { .. }
         | Request::UploadChunk { .. }

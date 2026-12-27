@@ -13,7 +13,7 @@ use super::*;
 use crate::pagescript::phone;
 use crate::remote::host::{Reply, SEEING, TYPING, too_late};
 use crate::agents::KEPT;
-use crate::remote::look::{CODE_IN, CODE_ON, Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PAGE_TAKES, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight};
+use crate::remote::look::{CODE_IN, CODE_ON, Coming, KEPT_IN, KEPT_ON, NOT_THERE, PAGES_OFF, PRIVATE, PRIVATE_IN, PRIVATE_ON, SCREEN_OFF, Sight, VIEW_ONLY};
 use crate::webview::browser::Taken;
 
 /// The tags of what is asked of a page for a phone start here, under those of
@@ -95,6 +95,13 @@ fn offer(id: u64, web: &Web, seen: bool) -> LookOffer {
     LookOffer::Pane { id, title: web.title(), kind: "web".into(), url }
 }
 
+/// Whether the Phone panel shows the `code` for another phone in one of `windows`, each
+/// with whether the panel is open there, or in `only` that one: whoever has one phone
+/// would have as many as they like.
+fn code_shows<W: PartialEq>(code: bool, mut windows: impl Iterator<Item = (W, bool)>, only: Option<W>) -> bool {
+    code && windows.any(|(window, open)| open && only.as_ref().is_none_or(|only| *only == window))
+}
+
 /// Refuses what shows `panes` when one of them is not for phones: its title at least
 /// would be seen. With what is said for a private page, and for a pane that is `kept`.
 fn all_seen<'a>(panes: impl Iterator<Item = &'a Pane>, kept: impl Fn(u64) -> bool, why: [&'static str; 2]) -> Result<(), &'static str> {
@@ -105,39 +112,35 @@ fn all_seen<'a>(panes: impl Iterator<Item = &'a Pane>, kept: impl Fn(u64) -> boo
     whys.next().map_or(Ok(()), Err)
 }
 
-/// The window with this number, if phones may see it.
-pub(super) fn allowed_window(app: &App, number: u64) -> Result<WindowId, &'static str> {
-    if !app.config.remote.show_pages {
-        return Err(PAGES_OFF);
-    }
-    let is = |win: &&Win| listed_number(&win.window).is_some_and(|of| of as u64 == number);
-    let wid = app.windows.values().find(is).ok_or(NOT_THERE)?.window.id();
-    if app.shows_code(|win| win.window.id() == wid) {
-        return Err(CODE_IN);
-    }
-    // Its title is in the tabs too, also while another tab shows.
-    all_seen(app.panes.values().filter(|pane| pane.window == wid), |id| app.agents.is_kept(id), [PRIVATE_IN, KEPT_IN])?;
-    Ok(wid)
-}
-
 impl App {
+    /// The window with this number, if phones may see it.
+    fn allowed_window(&self, number: u64) -> Result<WindowId, &'static str> {
+        if !self.config.remote.show_pages {
+            return Err(PAGES_OFF);
+        }
+        let is = |win: &&Win| listed_number(&win.window).is_some_and(|of| of as u64 == number);
+        let wid = self.windows.values().find(is).ok_or(NOT_THERE)?.window.id();
+        self.no_code(Some(wid), CODE_IN)?;
+        // Its title is in the tabs too, also while another tab shows.
+        all_seen(self.panes.values().filter(|pane| pane.window == wid), |id| self.agents.is_kept(id), [PRIVATE_IN, KEPT_IN])?;
+        Ok(wid)
+    }
+
     /// The screen with this number of macOS's, if phones may see it.
-    pub(super) fn allowed_screen(&self, event_loop: &ActiveEventLoop, id: u64) -> Result<MonitorHandle, &'static str> {
+    fn allowed_screen(&self, event_loop: &ActiveEventLoop, id: u64) -> Result<MonitorHandle, &'static str> {
         if !self.config.remote.show_screen {
             return Err(SCREEN_OFF);
         }
         let screen = event_loop.available_monitors().find(|screen| u64::from(screen.native_id()) == id).ok_or("This screen is not connected any more")?;
-        if self.shows_code(|_| true) {
-            return Err(CODE_ON);
-        }
+        self.no_code(None, CODE_ON)?;
         all_seen(self.panes.values(), |id| self.agents.is_kept(id), [PRIVATE_ON, KEPT_ON])?;
         Ok(screen)
     }
 
-    /// Whether the panel of one of these windows shows the code for another phone: whoever
-    /// has one phone would have as many as they like.
-    fn shows_code(&self, of: impl Fn(&Win) -> bool) -> bool {
-        self.remote.shown.code.is_some() && self.windows.values().any(|win| win.phone.open && of(win))
+    /// Refuses with `why` what the panel shows a code in.
+    fn no_code(&self, only: Option<WindowId>, why: &'static str) -> Result<(), &'static str> {
+        let windows = self.windows.values().map(|win| (win.window.id(), win.phone.open));
+        if code_shows(self.remote.shown.code.is_some(), windows, only) { Err(why) } else { Ok(()) }
     }
 
     /// Whether phones may still see `target`, of which a picture was just taken: that took
@@ -147,15 +150,15 @@ impl App {
             LookKind::Pane if !self.config.remote.show_pages => Err(PAGES_OFF),
             LookKind::Pane if self.agents.is_kept(target.id) => Err(KEPT),
             LookKind::Pane => page_of(&self.panes, target.id).map(drop),
-            LookKind::Window => allowed_window(self, target.id).map(drop),
+            LookKind::Window => self.allowed_window(target.id).map(drop),
             LookKind::Screen => self.allowed_screen(event_loop, target.id).map(drop),
         }
         .map_err(String::from)
     }
 
-    /// The pages, the windows and the screens, as `phone` may use them. A private page is
-    /// none of them, and neither is one that is kept on the Mac.
-    pub(super) fn look_offers(&self, event_loop: &ActiveEventLoop, phone: nyx_remote::DeviceId) -> Vec<LookOffer> {
+    /// The pages, the windows and the screens. A private page is none of them, and
+    /// neither is one that is kept on the Mac.
+    pub(super) fn look_offers(&self, event_loop: &ActiveEventLoop) -> Vec<LookOffer> {
         let mut windows: Vec<(i64, &Win)> = self.windows.values().filter_map(|win| Some((listed_number(&win.window)?, win))).collect();
         windows.sort_by_key(|(id, _)| *id);
         let panes = windows.iter().flat_map(|(_, win)| &win.tabs).flat_map(|tab| tab.tree.ids());
@@ -163,14 +166,11 @@ impl App {
         let mut offers: Vec<LookOffer> = panes.filter_map(|id| Some(offer(id, page_of(&self.panes, id).ok()?, self.config.remote.show_pages))).collect();
         offers.extend(windows.iter().map(|(id, win)| {
             let title = win.tabs.get(win.active).map(|tab| self.title_told(tab)).unwrap_or_default();
-            let acts = self.acts(phone, allowed_window(self, *id as u64).map(drop).map_err(String::from));
-            LookOffer::Window { id: *id as u64, title, acts }
+            LookOffer::Window { id: *id as u64, title }
         }));
         offers.extend(event_loop.available_monitors().enumerate().map(|(at, screen)| {
             let name = screen_name(&screen).unwrap_or_else(|| format!("Screen {}", at + 1));
-            let id = screen.native_id().into();
-            let acts = self.acts(phone, self.allowed_screen(event_loop, id).map(drop).map_err(String::from));
-            LookOffer::Screen { id, name, width: screen.size().width, height: screen.size().height, acts }
+            LookOffer::Screen { id: screen.native_id().into(), name, width: screen.size().width, height: screen.size().height }
         }));
         offers
     }
@@ -243,9 +243,8 @@ impl App {
     }
 
     fn window_for_phone(&mut self, number: u64) -> Result<Sight, String> {
-        let wid = allowed_window(self, number)?;
-        let win = self.windows.get(&wid).ok_or(NOT_THERE)?;
-        let shown: Vec<u64> = win.rects.iter().map(|(id, _)| *id).collect();
+        let wid = self.allowed_window(number)?;
+        let shown: Vec<u64> = self.windows.get(&wid).ok_or(NOT_THERE)?.rects.iter().map(|(id, _)| *id).collect();
         self.update_chrome(wid);
         let clear = self.theme.bg.map(|v| f32::from(v) / 255.0);
         let drawn = self.with_scene(wid, |surface, gpu, scene| {
@@ -282,6 +281,9 @@ impl App {
 
     fn act_in_page(&mut self, target: LookTarget, act: &LookAct, reply: &Reply) -> Result<(), String> {
         let id = target.id;
+        if target.kind != LookKind::Pane {
+            return Err(VIEW_ONLY.into());
+        }
         let there = self.page_for_phone(id);
         if let LookAct::Nav(nav) = act {
             // One that did not load can be loaded again.
@@ -306,7 +308,7 @@ impl App {
             return Ok(());
         }
         there?;
-        let script = phone::act(act).ok_or(PAGE_TAKES)?;
+        let script = phone::act(act).ok_or("a page does not do that")?;
         if !matches!(act, LookAct::Scroll { .. })
             && let Some(web) = self.web_mut(id)
         {
@@ -364,13 +366,6 @@ impl App {
         }
     }
 
-    /// A phone did something to `target`: whoever looks at it need not wait.
-    pub(super) fn looks_different(&self, target: LookTarget) {
-        if let Some(running) = &self.remote.running {
-            running.server.look_changed(target);
-        }
-    }
-
     /// What each phone looks at now, as the panel says it.
     pub(super) fn looked_at_by(&self, looks: &[(nyx_remote::DeviceId, LookTarget)], phone: nyx_remote::DeviceId) -> Option<String> {
         let named = |target: &LookTarget| match target.kind {
@@ -392,6 +387,15 @@ mod tests {
     use super::*;
     use crate::app::teardown_tests::Held;
     use browsing::Profile;
+
+    #[test]
+    fn a_picture_with_the_code_for_another_phone_is_not_taken() {
+        let windows = |open: bool| [(1, false), (2, open)].into_iter();
+        assert!(code_shows(true, windows(true), Some(2)) && code_shows(true, windows(true), None), "the window that has it, and every screen");
+        assert!(!code_shows(true, windows(true), Some(1)), "another window");
+        assert!(!code_shows(true, windows(false), None), "the panel is closed");
+        assert!(!code_shows(false, windows(true), None), "no code is good now");
+    }
 
     #[test]
     fn a_private_page_is_seen_by_no_phone_and_nothing_that_shows_it_is() {

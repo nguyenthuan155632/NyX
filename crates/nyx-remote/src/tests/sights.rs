@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use super::mac::{Fake, Folder, Hand, LONG, Mac, times};
 use crate::timing::Timing;
-use crate::{DeviceId, Event, Host, LookAct, LookOffer, LookTarget, Mime, Notice, Session, Shot, Size, Workspace, feature};
+use crate::{Event, Host, LookAct, LookOffer, LookTarget, Mime, Notice, Session, Shot, Size, Workspace, feature};
 
 /// The pane for which the made-up host panics.
 pub(super) const BROKEN: u64 = 13;
@@ -23,8 +23,6 @@ pub(super) struct Sights {
     /// Of what a shot was asked for, and with which longest side.
     pub shots: Mutex<Vec<(LookTarget, u32)>>,
     pub acts: Mutex<Vec<(LookTarget, LookAct)>>,
-    /// The phone that may do something to the windows and the screens.
-    pub lets: Mutex<Option<DeviceId>>,
     /// What a picture is scaled to. Without, it is left to the crate.
     pub scaled: Mutex<Option<Result<Shot, String>>>,
     /// How often a shot was asked for.
@@ -68,25 +66,6 @@ impl Host for Sights {
         let _hold = self.hold.lock();
         // Never taken at the same time as another.
         self.sight.lock().unwrap().clone().map(|shot| Shot { taken: shot.taken + self.looked() as u64, ..shot })
-    }
-
-    fn look_targets_for(&self, phone: DeviceId) -> Result<Vec<LookOffer>, String> {
-        let may = *self.lets.lock().unwrap() == Some(phone);
-        let mut offers = self.look_targets()?;
-        for offer in &mut offers {
-            if let LookOffer::Window { acts, .. } | LookOffer::Screen { acts, .. } = offer {
-                *acts = may;
-            }
-        }
-        Ok(offers)
-    }
-
-    fn look_act_by(&self, phone: DeviceId, target: LookTarget, act: LookAct) -> Result<(), String> {
-        if *self.lets.lock().unwrap() != Some(phone) {
-            return self.look_act(target, act);
-        }
-        self.acts.lock().unwrap().push((target, act));
-        Ok(())
     }
 
     fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
@@ -139,7 +118,6 @@ impl Gallery {
                 sight: Mutex::new(Ok(shot("one"))),
                 shots: Mutex::default(),
                 acts: Mutex::default(),
-                lets: Mutex::default(),
                 scaled: Mutex::default(),
                 looked: AtomicUsize::new(0),
                 hold: Mutex::default(),

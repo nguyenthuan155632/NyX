@@ -8,16 +8,14 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant, SystemTime};
 
 use nyx_remote::{
-    AgentAnswer, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, DeviceId, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
+    AgentAnswer, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
     Picture, Repo, Review, Shot, Size, StepDetail, TermGone,
     TermHistory, TermInput, TermScreen, Upload, Workspace, feature,
 };
 
 use super::asking::{self, Taker, Wait};
-use super::control::{self, Gate};
 use super::front::Look;
-use super::hands::turn::Hands;
-use super::look::{self, Reach, Sight};
+use super::look::{self, Sight};
 use super::prompts;
 use super::repos::{self, Repos};
 use super::reviews::{Checks, Known};
@@ -59,20 +57,13 @@ pub enum Event {
     /// The agents there are, those that have nothing to do first.
     Takers(SyncSender<Vec<Taker>>),
     /// What there is to look at.
-    Offers { phone: DeviceId, reply: SyncSender<Vec<LookOffer>> },
+    Offers(SyncSender<Vec<LookOffer>>),
     /// What a picture is made of.
     Look { target: LookTarget, asked: Instant, reply: SyncSender<Result<Sight, String>> },
     /// Whether it may still be seen, once the picture was taken.
     Seen { target: LookTarget, reply: Reply },
     /// The person does this in a page that they look at.
     Act { target: LookTarget, act: LookAct, asked: Instant, reply: Reply },
-    /// What `phone` does to a window or a screen; `None` while the window comes to
-    /// the front.
-    Reach { phone: DeviceId, target: LookTarget, act: LookAct, asked: Instant, reply: SyncSender<Result<Option<Reach>, String>> },
-    /// That was done to it, or as much as was let.
-    Reached(LookTarget),
-    /// The person stops the phones that control this Mac.
-    StopControl,
     Notice(Notice),
     /// Who has the terminals of the panes.
     Looked(Vec<Look>),
@@ -115,9 +106,6 @@ pub struct Link {
     pub checks: Checks,
     /// The pictures and files that phones sent.
     uploads: Uploads,
-    /// Which phones may control this Mac, and what does it for them.
-    gate: Gate,
-    hands: Hands,
 }
 
 /// How often it is seen whether the app is still there to answer.
@@ -127,12 +115,7 @@ impl Link {
     /// `send` gives an event to the thread of the windows, and says whether it
     /// is still there.
     pub fn new(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Self {
-        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), repos: Repos::default(), checks: Checks::default(), uploads: Uploads::default(), gate: Gate::default(), hands: Hands::default() }
-    }
-
-    /// With the phones that may control this Mac.
-    pub fn with_gate(self, gate: Gate) -> Self {
-        Self { gate, ..self }
+        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), repos: Repos::default(), checks: Checks::default(), uploads: Uploads::default() }
     }
 
     /// Nothing is answered any more: whoever waits hears so at once. Before the
@@ -180,27 +163,6 @@ impl Link {
         self.ask(SEEING, |reply| Event::Look { target, asked, reply })?
     }
 
-    /// Does `act` to a window or a screen, here, as it takes its time. A window that is
-    /// behind another one is brought to the front first. The app is asked only for a phone
-    /// that may, and only once nobody else has the hand: what it says is of this moment.
-    fn reach(&self, phone: DeviceId, target: LookTarget, act: &LookAct) -> Result<(), String> {
-        self.gate.may(phone)?;
-        let turn = self.hands.turn()?;
-        for _ in 0..COMES {
-            // It may have been stopped while this waited.
-            self.gate.may(phone)?;
-            let asked = Instant::now();
-            let reach = self.ask(instance::ANSWER_WAIT, |reply| Event::Reach { phone, target, act: act.clone(), asked, reply })??;
-            if let Some(Reach { steps, permits }) = reach {
-                let done = turn.take(&steps, &permits);
-                (self.send)(Event::Reached(target));
-                return done;
-            }
-            std::thread::sleep(COMING);
-        }
-        Err(control::COVERED.into())
-    }
-
     fn takes_pictures(&self) -> Result<(), String> {
         if self.ask(instance::ANSWER_WAIT, Event::Pictures)? { Ok(()) } else { Err(PICTURES_OFF.into()) }
     }
@@ -236,10 +198,6 @@ impl Link {
         self.ask(instance::ANSWER_WAIT, Event::Reviews)
     }
 }
-
-/// How often it is seen whether a window is in front by now, and how long after another.
-const COMES: usize = 20;
-const COMING: Duration = Duration::from_millis(50);
 
 const NOT_KEPT: &str = "NyX does not keep what a repair changed: the changes of the repository have it";
 const NO_NEW_AGENT: &str = "NyX cannot start an agent: choose one that runs";
@@ -476,8 +434,8 @@ impl Host for Link {
         self.to_reviewer(&known, review, |own| prompts::go_on(review, own))
     }
 
-    fn look_targets_for(&self, phone: DeviceId) -> Result<Vec<LookOffer>, String> {
-        self.ask(instance::ANSWER_WAIT, |reply| Event::Offers { phone, reply })
+    fn look_targets(&self) -> Result<Vec<LookOffer>, String> {
+        self.ask(instance::ANSWER_WAIT, Event::Offers)
     }
 
     fn look_shot(&self, target: LookTarget, max: u32) -> Result<Shot, String> {
@@ -490,10 +448,7 @@ impl Host for Link {
         self.ask(SEEING, |reply| Event::Seen { target, reply })?.map(|()| shot)
     }
 
-    fn look_act_by(&self, phone: DeviceId, target: LookTarget, act: LookAct) -> Result<(), String> {
-        if target.kind != LookKind::Pane {
-            return self.reach(phone, target, &act);
-        }
+    fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
         let asked = Instant::now();
         self.ask(TYPING, |reply| Event::Act { target, act, asked, reply })?
     }
@@ -513,75 +468,7 @@ impl Host for Link {
 mod tests {
     use std::sync::Arc;
 
-    use super::super::control::{Control, LATER, OFF, REMOVED, STOPPED};
-    use super::super::hands::Step;
-    use super::super::hands::turn::tests::{List, all, drag};
-    use super::super::tests::phone;
     use super::*;
-
-    /// A server whose app lets everything through that gets to it, with how often it was
-    /// asked, and the list of what is done.
-    fn reaching(control: &Control, rests: bool) -> (Arc<Link>, Arc<std::sync::atomic::AtomicUsize>, List) {
-        let (list, asked) = (List { rests, ..List::default() }, Arc::new(std::sync::atomic::AtomicUsize::new(0)));
-        let (gate, count) = (control.gate(), asked.clone());
-        let mut link = Link::new(move |event| {
-            if let Event::Reach { phone, act, reply, .. } = event {
-                count.fetch_add(1, Ordering::SeqCst);
-                let reach = gate.may(phone).map(|permit| Some(Reach { steps: all(&act), permits: [permit, Default::default()] }));
-                let _ = reply.try_send(reach.map_err(String::from));
-            }
-            true
-        });
-        link.hands = Hands::on(list.clone());
-        (Arc::new(link.with_gate(control.gate())), asked, list)
-    }
-
-    #[test]
-    fn a_phone_that_may_not_costs_the_app_nothing_and_does_nothing() {
-        let [one, late] = ["a1", "b2"].map(|id| phone(id, "").id);
-        let mut control = Control::default();
-        let (link, asked, list) = reaching(&control, false);
-        let does = |phone, act: LookAct| link.look_act_by(phone, LookTarget::screen(1), act);
-        assert_eq!(does(one, drag(0)), Err(OFF.into()));
-        control.turn_on([one]);
-        assert_eq!(does(late, LookAct::Text("rm".into())), Err(LATER.into()));
-        assert_eq!((asked.load(Ordering::SeqCst), list.steps().len()), (0, 0));
-        assert_eq!(does(one, drag(0)), Ok(()));
-        assert!(asked.load(Ordering::SeqCst) == 1 && matches!(list.steps().last(), Some(Step::Up { .. })));
-        let before = list.steps().len();
-        control.stop();
-        assert_eq!(does(one, drag(0)), Err(OFF.into()));
-        assert_eq!((asked.load(Ordering::SeqCst), list.steps().len()), (1, before));
-    }
-
-    /// One phone drags and another one waits for the hand: each is stopped or removed.
-    #[test]
-    fn what_is_under_way_ends_at_once_and_what_waits_is_never_done() {
-        let [one, two] = ["a1", "b2"].map(|id| phone(id, "").id);
-        for removed in [false, true] {
-            let mut control = Control::default();
-            control.turn_on([one, two]);
-            let (link, _, list) = reaching(&control, true);
-            let does = |phone| {
-                let link = link.clone();
-                std::thread::spawn(move || link.look_act_by(phone, LookTarget::screen(1), drag(5000)))
-            };
-            let first = does(one);
-            while list.steps().len() < 5 {
-                std::thread::yield_now();
-            }
-            let second = does(if removed { one } else { two });
-            std::thread::sleep(Duration::from_millis(50));
-            let stopped = Instant::now();
-            let _ = if removed { control.forget(one) } else { control.stop() };
-            assert_eq!(first.join().unwrap(), Err(if removed { REMOVED } else { STOPPED }.into()));
-            assert_eq!(second.join().unwrap(), Err(if removed { LATER } else { OFF }.into()));
-            assert!(stopped.elapsed() < Duration::from_millis(500));
-            let steps = list.steps();
-            assert_eq!(steps.iter().filter(|step| matches!(step, Step::Down { .. })).count(), 1, "the one that waited did nothing");
-            assert!(matches!(steps.last(), Some(Step::Up { .. })));
-        }
-    }
 
     #[test]
     fn what_the_app_answers_is_what_the_server_gets() {
