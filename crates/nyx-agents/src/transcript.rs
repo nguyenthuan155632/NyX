@@ -1,0 +1,144 @@
+//! The transcript an agent writes of its session, read as a conversation: what
+//! the person asked, what the agent said, and the steps it took.
+//!
+//! A transcript is a file of JSON lines that grows, and can be tens of
+//! megabytes of which a small part is conversation. A [`Tail`] follows it by
+//! its place in the file and never reads it whole; a [`Conversation`] turns the
+//! lines into [`Item`]s and keeps of each step where its result is, not the
+//! result: the diff or the output is read again when it is asked for
+//! ([`Conversation::detail`]).
+//!
+//! What is not conversation is left out: what the agent thinks, the lines it
+//! writes for itself, what a subagent does in a file of its own, pictures, and
+//! the whole of a file that was changed. Every text is cut to a length
+//! ([`limits`]) and says so where it was.
+
+use std::path::{Path, PathBuf};
+
+mod claude;
+mod codex;
+mod conversation;
+pub mod limits;
+mod result;
+mod tail;
+
+pub use conversation::{Conversation, Update};
+pub use tail::{Backward, Batch, Line, Tail, read_at};
+
+/// One piece of a conversation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Item {
+    /// What the person asked.
+    Prompt { id: String, text: String },
+    /// What the agent said, as Markdown.
+    Message { id: String, markdown: String },
+    Step(Step),
+}
+
+impl Item {
+    pub fn id(&self) -> &str {
+        match self {
+            Item::Prompt { id, .. } | Item::Message { id, .. } => id,
+            Item::Step(step) => &step.id,
+        }
+    }
+}
+
+/// Something the agent did with a tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Step {
+    /// The id of the tool call; of several files read in a row, that of the
+    /// first. It stays the same when the result comes.
+    pub id: String,
+    pub kind: StepKind,
+    /// As "Read 3 files", "Edited timeout.ts", "Ran pnpm test auth".
+    pub title: String,
+    /// What the agent said of it, or the files that were read.
+    pub note: Option<String>,
+    /// Lines added and removed by an edit.
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    /// How it came out, where that can be read off: `exit 1`, `25 passed`.
+    pub result: Option<String>,
+    pub failed: bool,
+    /// Its result is not there yet: it runs, or waits for the person.
+    pub pending: bool,
+    /// The last lines of what it printed.
+    pub excerpt: Option<String>,
+    /// Where its diff or output is in the transcript, when it has one.
+    pub detail_ref: Option<DetailRef>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepKind {
+    Read,
+    Edit,
+    Run,
+    Search,
+    Other,
+}
+
+/// A line of the transcript, by its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DetailRef {
+    pub offset: u64,
+    /// Its bytes, without the new line.
+    pub len: u64,
+}
+
+/// What a step did, in full as far as it is kept ([`limits`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepDetail {
+    /// The lines of a diff, each with ` `, `+` or `-` in front, and `@@` lines
+    /// between its parts.
+    Diff(Vec<String>),
+    Output(String),
+}
+
+/// Where Claude Code writes the transcript of session `session_id` that works
+/// in `cwd`: in `projects` of its directory `config` (`~/.claude`), in a folder
+/// named after `cwd` with every character that is no letter or digit turned
+/// into `-`. `None` for a name over 200 characters, which Claude Code cuts and
+/// ends with a hash. A hook says the path itself, and that is the one to use;
+/// this is for when no hook spoke.
+#[cfg(unix)]
+pub fn claude_transcript(config: &Path, cwd: &Path, session_id: &str) -> Option<PathBuf> {
+    let name: String = cwd.to_str()?.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let plain = !session_id.is_empty() && session_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    (name.len() <= 200 && plain).then(|| config.join("projects").join(name).join(format!("{session_id}.jsonl")))
+}
+
+/// What a line of a transcript says, before it is put in its place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Row {
+    Prompt { id: String, text: String },
+    Message { id: String, markdown: String },
+    /// A tool is called: a step that is pending. `file` is what it reads.
+    Call { step: Step, file: Option<String> },
+    /// How the call with this id came out.
+    Outcome { id: String, outcome: Outcome },
+    /// A step that is whole in one line.
+    Done { step: Step, file: Option<String>, detail: bool },
+}
+
+/// How a tool call came out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Outcome {
+    pub failed: bool,
+    pub result: Option<String>,
+    pub excerpt: Option<String>,
+    pub added: Option<u32>,
+    pub removed: Option<u32>,
+    /// A title that says more than the one of the call, as "Created notes.md".
+    pub title: Option<String>,
+    /// Its line has a diff or an output to show.
+    pub detail: bool,
+}
+
+/// A step of `kind` that is pending.
+pub(crate) fn step(id: &str, kind: StepKind, title: String) -> Step {
+    Step { id: id.to_string(), kind, title: crate::text::one_line(&title, limits::TITLE), note: None, added: None, removed: None, result: None, failed: false, pending: true, excerpt: None, detail_ref: None }
+}
+
+#[cfg(test)]
+mod tests;

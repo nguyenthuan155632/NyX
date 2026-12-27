@@ -1,0 +1,158 @@
+//! The lines Codex writes to the rollout of a session.
+//!
+//! The conversation is in its `event_msg` lines of type `item_completed`: what
+//! the person wrote, what the agent said, each command with its output and each
+//! change of files with its diff. A step is written once it is done, so none is
+//! ever pending here. Codex does not promise this format.
+
+use serde_json::Value;
+
+use super::result::{counted, diff, excerpt, of_command, output};
+use super::{Row, Step, StepDetail, StepKind, limits, step};
+use crate::text::{capped, file_name, one_line};
+
+/// The item in `line`, when it is one that was completed.
+fn item(line: &str) -> Option<Value> {
+    if !line.contains("item_completed") {
+        return None;
+    }
+    let mut top: Value = serde_json::from_str(line).ok()?;
+    let payload = top.get_mut("payload")?;
+    let completed = top_is(payload, "item_completed");
+    payload.get_mut("item").filter(|_| completed).map(Value::take).filter(Value::is_object)
+}
+
+fn top_is(payload: &Value, kind: &str) -> bool {
+    payload.get("type").and_then(Value::as_str) == Some(kind)
+}
+
+fn text_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
+}
+
+/// The texts of the parts of a message.
+fn words(item: &Value) -> String {
+    let parts = item.get("content").and_then(Value::as_array).into_iter().flatten();
+    parts.filter_map(|part| text_of(part, "text")).collect::<Vec<_>>().join("\n").trim().to_string()
+}
+
+/// What `line` adds to the conversation.
+pub(super) fn rows(line: &str) -> Vec<Row> {
+    let Some(item) = item(line) else {
+        return Vec::new();
+    };
+    let Some(id) = text_of(&item, "id") else {
+        return Vec::new();
+    };
+    let row = match text_of(&item, "type").unwrap_or_default() {
+        "UserMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|text| Row::Prompt { id: id.into(), text }),
+        "AgentMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|markdown| Row::Message { id: id.into(), markdown }),
+        "CommandExecution" => Some(command(id, &item)),
+        "FileChange" => Some(change(id, &item)),
+        "Extension" if text_of(&item, "kind") == Some("web.search") => {
+            let title = format!("Searched the web for {}", text_of(&item, "query").unwrap_or("something"));
+            Some(Row::Done { step: done(step(id, StepKind::Search, title)), file: None, detail: false })
+        }
+        "ImageView" => text_of(&item, "path").map(|path| Row::Done { step: done(step(id, StepKind::Read, format!("Read {}", file_name(path)))), file: Some(path.to_string()), detail: false }),
+        // What it thinks, and its own housekeeping.
+        _ => None,
+    };
+    row.into_iter().collect()
+}
+
+fn done(mut step: Step) -> Step {
+    step.pending = false;
+    step
+}
+
+/// The command as a person would type it: what the shell was given.
+fn typed(item: &Value) -> String {
+    let argv: Vec<&str> = item.get("command").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+    match argv.as_slice() {
+        [shell, flag, script] if flag.starts_with('-') && !shell.is_empty() => script.to_string(),
+        _ => argv.join(" "),
+    }
+}
+
+fn command(id: &str, item: &Value) -> Row {
+    let text = text_of(item, "aggregated_output").unwrap_or_default();
+    let exit = item.get("exit_code").and_then(Value::as_i64);
+    // What Codex made of the command: only reading, or only searching.
+    let parsed: Vec<&Value> = item.get("parsed_cmd").and_then(Value::as_array).into_iter().flatten().collect();
+    let all = |kind: &str| !parsed.is_empty() && parsed.iter().all(|part| text_of(part, "type") == Some(kind));
+    let read = parsed.first().and_then(|part| text_of(part, "path").or(text_of(part, "name"))).filter(|_| all("read") && parsed.len() == 1);
+    let failed = exit.is_some_and(|code| code != 0) || matches!(text_of(item, "status"), Some("failed" | "declined"));
+    if let Some(file) = read.filter(|_| !failed) {
+        return Row::Done { step: done(step(id, StepKind::Read, format!("Read {}", file_name(file)))), file: Some(file.to_string()), detail: false };
+    }
+    let (kind, title) = match parsed.first().and_then(|part| text_of(part, "query")).filter(|_| all("search")) {
+        Some(query) => (StepKind::Search, format!("Searched for {query}")),
+        None => (StepKind::Run, format!("Ran {}", one_line(typed(item).lines().next().unwrap_or_default(), 60))),
+    };
+    let mut step = done(step(id, kind, title));
+    step.failed = failed;
+    step.result = of_command(text, exit).map(|result| capped(&result, limits::NOTE));
+    step.excerpt = excerpt(text);
+    Row::Done { step, file: None, detail: !text.trim().is_empty() }
+}
+
+/// The files of a change with their diffs.
+fn changes(item: &Value) -> Vec<(&str, &Value)> {
+    item.get("changes").and_then(Value::as_object).into_iter().flatten().map(|(path, change)| (path.as_str(), change)).collect()
+}
+
+/// The lines of the diff of one file. A file that is new and has no diff is
+/// its content, added.
+fn lines_of(change: &Value) -> Vec<String> {
+    match (text_of(change, "unified_diff"), text_of(change, "content")) {
+        (Some(diff), _) => diff.lines().map(String::from).collect(),
+        (None, Some(content)) => content.lines().map(|line| format!("+{line}")).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn change(id: &str, item: &Value) -> Row {
+    let files = changes(item);
+    let title = match files.as_slice() {
+        [(path, change)] => {
+            let verb = match text_of(change, "type") {
+                Some("add") => "Created",
+                Some("delete") => "Deleted",
+                _ => "Edited",
+            };
+            format!("{verb} {}", file_name(path))
+        }
+        many => format!("Edited {} files", many.len()),
+    };
+    let mut step = done(step(id, StepKind::Edit, title));
+    let (mut added, mut removed, mut any) = (0, 0, false);
+    for (_, change) in &files {
+        let lines = lines_of(change);
+        let (a, r) = counted(lines.iter().map(String::as_str), true);
+        (added, removed, any) = (added + a, removed + r, any || !lines.is_empty());
+    }
+    (step.added, step.removed) = (Some(added), Some(removed));
+    step.note = (files.len() > 1).then(|| capped(&files.iter().map(|(path, _)| file_name(path)).collect::<Vec<_>>().join(", "), limits::NOTE));
+    step.failed = matches!(text_of(item, "status"), Some("failed" | "declined"));
+    Row::Done { step, file: None, detail: any }
+}
+
+/// The diff or the output in `line`, which has the item `id`.
+pub(super) fn detail(line: &str, id: &str) -> Option<StepDetail> {
+    let item = item(line).filter(|item| text_of(item, "id") == Some(id))?;
+    match text_of(&item, "type")? {
+        "CommandExecution" => text_of(&item, "aggregated_output").filter(|text| !text.trim().is_empty()).map(|text| StepDetail::Output(output(text))),
+        "FileChange" => {
+            let files = changes(&item);
+            let mut lines = Vec::new();
+            for (path, change) in &files {
+                if files.len() > 1 {
+                    lines.push(format!("# {path}"));
+                }
+                lines.extend(lines_of(change));
+            }
+            (!lines.is_empty()).then(|| StepDetail::Diff(diff(lines.iter().map(String::as_str))))
+        }
+        _ => None,
+    }
+}

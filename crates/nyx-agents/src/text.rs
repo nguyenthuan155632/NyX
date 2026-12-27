@@ -15,7 +15,6 @@ pub(crate) fn head(text: &str, most: usize) -> &str {
     &text[..end]
 }
 
-#[allow(dead_code)]
 /// The end of `text`, at most `most` bytes of it, cut between characters.
 pub(crate) fn tail(text: &str, most: usize) -> &str {
     if text.len() <= most {

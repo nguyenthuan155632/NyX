@@ -1,0 +1,280 @@
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use serde_json::json;
+
+use super::*;
+use crate::hook::Agent;
+use crate::text::CUT;
+
+const CLAUDE: &str = include_str!("../../tests/fixtures/transcripts/claude.jsonl");
+const CODEX: &str = include_str!("../../tests/fixtures/transcripts/codex.jsonl");
+
+/// A file of its own for a test, gone when the test is over.
+pub(crate) struct Temp(pub PathBuf);
+
+impl Temp {
+    pub fn new(name: &str, text: &str) -> Temp {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!("nyx-agents-{}-{}-{name}.jsonl", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        fs::write(&path, text).unwrap();
+        Temp(path)
+    }
+
+    pub fn append(&self, text: &str) {
+        OpenOptions::new().append(true).open(&self.0).unwrap().write_all(text.as_bytes()).unwrap();
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The conversation in the file, read in calls of the least size.
+fn read(agent: Agent, path: &Path) -> (Conversation, usize) {
+    let (mut tail, mut all, mut skipped) = (Tail::from_start(path), Conversation::new(agent), 0);
+    loop {
+        let batch = tail.poll(1).unwrap();
+        skipped += batch.skipped;
+        batch.lines.iter().for_each(|line| drop(all.feed(line)));
+        if !batch.more {
+            return (all, skipped);
+        }
+    }
+}
+
+/// Each item in a line: what it is, its id and what it says.
+fn told(items: &[Item]) -> Vec<String> {
+    let one = |item: &Item| match item {
+        Item::Prompt { id, text } => format!("prompt {id}: {text}"),
+        Item::Message { id, markdown } => format!("message {id}: {markdown}"),
+        Item::Step(step) => {
+            let mut line = format!("{:?} {}: {}", step.kind, step.id, step.title);
+            for (name, part) in [("note", &step.note), ("result", &step.result)] {
+                line += &part.as_ref().map(|part| format!(" | {name} {part}")).unwrap_or_default();
+            }
+            if let (Some(added), Some(removed)) = (step.added, step.removed) {
+                line += &format!(" | +{added} -{removed}");
+            }
+            for (flag, set) in [("failed", step.failed), ("pending", step.pending), ("detail", step.detail_ref.is_some())] {
+                line += &if set { format!(" | {flag}") } else { String::new() };
+            }
+            line
+        }
+    };
+    items.iter().map(one).collect()
+}
+
+fn step<'a>(all: &'a Conversation, id: &str) -> &'a Step {
+    all.items().iter().find_map(|item| if let Item::Step(step) = item { Some(step).filter(|step| step.id == id) } else { None }).expect("the step")
+}
+
+#[test]
+fn a_transcript_of_claude_is_read_as_a_conversation() {
+    let file = Temp::new("claude", CLAUDE);
+    let (all, skipped) = read(Agent::Claude, &file.0);
+    assert_eq!(skipped, 1, "the line that is too long");
+    assert_eq!(
+        told(all.items()),
+        [
+            "prompt u1: The auth tests time out. Find out why and fix it.",
+            "message u3: I'll read the auth code first.",
+            "Read toolu_r0: Read 3 files | note timeout.ts, session.ts, auth.test.ts",
+            "message u10: The timeout is **50 ms**, which is shorter than the slowest login. I'll raise it.",
+            "Edit toolu_e1: Edited timeout.ts | +2 -1 | detail",
+            "Run toolu_b1: Ran pnpm test auth | note Run the auth tests | result 25 passed | detail",
+            "Run toolu_b2: Ran pnpm lint --max-warnings 0 | note Lint the project | result exit 1 | failed | detail",
+            "Other toolu_q1: Asked: The linter forbids 5_000. What should I do? | result Write 5000",
+            "Read toolu_i1: Read login.png",
+            "Edit toolu_w1: Created timeouts.md | +3 -0 | detail",
+            "Search toolu_g1: Searched for TIMEOUT_MS",
+            "prompt u30: Now build it.",
+            "Run toolu_p1: Ran pnpm build | note Build the project | pending",
+        ]
+    );
+    assert_eq!(step(&all, "toolu_b1").excerpt.as_deref(), Some("> shop@1.0.0 test\n> vitest run auth\n\n ✓ test/auth.test.ts (25 tests) 412ms\n\n Test Files  1 passed (1)\n      Tests  25 passed (25)\n   Duration  1.02s"));
+    assert!(step(&all, "toolu_b2").excerpt.as_deref().is_some_and(|end| end.ends_with("✖ 1 problem (1 error, 0 warnings)")));
+    // Neither a picture nor the whole of a file that was changed is kept.
+    let kept = format!("{all:?}");
+    assert!(!kept.contains("iVBOR") && !kept.contains("filler line") && !kept.contains("TIMEOUT_MS = 50"), "only places are kept of results");
+}
+
+#[test]
+fn the_detail_of_a_step_is_read_when_it_is_asked_for() {
+    let file = Temp::new("detail", CLAUDE);
+    let (all, _) = read(Agent::Claude, &file.0);
+    let detail = |id: &str| all.detail(&file.0, id).unwrap();
+    let diff = ["@@ -1,3 +1,4 @@", " import { now } from './clock';", " ", "-export const TIMEOUT_MS = 50;", "+// Long enough for the slowest login.", "+export const TIMEOUT_MS = 5_000;"];
+    assert_eq!(detail("toolu_e1"), Some(StepDetail::Diff(diff.map(String::from).to_vec())));
+    assert_eq!(detail("toolu_w1"), Some(StepDetail::Diff(["+# Timeouts", "+", "+Login waits five seconds."].map(String::from).to_vec())));
+    assert!(matches!(detail("toolu_b1"), Some(StepDetail::Output(text)) if text.contains("Tests  25 passed (25)")));
+    assert!(matches!(detail("toolu_b2"), Some(StepDetail::Output(text)) if text.starts_with("Exit code 1\n")));
+    for none in ["toolu_r0", "toolu_r1", "toolu_i1", "toolu_q1", "toolu_g1", "toolu_p1", "u1", "nothing"] {
+        assert_eq!(detail(none), None, "{none}");
+    }
+    // The line of another call is no detail of this one.
+    let other = read_at(&file.0, all.place("toolu_b1").unwrap()).unwrap();
+    assert_eq!(all.detail_in("toolu_e1", &other), None);
+    assert_eq!(all.detail_in("toolu_e1", "not a line"), None);
+}
+
+#[test]
+fn a_step_is_pending_until_its_result_changes_it() {
+    let lines: Vec<&str> = CLAUDE.lines().collect();
+    let mut all = Conversation::new(Agent::Claude);
+    let feed = |all: &mut Conversation, text: &str| all.feed(&Line { offset: 0, text: text.to_string() });
+    let at = |needle: &str| *lines.iter().find(|line| line.contains(needle)).expect("in the fixture");
+    assert_eq!(feed(&mut all, at("\"name\":\"Bash\",\"input\":{\"command\":\"pnpm test auth\"")), [Update::Added(0)]);
+    assert!(step(&all, "toolu_b1").pending && step(&all, "toolu_b1").result.is_none());
+    // The same line again changes nothing.
+    assert_eq!(feed(&mut all, at("\"name\":\"Bash\",\"input\":{\"command\":\"pnpm test auth\"")), [Update::Changed(0)]);
+    assert_eq!(all.items().len(), 1);
+    assert_eq!(feed(&mut all, at("\"tool_use_id\":\"toolu_b1\"")), [Update::Changed(0)]);
+    assert_eq!((step(&all, "toolu_b1").pending, step(&all, "toolu_b1").result.as_deref()), (false, Some("25 passed")));
+    // Files read one after another are one step, pending while one of them is.
+    for (i, updates) in [[Update::Added(1)], [Update::Changed(1)], [Update::Changed(1)]].iter().enumerate() {
+        assert_eq!(&feed(&mut all, at(&format!("\"id\":\"toolu_r{i}\"")))[..], updates);
+    }
+    assert_eq!(told(&all.items()[1..]), ["Read toolu_r0: Read 3 files | note timeout.ts, session.ts, auth.test.ts | pending"]);
+    feed(&mut all, at("\"tool_use_id\":\"toolu_r0\""));
+    feed(&mut all, at("\"tool_use_id\":\"toolu_r2\""));
+    assert!(step(&all, "toolu_r0").pending);
+    assert_eq!(feed(&mut all, at("\"tool_use_id\":\"toolu_r1\"")), [Update::Changed(1)]);
+    assert!(!step(&all, "toolu_r0").pending);
+    // What was said in between starts another step.
+    feed(&mut all, at("I'll read the auth code first."));
+    assert_eq!(feed(&mut all, at("\"id\":\"toolu_i1\"")), [Update::Added(3)]);
+}
+
+#[test]
+fn older_lines_are_put_in_front_page_by_page() {
+    let file = Temp::new("pages", CLAUDE);
+    let (whole, _) = read(Agent::Claude, &file.0);
+    // From every line on: what follows it first, then what lies before.
+    let starts: Vec<usize> = CLAUDE.match_indices('\n').map(|(at, _)| at + 1).collect();
+    for start in starts {
+        let mut all = Conversation::new(Agent::Claude);
+        let mut later = Backward::new(&file.0, CLAUDE.len() as u64);
+        let mut pages = Vec::new();
+        while !later.done() {
+            pages.push(later.page(1 << 24).unwrap());
+        }
+        let lines: Vec<Line> = pages.into_iter().flatten().collect();
+        lines.iter().filter(|line| line.offset >= start as u64 && line.text.len() < 4096).for_each(|line| drop(all.feed(line)));
+        let mut back = Backward::new(&file.0, start as u64);
+        while !back.done() {
+            all.prepend(&back.page(1).unwrap());
+        }
+        assert_eq!(told(all.items()), told(whole.items()), "from {start}");
+        for id in ["toolu_e1", "toolu_b1", "toolu_b2", "toolu_w1", "toolu_r1"] {
+            assert_eq!(all.detail(&file.0, id).unwrap(), whole.detail(&file.0, id).unwrap(), "{id} from {start}");
+        }
+    }
+}
+
+#[test]
+fn a_tail_from_the_end_shows_what_comes_and_then_what_was() {
+    let cut = CLAUDE.find("{\"parentUuid\":\"u29\"").expect("the last prompt of the fixture");
+    let file = Temp::new("live", &CLAUDE[..cut]);
+    let mut tail = Tail::from_end(&file.0).unwrap();
+    let mut all = Conversation::new(Agent::Claude);
+    assert!(tail.poll(1 << 20).unwrap().lines.is_empty());
+    file.append(&CLAUDE[cut..]);
+    tail.poll(1 << 20).unwrap().lines.iter().for_each(|line| drop(all.feed(line)));
+    assert_eq!(told(all.items()), ["prompt u30: Now build it.", "Run toolu_p1: Ran pnpm build | note Build the project | pending"]);
+    // The half of a line at its end is given once it is whole.
+    file.append("xt\",\"text\":\"Built.\"}]}}\n");
+    tail.poll(1 << 20).unwrap().lines.iter().for_each(|line| drop(all.feed(line)));
+    assert_eq!(told(all.items()).last().map(String::as_str), Some("message u32: Built."));
+    let mut back = tail.backward();
+    all.prepend(&back.page(8 * 1024).unwrap());
+    assert!(!back.done() && all.items().len() > 3 && matches!(&all.items()[all.items().len() - 3], Item::Prompt { .. }));
+    all.keep_last(2);
+    assert_eq!(told(all.items()), ["Run toolu_p1: Ran pnpm build | note Build the project | pending", "message u32: Built."]);
+    assert_eq!(all.feed(&Line { offset: 0, text: json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "toolu_p1", "content": "ok" }] }, "toolUseResult": { "stdout": "ok", "stderr": "" } }).to_string() }), [Update::Changed(0)]);
+    all.clear();
+    assert!(all.items().is_empty() && all.place("toolu_p1").is_none());
+}
+
+#[test]
+fn a_rollout_of_codex_is_read_as_a_conversation() {
+    let file = Temp::new("codex", CODEX);
+    let (all, _) = read(Agent::Codex, &file.0);
+    assert_eq!(
+        told(all.items()),
+        [
+            "prompt i1: The auth tests time out. Find out why and fix it.",
+            "message i3: I'll look at the timeout first.",
+            "Read i4: Read 2 files | note timeout.ts, session.ts",
+            "Edit i6: Edited timeout.ts | +2 -1 | detail",
+            "Run i7: Ran cargo test -p auth | result 25 passed | detail",
+            "Run i8: Ran pnpm lint | result exit 1 | failed | detail",
+            "Edit i9: Edited 2 files | note timeouts.md, README.md | +4 -0 | detail",
+            "Search i10: Searched the web for vitest fake timers",
+            "Read i11: Read login.png",
+            "Search i12: Searched for TIMEOUT_MS | result exit 0 | detail",
+            "message i13: The timeout was 50 ms. It is 5 seconds now, and the tests pass.",
+        ]
+    );
+    let detail = |id: &str| all.detail(&file.0, id).unwrap();
+    assert!(matches!(detail("i6"), Some(StepDetail::Diff(lines)) if lines.len() == 8 && lines[0] == "--- a/src/auth/timeout.ts" && lines[7] == "+export const TIMEOUT_MS = 5000;"));
+    let both = ["# /Users/sam/work/shop/docs/timeouts.md", "+# Timeouts", "+", "+Login waits five seconds.", "# /Users/sam/work/shop/README.md", "@@ -1 +1,2 @@", " # Shop", "+See docs/timeouts.md."];
+    assert_eq!(detail("i9"), Some(StepDetail::Diff(both.map(String::from).to_vec())));
+    assert!(matches!(detail("i8"), Some(StepDetail::Output(text)) if text.contains("Unexpected numeric separator")));
+    assert_eq!((detail("i4"), detail("i5"), detail("i10"), detail("i1")), (None, None, None, None));
+    assert!(step(&all, "i7").excerpt.as_deref().is_some_and(|end| end.lines().count() == limits::EXCERPT_LINES && end.ends_with("finished in 0.41s")));
+}
+
+#[test]
+fn every_text_is_cut_to_a_length() {
+    let mut all = Conversation::new(Agent::Claude);
+    let feed = |all: &mut Conversation, value: serde_json::Value| all.feed(&Line { offset: 0, text: value.to_string() });
+    let long = "word ".repeat(40_000);
+    feed(&mut all, json!({ "type": "user", "uuid": "p", "message": { "content": long } }));
+    feed(&mut all, json!({ "type": "assistant", "uuid": "m", "message": { "content": [{ "type": "text", "text": long }, { "type": "tool_use", "id": "t", "name": "Bash", "input": { "command": long, "description": long } }] } }));
+    let result = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "t", "content": long }] }, "toolUseResult": { "stdout": long, "stderr": long } }).to_string();
+    feed(&mut all, serde_json::from_str(&result).unwrap());
+    let [Item::Prompt { text, .. }, Item::Message { markdown, .. }, Item::Step(step)] = all.items() else { panic!("three items") };
+    for (text, most) in [(text, limits::TEXT), (markdown, limits::TEXT), (step.note.as_ref().unwrap(), limits::NOTE)] {
+        assert!(text.len() <= most + CUT.len() && text.ends_with(CUT));
+    }
+    assert!(step.title.chars().count() <= limits::TITLE && step.excerpt.as_ref().is_some_and(|end| end.len() <= limits::EXCERPT));
+    let Some(StepDetail::Output(output)) = all.detail_in("t", &result) else { panic!("an output") };
+    assert!(output.len() <= limits::OUTPUT + CUT.len() + 2 && output.contains(CUT));
+
+    let lines: Vec<String> = (0..5_000).map(|i| format!("+line {i}")).collect();
+    let edit = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "e", "content": "ok" }] }, "toolUseResult": { "filePath": "/a/b.rs", "originalFile": long, "structuredPatch": [{ "oldStart": 1, "oldLines": 0, "newStart": 1, "newLines": 5000, "lines": lines }] } }).to_string();
+    feed(&mut all, json!({ "type": "assistant", "uuid": "n", "message": { "content": [{ "type": "tool_use", "id": "e", "name": "Edit", "input": { "file_path": "/a/b.rs" } }] } }));
+    feed(&mut all, serde_json::from_str(&edit).unwrap());
+    assert_eq!(told(&all.items()[3..]), ["Edit e: Edited b.rs | +5000 -0 | detail"]);
+    let Some(StepDetail::Diff(diff)) = all.detail_in("e", &edit) else { panic!("a diff") };
+    assert_eq!((diff.len(), diff.last().map(String::as_str)), (limits::DIFF_LINES + 1, Some(CUT)));
+}
+
+#[test]
+fn lines_that_are_no_conversation_change_nothing() {
+    for agent in [Agent::Claude, Agent::Codex] {
+        let mut all = Conversation::new(agent);
+        for odd in ["", "{", "[]", "null", "\"user\"", "{\"type\":\"user\"}", "{\"type\":\"user\",\"message\":7}", "{\"type\":\"assistant\",\"message\":{\"content\":[7,{},{\"type\":\"tool_use\"},{\"type\":\"text\"}]}}", "{\"type\":\"user\",\"message\":{\"content\":[{\"type\":\"tool_result\"}]},\"toolUseResult\":7}", "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\"}}", "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"CommandExecution\"}}}", "{\"payload\":{\"type\":\"item_completed\",\"item\":7}}"] {
+            assert!(all.feed(&Line { offset: 0, text: odd.to_string() }).is_empty(), "{odd}");
+        }
+        assert!(all.items().is_empty());
+    }
+    // A result whose call was never seen is no step.
+    let mut all = Conversation::new(Agent::Claude);
+    let lost = CLAUDE.lines().find(|line| line.contains("\"tool_use_id\":\"toolu_b1\"")).unwrap();
+    assert!(all.feed(&Line { offset: 0, text: lost.to_string() }).is_empty() && all.items().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_transcript_of_claude_is_found_by_its_folder_and_session() {
+    let config = Path::new("/Users/sam/.claude");
+    assert_eq!(claude_transcript(config, Path::new("/Users/sam/work/my_shop.v2"), "85e208aa-1068"), Some(PathBuf::from("/Users/sam/.claude/projects/-Users-sam-work-my-shop-v2/85e208aa-1068.jsonl")));
+    assert_eq!(claude_transcript(config, Path::new("/Users/sam/work"), "../x"), None);
+    assert_eq!(claude_transcript(config, Path::new("/Users/sam/work"), ""), None);
+    assert_eq!(claude_transcript(config, Path::new(&format!("/{}", "long/".repeat(50))), "s"), None);
+}

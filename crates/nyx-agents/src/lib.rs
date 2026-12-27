@@ -19,6 +19,7 @@ pub mod answer;
 pub mod hook;
 pub mod state;
 mod text;
+pub mod transcript;
 
 pub use answer::{Decision, Refused, is_current};
 pub use hook::{Agent, HookEvent, Kind};

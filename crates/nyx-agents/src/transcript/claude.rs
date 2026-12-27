@@ -1,0 +1,201 @@
+//! The lines Claude Code writes to the transcript of a session.
+//!
+//! Most of them are its own bookkeeping. Conversation is in the lines of type
+//! `user` and `assistant`: a prompt is a `user` line whose content is a text,
+//! each `text` and `tool_use` of the agent is a line of its own, and the result
+//! of a tool is a `user` line with a `tool_result`, beside which `toolUseResult`
+//! has it in a form to read.
+
+use serde_json::{Map, Value};
+
+use super::result::{counted, diff, excerpt, of_command, output};
+use super::{Outcome, Row, StepDetail, StepKind, limits, step};
+use crate::text::{capped, file_name, one_line};
+
+/// What a `user` line starts with when Claude Code wrote it, not the person.
+const NOT_TYPED: [&str; 8] = ["<command-name>", "<command-message>", "<local-command-", "<system-reminder>", "<task-notification>", "<bash-", "[Request interrupted", "Caveat: "];
+
+/// What `line` adds to the conversation.
+pub(super) fn rows(line: &str) -> Vec<Row> {
+    // Before it is parsed: most lines are neither, and some are long.
+    if !line.contains("\"user\"") && !line.contains("\"assistant\"") {
+        return Vec::new();
+    }
+    let Ok(Value::Object(top)) = serde_json::from_str::<Value>(line) else {
+        return Vec::new();
+    };
+    let flag = |key: &str| top.get(key).and_then(Value::as_bool).unwrap_or(false);
+    if flag("isSidechain") || flag("isMeta") {
+        return Vec::new();
+    }
+    let id = top.get("uuid").and_then(Value::as_str).unwrap_or_default();
+    let content = top.get("message").and_then(|message| message.get("content"));
+    match (top.get("type").and_then(Value::as_str), content) {
+        (Some("user"), Some(Value::String(text))) => prompt(id, text).into_iter().collect(),
+        (Some("user"), Some(Value::Array(blocks))) => of_user(id, blocks, &top),
+        (Some("assistant"), Some(Value::Array(blocks))) => of_assistant(id, blocks),
+        _ => Vec::new(),
+    }
+}
+
+fn prompt(id: &str, text: &str) -> Option<Row> {
+    let text = text.trim();
+    let typed = !text.is_empty() && !NOT_TYPED.iter().any(|start| text.starts_with(start));
+    typed.then(|| Row::Prompt { id: id.to_string(), text: text.to_string() })
+}
+
+fn kind_of(block: &Value) -> Option<&str> {
+    block.get("type").and_then(Value::as_str)
+}
+
+fn text_of<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
+}
+
+fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>) -> Vec<Row> {
+    let results: Vec<&Value> = blocks.iter().filter(|block| kind_of(block) == Some("tool_result")).collect();
+    if results.is_empty() {
+        // A prompt with a picture: its words.
+        let words: Vec<&str> = blocks.iter().filter(|block| kind_of(block) == Some("text")).filter_map(|block| text_of(block, "text")).collect();
+        return prompt(id, &words.join("\n")).into_iter().collect();
+    }
+    // What is beside the results is of the only one, when there is one.
+    let beside = top.get("toolUseResult").filter(|_| results.len() == 1);
+    let row = |block: &&Value| Some(Row::Outcome { id: text_of(block, "tool_use_id")?.to_string(), outcome: outcome(block, beside) });
+    results.iter().filter_map(row).collect()
+}
+
+fn of_assistant(id: &str, blocks: &[Value]) -> Vec<Row> {
+    let row = |(i, block): (usize, &Value)| match kind_of(block)? {
+        "text" => {
+            let markdown = text_of(block, "text")?.trim();
+            let id = if i == 0 { id.to_string() } else { format!("{id}#{i}") };
+            (!markdown.is_empty()).then(|| Row::Message { id, markdown: markdown.to_string() })
+        }
+        "tool_use" => call(text_of(block, "id")?, text_of(block, "name").unwrap_or_default(), block.get("input").unwrap_or(&Value::Null)),
+        // What it thinks is not said to the person.
+        _ => None,
+    };
+    blocks.iter().enumerate().filter_map(row).collect()
+}
+
+/// The step that a call of `tool` with `input` starts.
+fn call(id: &str, tool: &str, input: &Value) -> Option<Row> {
+    let field = |key: &str| text_of(input, key);
+    let file = field("file_path").or(field("notebook_path"));
+    let named = |verb: &str| format!("{verb} {}", file.map_or("a file", file_name));
+    let (kind, title) = match tool {
+        "Bash" | "PowerShell" => (StepKind::Run, format!("Ran {}", one_line(field("command").unwrap_or_default().lines().next().unwrap_or_default(), 60))),
+        "Read" => (StepKind::Read, named("Read")),
+        "Edit" | "MultiEdit" | "NotebookEdit" => (StepKind::Edit, named("Edited")),
+        "Write" => (StepKind::Edit, named("Wrote")),
+        "Grep" | "Glob" | "WebSearch" | "ToolSearch" => (StepKind::Search, format!("Searched for {}", field("pattern").or(field("query")).unwrap_or("something"))),
+        "AskUserQuestion" => {
+            let question = input.get("questions").and_then(|q| q.get(0)).and_then(|q| text_of(q, "question"));
+            (StepKind::Other, format!("Asked: {}", question.unwrap_or("a question")))
+        }
+        "Agent" | "Task" => (StepKind::Other, format!("Agent: {}", field("description").unwrap_or("a task"))),
+        "" => (StepKind::Other, "Used a tool".to_string()),
+        _ => (StepKind::Other, format!("Used {tool}")),
+    };
+    let mut step = step(id, kind, title);
+    let said = !matches!(tool, "Agent" | "Task");
+    step.note = field("description").filter(|_| said).map(|note| capped(note, limits::NOTE));
+    Some(Row::Call { step, file: file.filter(|_| kind == StepKind::Read).map(String::from) })
+}
+
+/// The text of a `tool_result`, without its pictures.
+fn said(block: &Value) -> String {
+    match block.get("content") {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Array(parts)) => parts.iter().filter(|part| kind_of(part) == Some("text")).filter_map(|part| text_of(part, "text")).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// What a command printed: what it wrote to both of its outputs.
+fn printed(beside: &Value) -> Option<String> {
+    let out = beside.get("stdout")?.as_str()?;
+    let err = text_of(beside, "stderr");
+    Some(match err {
+        Some(err) if out.is_empty() => err.to_string(),
+        Some(err) => format!("{}\n{err}", out.trim_end_matches('\n')),
+        None => out.to_string(),
+    })
+}
+
+/// The lines of a patch as Claude Code keeps it: parts, each with where it is
+/// and its lines.
+fn patch(beside: &Value) -> Option<Vec<String>> {
+    let hunks = beside.get("structuredPatch")?.as_array()?;
+    let mut lines = Vec::new();
+    for hunk in hunks {
+        let n = |key: &str| hunk.get(key).and_then(Value::as_u64).unwrap_or(0);
+        lines.push(format!("@@ -{},{} +{},{} @@", n("oldStart"), n("oldLines"), n("newStart"), n("newLines")));
+        lines.extend(hunk.get("lines").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(String::from));
+    }
+    Some(lines)
+}
+
+/// The lines of a file that was written new, as a diff that adds them all.
+fn created(beside: &Value) -> Option<impl Iterator<Item = String> + '_> {
+    let new = text_of(beside, "type") == Some("create");
+    beside.get("content").and_then(Value::as_str).filter(|_| new).map(|content| content.lines().map(|line| format!("+{line}")))
+}
+
+/// The status a failed command says it ended with.
+fn exit_of(said: &str) -> Option<i64> {
+    said.strip_prefix("Exit code ")?.split_whitespace().next()?.parse().ok()
+}
+
+fn outcome(block: &Value, beside: Option<&Value>) -> Outcome {
+    let failed = block.get("is_error").and_then(Value::as_bool).unwrap_or(false);
+    let said = said(block);
+    let mut outcome = Outcome { failed, ..Outcome::default() };
+    let beside = beside.filter(|beside| beside.is_object());
+    if let Some(text) = beside.and_then(printed) {
+        let stopped = beside.and_then(|b| b.get("interrupted")).and_then(Value::as_bool).unwrap_or(false);
+        outcome.result = if stopped { Some("interrupted".into()) } else { of_command(&text, exit_of(&said).filter(|_| failed)) };
+        outcome.excerpt = excerpt(&text);
+        outcome.detail = !text.trim().is_empty();
+    } else if let Some(lines) = beside.and_then(patch) {
+        if let Some(new) = beside.and_then(created) {
+            (outcome.added, outcome.removed) = (Some(new.count() as u32), Some(0));
+            outcome.title = beside.and_then(|b| text_of(b, "filePath")).map(|file| format!("Created {}", file_name(file)));
+            outcome.detail = outcome.added != Some(0);
+        } else {
+            let (added, removed) = counted(lines.iter().filter(|line| !line.starts_with("@@")).map(String::as_str), false);
+            (outcome.added, outcome.removed, outcome.detail) = (Some(added), Some(removed), !lines.is_empty());
+        }
+    } else if let Some(answers) = beside.and_then(|b| b.get("answers")).and_then(Value::as_object) {
+        let all: Vec<&str> = answers.values().filter_map(Value::as_str).collect();
+        outcome.result = Some(all.join("; ")).filter(|all| !all.is_empty());
+    } else if failed {
+        // Only what failed says how: a command without its output beside it.
+        outcome.result = exit_of(&said).map(|code| format!("exit {code}"));
+        outcome.excerpt = excerpt(&said);
+        outcome.detail = !said.trim().is_empty();
+    }
+    outcome
+}
+
+/// The diff or the output in `line`, which has the result of call `id`.
+pub(super) fn detail(line: &str, id: &str) -> Option<StepDetail> {
+    let top: Value = serde_json::from_str(line).ok()?;
+    let blocks = top.get("message")?.get("content")?.as_array()?;
+    let results: Vec<&Value> = blocks.iter().filter(|block| kind_of(block) == Some("tool_result")).collect();
+    let block = results.iter().find(|block| text_of(block, "tool_use_id") == Some(id))?;
+    let beside = top.get("toolUseResult").filter(|beside| results.len() == 1 && beside.is_object());
+    if let Some(text) = beside.and_then(printed) {
+        return (!text.trim().is_empty()).then(|| StepDetail::Output(output(&text)));
+    }
+    if let Some(new) = beside.and_then(created) {
+        let lines: Vec<String> = new.take(limits::DIFF_LINES + 1).collect();
+        return Some(StepDetail::Diff(diff(lines.iter().map(String::as_str))));
+    }
+    if let Some(lines) = beside.and_then(patch) {
+        return (!lines.is_empty()).then(|| StepDetail::Diff(diff(lines.iter().map(String::as_str))));
+    }
+    let said = said(block);
+    (!said.trim().is_empty()).then(|| StepDetail::Output(output(&said)))
+}

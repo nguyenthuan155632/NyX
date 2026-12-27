@@ -1,0 +1,23 @@
+//! How much is kept of each text of a conversation. A text that was longer
+//! ends with `… (truncated)`; an output that was longer keeps its start and its
+//! end, with that line between them.
+
+/// Longest prompt and message, in bytes.
+pub const TEXT: usize = 32 * 1024;
+/// Longest output of a command in a [`StepDetail`](super::StepDetail), in bytes.
+pub const OUTPUT: usize = 16 * 1024;
+/// Most lines of a diff.
+pub const DIFF_LINES: usize = 2_000;
+/// Longest line of a diff, in bytes.
+pub const DIFF_LINE: usize = 1024;
+/// Most lines, and bytes, of the excerpt of an output.
+pub const EXCERPT_LINES: usize = 8;
+pub const EXCERPT: usize = 1024;
+/// Longest title, in characters.
+pub const TITLE: usize = 80;
+/// Longest note and result, in bytes.
+pub const NOTE: usize = 1024;
+/// Longest line that is read again for its detail, in bytes.
+pub const DETAIL_LINE: u64 = 16 * 1024 * 1024;
+/// Most results kept of calls that were not seen yet, for older lines to come.
+pub const ORPHANS: usize = 256;
