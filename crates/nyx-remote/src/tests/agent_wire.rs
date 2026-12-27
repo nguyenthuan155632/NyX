@@ -60,7 +60,6 @@ fn a_status_is_written_as_the_phone_reads_it() {
     both(AgentStatus::Waiting, r#"{"type":"waiting"}"#);
     both(AgentStatus::Finished, r#"{"type":"finished"}"#);
     both(AgentStatus::Stopped { reason: some("It ended.") }, r#"{"type":"stopped","reason":"It ended."}"#);
-    both(AgentStatus::ReadOnly { last: Some(AgentStatus::Waiting.into()) }, r#"{"type":"read-only","last":{"type":"waiting"}}"#);
     both(AgentStatus::Unavailable, r#"{"type":"unavailable"}"#);
 }
 

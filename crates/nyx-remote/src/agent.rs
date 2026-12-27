@@ -30,12 +30,6 @@ pub enum AgentStatus {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<String>,
     },
-    /// There is no connection, and `last` is what it did before. Only the app
-    /// on the phone says this, to itself.
-    ReadOnly {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        last: Option<Box<AgentStatus>>,
-    },
     /// No conversation can be read for this pane.
     Unavailable,
 }

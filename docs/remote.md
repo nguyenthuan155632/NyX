@@ -611,7 +611,7 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 
 | | Fields |
 | --- | --- |
-| Status | `{"type":"loading"}`, `ready`, `waiting`, `finished`, `unavailable`, `working` with an `activity`, or `stopped` with a `reason`; both may be left out. `read-only` is what the app says to itself without a connection |
+| Status | `{"type":"loading"}`, `ready`, `waiting`, `finished`, `unavailable`, `working` with an `activity`, or `stopped` with a `reason`; both may be left out |
 | Item | `{"type":"prompt","id":…,"text":…}` with `queued`, [`pictures`](#pictures-in-it) and [`files`](#what-nyx-does-with-another-file) where there are any, `{"type":"message","id":…,"markdown":…}` or a step |
 | Step | `{"type":"step","id":…,"kind":…,"title":…}`, where `kind` is `Read`, `Edit`, `Run`, `Search` or `Other`, and what there is of `note`, `added`, `removed`, `result`, `failed`, `pending`, `excerpt`, `pictures`, [`agent`](#subagents) |
 | Info | What the agent runs with: what is known of `model`, `effort`, `context_pct`, `cost`, `mode`, `cwd`, `branch`. See [below](#what-it-runs-with) |
