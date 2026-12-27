@@ -42,8 +42,8 @@ internal fun NameLine(name: String, mode: String?) = Layout({
     val text = parts[0].measure(loose.copy(maxWidth = (limits.maxWidth - before).coerceAtLeast(0)))
     val height = maxOf(text.height, tag?.height ?: 0)
     layout(text.width + before, height) {
-        text.place(0, (height - text.height) / 2)
-        tag?.place(text.width + gap, (height - tag.height) / 2)
+        text.placeRelative(0, (height - text.height) / 2)
+        tag?.placeRelative(text.width + gap, (height - tag.height) / 2)
     }
 }
 
@@ -80,9 +80,9 @@ internal fun StateLine(status: StatusLine, info: AgentInfo?) {
         val end = parts[2].measure(loose.copy(maxWidth = last))
         val height = maxOf(state.height, name.height)
         layout(state.width + (if (named) name.width else 0) + (if (both) end.width else 0), height) {
-            state.place(0, (height - state.height) / 2)
-            if (named) name.place(state.width, (height - name.height) / 2)
-            if (both) end.place(state.width + if (named) name.width else 0, (height - end.height) / 2)
+            state.placeRelative(0, (height - state.height) / 2)
+            if (named) name.placeRelative(state.width, (height - name.height) / 2)
+            if (both) end.placeRelative(state.width + if (named) name.width else 0, (height - end.height) / 2)
         }
     }
 }
