@@ -297,6 +297,29 @@ class AgentPageTest {
     }
 
     @Test
+    fun `an answer and a command for a menu are kept until word of them comes back`() {
+        val out = attaching().also { attaching = it }.outgoing
+        fun kept() = out.echoes.kept().map { it.text }
+        open(view(AgentStatus.Finished))
+        type("/model")
+        tapOn("Send")
+        assertEquals(listOf("/model"), kept())
+        compose.runOnUiThread { calls.sent!!.done() }
+        assertEquals(emptyList<String>(), kept())
+
+        change(permission)
+        tap("Reply with something else")
+        type("rather not")
+        tapOn("Send")
+        assertEquals(listOf("reply /model, then to the terminal", "reply rather not"), calls.made)
+        assertEquals(listOf("rather not"), kept())
+        misses("rather not")
+        compose.runOnUiThread { calls.sent!!.failed(Unsent("rather not")) }
+        assertEquals(emptyList<String>(), kept())
+        assertEquals("rather not", out.draft.text)
+    }
+
+    @Test
     fun `while the agent asks, a text with a slash is the answer`() {
         open(permission)
         tap("Reply with something else")

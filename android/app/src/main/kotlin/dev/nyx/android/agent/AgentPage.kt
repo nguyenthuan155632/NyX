@@ -108,7 +108,7 @@ class AgentActions(
     val restart: () -> Unit,
     val retry: () -> Unit,
     /** The same for a command that opens a menu in the terminal. The page is left for it when it `leaves`. */
-    val replyForMenu: (text: String, leaves: Boolean) -> Unit = { text, _ -> reply(text, null) },
+    val replyForMenu: (text: String, leaves: Boolean, sent: Sent?) -> Unit = { text, _, sent -> reply(text, sent) },
     val takeUnsent: () -> Unit = {},
     /** Reads what is before the first item. */
     val older: () -> Unit = {},
@@ -217,10 +217,18 @@ private fun Chat(
         }
         attaching?.outgoing?.settled()
         val way = attaching?.outgoing
+        fun unseen(): Sent? {
+            val echoes = way?.echoes ?: return null
+            val number = echoes.sends(text)
+            return Sent({ echoes.heard(number) }) {
+                echoes.heard(number)
+                way.giveBack(it)
+            }
+        }
         when {
-            offer.opensMenu(text) -> actions.replyForMenu(text, switch)
+            offer.opensMenu(text) -> actions.replyForMenu(text, switch, unseen())
             // An answer to what is asked is not shown before the agent has it.
-            ask != null || way == null -> actions.reply(text, null)
+            ask != null || way == null -> actions.reply(text, unseen())
             else -> {
                 val echo = way.echoes.add(text)
                 actions.reply(text, Sent({ way.echoes.change(echo, Echo.State.Sent) }) { way.giveBack(it, echo) })

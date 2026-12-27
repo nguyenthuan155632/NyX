@@ -477,6 +477,19 @@ class OutgoingTest {
     }
 
     @Test
+    fun `an answer that nobody has heard of comes back with the app too`() = with { out ->
+        out.echoes.heard(out.echoes.sends("/model"))
+        out.echoes.sends("the second one")
+        assertTrue("it has no row", out.echoes.all.isEmpty())
+        val later = Outgoing(8, backgroundScope, phoneWords(), out.pictures, { mac }, asked)
+        later.restore("", null, aside = "", said = out.echoes.kept())
+        val echo = later.echoes.all.single()
+        assertEquals("the second one" to Echo.State.Unsure("Android closed NyX before the Mac answered."), echo.text to echo.state)
+        later.takeBack(echo.id)
+        assertEquals("the second one", later.draft.text)
+    }
+
+    @Test
     fun `files that went with the app are missed aloud, until the person knows`() = with { out ->
         out.restore("look at this", null, aside = "", files = true)
         assertEquals("look at this", out.draft.text)

@@ -40,7 +40,7 @@ import kotlinx.coroutines.delay
  */
 @Stable
 class Typing internal constructor(
-    /** The screen was turned while the person typed, or after that. The keys that still come are not for the new page either. */
+    /** The screen was turned while the person typed, or after that. The keys that still come are not for the new page either. So it is with a page that begins at rest. */
     private var turned: Boolean = false,
 ) {
     var inField by mutableStateOf(false)
@@ -113,8 +113,11 @@ class Typing internal constructor(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun rememberTyping(): Typing {
-    val typing = rememberSaveable(saver = TypingSaver) { Typing() }
+fun rememberTyping(
+    /** For what comes over a page: a key pressed before anything in it was tapped does nothing. */
+    resting: Boolean = false,
+): Typing {
+    val typing = rememberSaveable(saver = TypingSaver) { Typing(turned = resting) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     SideEffect {

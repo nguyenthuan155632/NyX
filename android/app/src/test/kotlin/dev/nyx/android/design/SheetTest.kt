@@ -1,5 +1,18 @@
 package dev.nyx.android.design
 
+import android.view.View
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -11,6 +24,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,6 +62,32 @@ class SheetTest {
         compose.onNodeWithContentDescription("Close this sheet").performSemanticsAction(SemanticsActions.OnClick)
         compose.waitForIdle()
         assertEquals(1, gone)
+    }
+
+    @Test
+    fun `keys pressed before its field was tapped do nothing`() {
+        var gone = 0
+        lateinit var view: View
+        compose.setContent {
+            NyxTheme {
+                NyxSheet({ gone++ }) {
+                    view = LocalView.current
+                    val typing = rememberTyping(resting = true)
+                    Column(Modifier.restsHere(typing)) { NyxField("", {}, "Message", "", Modifier.typedInto(typing)) }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Message").assertIsNotFocused()
+        assertTrue("Android would give the next key to the handle", view.hasFocus())
+        compose.onNode(isRoot() and hasAnyDescendant(hasContentDescription("Message"))).performKeyInput {
+            listOf(Key.A, Key.Spacebar, Key.Enter, Key.Spacebar).forEach { pressKey(it) }
+        }
+        compose.waitForIdle()
+        assertEquals(0, gone)
+        compose.onNodeWithContentDescription("Message").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Message").assertIsFocused()
     }
 
     @Test

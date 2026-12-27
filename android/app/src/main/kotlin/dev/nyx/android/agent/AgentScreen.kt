@@ -37,7 +37,10 @@ private class OpenConversation(agents: AgentLink, pane: Long) : ViewModel() {
     private val _menus = Channel<Boolean>(Channel.CONFLATED)
     val menus = _menus.receiveAsFlow()
 
-    fun replyForMenu(text: String, leaves: Boolean) = session.reply(text, done = { _menus.trySend(leaves) })
+    fun replyForMenu(text: String, leaves: Boolean, sent: Sent?) = session.reply(text, sent?.failed) {
+        sent?.done?.invoke()
+        _menus.trySend(leaves)
+    }
 
     val pictures = PictureStore { item, picture, side -> agents.picture(pane, item, picture, side) }
 

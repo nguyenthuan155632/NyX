@@ -48,7 +48,7 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
 
     var speaking by remember { mutableStateOf(false) }
     NyxSheet(onDismiss, stringResource(R.string.changes_commit)) { close ->
-        val typing = rememberTyping()
+        val typing = rememberTyping(resting = true)
         LaunchedEffect(model.answers) { if (model.answers != before) close {} }
 
         Text(commitContent(repo, staged, rememberWords()), style = NyxType.rowText, color = Nyx.colors.muted)

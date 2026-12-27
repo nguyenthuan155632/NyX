@@ -84,6 +84,9 @@ class Echoes {
     internal var told = emptyList<Echo>()
         private set
     private var known by mutableStateOf(emptySet<String>())
+
+    /** What is on its way without a row of its own: an answer, or a command that opens a menu. Nobody sees these here. */
+    private var unseen by mutableStateOf(emptyMap<Int, String>())
     private var read: List<AgentItem>? = null
 
     /** When those that have a place were sent. */
@@ -98,12 +101,21 @@ class Echoes {
         return echo.id
     }
 
+    /** Keeps [text] until it is [heard] of, should the system end the app before that. */
+    fun sends(text: String): Int = (++last).also { unseen = unseen + (it to text) }
+
+    /** Word came back of what [sends] gave this [number]. */
+    fun heard(number: Int) {
+        unseen = unseen - number
+    }
+
     /** What has to be there again after the system ended the app. */
     fun kept(): List<Kept> {
-        if (all.isEmpty()) return emptyList()
+        if (all.isEmpty() && unseen.isEmpty()) return emptyList()
         // It is none of those that are there now, or it would have its place.
         val newest = known.toList().takeLast(NEWEST)
-        return all.filter { it.text.isNotBlank() }.map { Kept(it.text, newest.ifEmpty { it.known.toList() }, it.state == Echo.State.Sent, (it.state as? Echo.State.Unsure)?.message) }
+        return all.filter { it.text.isNotBlank() }.map { Kept(it.text, newest.ifEmpty { it.known.toList() }, it.state == Echo.State.Sent, (it.state as? Echo.State.Unsure)?.message) } +
+            unseen.values.map { Kept(it, newest) }
     }
 
     /** Nobody knows here what became of those since, so they wait for their prompt or for the person. [why] says so. */
@@ -131,6 +143,7 @@ class Echoes {
 
     fun clear() {
         all = emptyList()
+        unseen = emptyMap()
         places = emptyMap()
         told = emptyList()
         turns = emptyMap()
