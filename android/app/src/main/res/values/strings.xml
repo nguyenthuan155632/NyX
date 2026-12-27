@@ -1126,6 +1126,7 @@
     <string name="why_unknown">something went wrong</string>
     <!-- Of pictures and files on their way -->
     <string name="attach_asks_now">The agent asks something now.</string>
+    <string name="attach_slash_alone">“/” alone isn’t sent. Write the rest of the command, or remove it.</string>
     <string name="attach_other_agent">NyX was started again on the Mac, so this may be another agent now. Look first, then send it.</string>
     <string name="attach_other_terminal">NyX was started again on the Mac, so this may be another terminal now. Look first, then try again.</string>
     <string name="attach_gone_here">This is no longer on the phone. Pick it again.</string>

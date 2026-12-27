@@ -249,8 +249,10 @@ class Outgoing(
                 return null
             }
             if (!run.isStill(meant)) return NotTaken(Why.Other, words.text(R.string.attach_other_agent))
-            stage = Stage.Handing
             val text = draft.text
+            // It can be typed until now, and the agent would run what is first in its menu.
+            if (text.trim() == "/") return NotTaken(Why.Other, words.text(R.string.attach_slash_alone))
+            stage = Stage.Handing
             val failure = uploads().reply(pane, text.trim(), files.values.toList()).exceptionOrNull()
             if (failure == null) {
                 // What was added meanwhile is for the next one.

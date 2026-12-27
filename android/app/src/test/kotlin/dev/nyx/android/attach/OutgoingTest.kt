@@ -234,6 +234,30 @@ class OutgoingTest {
     }
 
     @Test
+    fun `a slash alone goes nowhere, also with files and after an answer`() = with { out ->
+        asked.value = true
+        out.draft.text = "look"
+        out.add(listOf(picture("a")))
+        out.sendAfterAnswer()
+        pass(1_000)
+        // It can still be typed while the answer is awaited.
+        out.draft.text = "/ "
+        asked.value = false
+        pass(5_000)
+        out.send(asks = false)
+        pass(5_000)
+        assertTrue(mac.handed.isEmpty())
+        assertEquals(Stage.Writing, out.stage)
+        assertEquals(Problem(phoneWords().text(R.string.attach_slash_alone), Why.Other), out.problem)
+        assertEquals("/ ", out.draft.text)
+        assertEquals(1, out.states.size)
+        out.draft.text = "/review"
+        out.send(asks = false)
+        pass(1_000)
+        assertEquals(listOf("7 '/review' [a#1]"), mac.handed)
+    }
+
+    @Test
     fun `when NyX was started again nothing goes to whoever has the number of the pane now`() = with { out ->
         asked.value = true
         out.draft.text = "look"
