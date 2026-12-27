@@ -92,9 +92,10 @@ keys, letters type. ⌘ shortcuts keep their meaning; with NyX's editor in
 the focused pane, ⌘S, ⌘W, ⌘F and ⌘G go to the editor.
 
 In the Overview, `s` and `u` stage and unstage the selected file, ⇧S
-stages all, `c` opens the commit message field (where ↩ is a new line and
-⌘↩ commits), `p` pushes, ⇧P pulls, `f` fetches and ↩ shows the file's
-diff. A force push asks first and runs only with ⌥⌘P.
+stages all, ⌫ discards the selected file's change and ⇧⌫ those of its
+group (both ask first), `z` takes that back, `c` opens the commit message
+field (where ↩ is a new line and ⌘↩ commits), `p` pushes, ⇧P pulls, `f`
+fetches and ↩ shows the file's diff. A force push asks first and runs only with ⌥⌘P.
 
 In Commits, ↩ gives the selected commit's diff the keys (`j` / `k` scroll
 it, Esc goes back to the list), `y` copies its SHA, `b` and `t` make a

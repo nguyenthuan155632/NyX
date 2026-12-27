@@ -132,10 +132,12 @@ untracked, with Stage all (⇧S) and Commit… (`c`), then lists the files in
 those three groups. Each row has the file's status letter (M, A, D, R, C, T,
 U for a conflict, ? untracked), its folder dim and its name (a rename shows
 "old → new"), and the lines added and removed (or "binary"). Under the
-pointer a row shows Stage or Unstage, which does what `s` or `u` does. A file with conflicts is marked
+pointer a row shows Stage or Unstage, which does what `s` or `u` does, and
+Discard… (⌫) when it is not staged. A file with conflicts is marked
 "conflict". A long folder is cut with "…" so the name always shows; a name
 that is not UTF-8 shows with "�" for what cannot be read, and is still
-staged and diffed under its real name. Only the rows in view are made, so
+staged and diffed under its real name. The labels Unstaged and Untracked have
+Discard all… ([Discarding changes](#discarding-changes)). Only the rows in view are made, so
 a tree with thousands of changed files stays quick. With nothing to commit
 the card says "Working tree clean", with Push when commits are waiting to
 be pushed.
@@ -157,7 +159,41 @@ long (over 20,000 lines or 8 MB). `j` / `k` and the arrows scroll a line, Space 
 PageUp / PageDown a page, `g g` / ⇧G or Home / End go to the ends, and the
 wheel scrolls. `s` and `u` work there too, as does the Stage or Unstage
 button in the diff's header, and the page follows the file into its new
-group; once the file has no changes left it says so.
+group; once the file has no changes left it says so. ⌫ and Discard… in the
+header discard what the page shows.
+
+### Discarding changes
+
+⌫, or Discard… on the row, discards the selected file's change that is not
+staged. ⇧⌫, or Discard all… on a group's label, does it for all files of that
+group. A dialog first names the files and says what becomes of them; Cancel has
+the focus, and ⌘⌫ or a click on Discard does it.
+
+| The file | Discarded |
+|---|---|
+| Changed or deleted, also when it was made a link or something else | Goes back to what is staged of it, or else to the last commit |
+| New (untracked) | Is removed, with the folders that are empty without it |
+| Staged | Refused: unstage it first. What is staged of a file is never touched |
+| In conflict, renamed, ignored, a submodule or a repository of its own | Refused, in a sentence |
+
+Afterwards a banner says what was discarded, with Undo. `z` is Undo too, also
+once Esc has put the banner away, for the last discard of this repository until
+the panel goes to another one. Undo puts everything back, or nothing when one of
+the files has changed since: then a dialog says where the copies are.
+
+Before NyX changes anything it copies the files to
+`~/Library/Caches/Nyx/discarded/<repository>/<time>-<id>/files`, under the paths
+that they have in the repository. Only your user can read them. They are the
+bytes of the files and not a patch, so line endings, filters and binary files
+come back as they were, and not in the Trash, which renames files and cannot
+give them back to their place for sure. They are kept for 14 days, and 200 MB of
+them at most: the oldest go first. One discard has 50 MB at most, and more is
+refused.
+
+All of the files are discarded or none. NyX refuses while a commit is made in the
+repository, and when a file changes while it is copied. Git writes the files
+itself, without `--force`, so something that is saved there in between stays.
+A phone discards in the same way ([Remote](remote.md#discarding-changes)).
 
 ### Committing
 
@@ -839,6 +875,8 @@ In the Overview:
 |---|---|
 | `s` / `u` | Stage / unstage the selected file |
 | ⇧S | Stage all |
+| ⌫ / ⇧⌫ | Discard the selected file's change / all of its group (asks first) |
+| `z` | Undo the last discard |
 | `c` | Write the commit message |
 | ⌘↩ | Commit (in the message field) |
 | `p` / ⇧P / `f` | Push / pull / fetch |
@@ -945,7 +983,7 @@ An action that loses work or that others will see asks first, over the
 panel. Cancel has the focus to begin with, so ↩ or Space cancels; Tab and
 ⇧Tab move between the controls, Space ticks a box (Return does not) and ↑ / ↓ choose between
 options. The action itself runs only with its keys, or a click on it: ⌘⌫
-for a delete (a branch, a comment) or discarding a pending review, ⌥⌘P
+for a delete (a branch, a comment) or discarding changes or a pending review, ⌥⌘P
 for a force push, ⌘↩ for a merge, an approval, a re-run of checks or a pull
 request's change of state (close, reopen, draft, ready), ⇧⌘↩ to request changes and ⌥↩ for a review that
 comments. A plain ↩ on the action does nothing. Only the question whom a

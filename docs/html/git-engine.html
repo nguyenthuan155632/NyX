@@ -45,6 +45,8 @@
 <tr><td><code>repo</code></td><td><code>Repo</code>, the handle to a working tree; <code>open</code>, <code>init</code>; branch and tag name checks</td></tr>
 <tr><td><code>error</code></td><td><code>Error</code>, <code>Result</code>, and the sorting of git's stderr into error cases</td></tr>
 <tr><td><code>status</code></td><td>HEAD, upstream, the changed files in three groups; stage, unstage, commit</td></tr>
+<tr><td><code>discard</code></td><td>Discarding what is not staged, the copies kept of it, and putting them back</td></tr>
+<tr><td><code>turns</code></td><td>Keeps a commit and a discard of one repository apart, in this process</td></tr>
 <tr><td><code>diff</code></td><td>The diff model, the unified diff parser, side-by-side pairing, working-tree diffs</td></tr>
 <tr><td><code>words</code></td><td>Word-level changes inside a pair of diff lines</td></tr>
 <tr><td><code>log</code></td><td>Commits, paging, filtering, refs on commits, a commit's detail, tags</td></tr>
@@ -168,7 +170,7 @@ git diff &lt;diff options&gt; --numstat -z
 <tr><td><code>operation</code></td><td>A merge, rebase, cherry-pick, revert or bisect in progress</td></tr>
 <tr><td><code>staged</code>, <code>unstaged</code>, <code>untracked</code></td><td>Lists of <code>FileChange</code>. Conflicted files are in <code>unstaged</code>. Untracked files are listed one by one, not as folders.</td></tr>
 </table>
-<p>A <code>FileChange</code> holds the path, the original path of a rename or copy, the status, line counts, and the <code>binary</code> and <code>conflicted</code> flags. <code>paths()</code> returns both paths of a rename, so it can be staged or unstaged as one. Line counts are <code>None</code> for binary and untracked files.</p>
+<p>A <code>FileChange</code> holds the path, the original path of a rename or copy, the status, line counts, and the <code>binary</code>, <code>conflicted</code> and <code>submodule</code> flags. <code>paths()</code> returns both paths of a rename, so it can be staged or unstaged as one. Line counts are <code>None</code> for binary and untracked files.</p>
 <p>The helpers are <code>is_clean()</code> and <code>has_conflicts()</code>.</p>
 
 <h3>Parsing porcelain v2</h3>
@@ -206,6 +208,8 @@ git diff &lt;diff options&gt; --numstat -z
 <tr><td><code>unstage(paths)</code></td><td><code>git reset --quiet -- &lt;paths&gt;</code>, which also works before the first commit</td></tr>
 <tr><td><code>stage_all()</code></td><td><code>git add --all</code></td></tr>
 <tr><td><code>commit(message)</code></td><td><code>git commit --quiet --cleanup=whitespace --file=-</code> with the message on standard input, then <code>git rev-parse --verify HEAD</code> for the new SHA</td></tr>
+<tr><td><code>discard(paths, kept)</code></td><td><code>git checkout-index --index --quiet -z --stdin</code> for tracked files, after they were copied and unlinked; new ones are only unlinked</td></tr>
+<tr><td><code>undo_discard(id, kept)</code></td><td>None: the copies are put back</td></tr>
 </table>
 <p>An empty list of paths does nothing. A blank commit message is refused before git runs. Hooks run as usual, and lines that start with <code>#</code> are kept.</p>
 

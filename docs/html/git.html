@@ -28,7 +28,7 @@
 <h3>What it does and does not do</h3>
 <table>
 <tr><th>Area</th><th>In the panel</th><th>In the terminal</th></tr>
-<tr><td>Working tree</td><td>Stage and unstage whole files, stage all, read diffs</td><td>Stage single hunks or lines, throw away changes, stash</td></tr>
+<tr><td>Working tree</td><td>Stage and unstage whole files, stage all, <a href="#discarding">discard changes</a> and have them back, read diffs</td><td>Stage or discard single hunks or lines, stash</td></tr>
 <tr><td>Commits</td><td>Commit what is staged, browse history, make a branch or a lightweight tag at a commit</td><td>Amend, revert, cherry-pick, rebase</td></tr>
 <tr><td>Branches</td><td>Check out, make, rename, delete, push, pull (fast-forward only), force push</td><td>Merge, rebase, resolve conflicts</td></tr>
 <tr><td>Pull requests</td><td>List, open, create, comment, review, merge, auto-merge, close, reviewers, checks</td><td>Labels, assignees, milestones (on github.com)</td></tr>
@@ -190,6 +190,19 @@
 <p>After a change the selection stays on the same file in the same group. If the file left the group, it goes to the next one, so <kbd>s</kbd> <kbd>s</kbd> <kbd>s</kbd> stages files one after the other.</p>
 <div class="note"><p>The panel stages whole files only. To stage part of a file, use <code>git add -p</code> in the terminal.</p></div>
 
+<h3 id="discarding">Discarding changes</h3>
+<p class="src">Source: <code>src/gitpanel/overview/discarding.rs</code>, <code>crates/nyx-git/src/discard.rs</code></p>
+<p><kbd>⌫</kbd>, or <strong>Discard…</strong> under the pointer, discards what is not staged of the selected file. <kbd>⇧</kbd><kbd>⌫</kbd>, or <strong>Discard all…</strong> on the label of a group, does it for the group. A dialog first names the files and says what becomes of them. <strong>Cancel</strong> has the focus; <kbd>⌘</kbd><kbd>⌫</kbd> or a click on <strong>Discard</strong> does it.</p>
+<table>
+<tr><th>The file</th><th>What discarding does</th></tr>
+<tr><td>Changed, deleted, or of another type</td><td>It goes back to what is staged of it, or else to the last commit</td></tr>
+<tr><td>Untracked</td><td>It is removed, with the folders that are empty without it</td></tr>
+<tr><td>Staged</td><td>Refused: unstage it first. What is staged is never touched</td></tr>
+<tr><td>In conflict, renamed, ignored, a submodule, a repository of its own</td><td>Refused, in a sentence</td></tr>
+</table>
+<p>A banner then offers <strong>Undo</strong>. <kbd>z</kbd> does the same, also after <kbd>Esc</kbd> put the banner away, for the last discard until the panel goes to another repository. Undo puts back everything, or nothing when a file has changed since. A dialog then says where the copies are.</p>
+<p>The copies are made before anything changes, in <code>~/Library/Caches/Nyx/discarded</code>, which only your user can read. They are kept for 14 days and take 200 MB at most, the oldest going first. One discard has 50 MB at most.</p>
+
 <h3>A file's diff</h3>
 <p><kbd>↩</kbd> on a file shows its diff. "← Overview" or <kbd>Esc</kbd> goes back.</p>
 <ul>
@@ -205,6 +218,8 @@
 <tr><td><kbd>Space</kbd> / <kbd>⇧</kbd><kbd>Space</kbd>, <kbd>PageDown</kbd> / <kbd>PageUp</kbd></td><td>Scroll a page</td></tr>
 <tr><td><kbd>g</kbd> <kbd>g</kbd> / <kbd>⇧</kbd><kbd>G</kbd>, <kbd>Home</kbd> / <kbd>End</kbd></td><td>Top / bottom</td></tr>
 <tr><td><kbd>s</kbd> / <kbd>u</kbd></td><td>Stage / unstage this file</td></tr>
+<tr><td><kbd>⌫</kbd></td><td>Discard this file's change (asks first)</td></tr>
+<tr><td><kbd>z</kbd></td><td>Undo the last discard</td></tr>
 <tr><td><kbd>r</kbd></td><td>Read again</td></tr>
 </table>
 <p>The page follows the file into its new group. Once the file has no changes left it says so.</p>
@@ -255,6 +270,8 @@
 <tr><th>Keys</th><th>Action</th></tr>
 <tr><td><kbd>s</kbd> / <kbd>u</kbd></td><td>Stage / unstage the selected file</td></tr>
 <tr><td><kbd>⇧</kbd><kbd>S</kbd></td><td>Stage all</td></tr>
+<tr><td><kbd>⌫</kbd> / <kbd>⇧</kbd><kbd>⌫</kbd></td><td>Discard the selected file's change / all of its group (asks first)</td></tr>
+<tr><td><kbd>z</kbd></td><td>Undo the last discard</td></tr>
 <tr><td><kbd>↩</kbd></td><td>The file's diff, or the pull request</td></tr>
 <tr><td><kbd>c</kbd></td><td>Write the commit message</td></tr>
 <tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Commit (in the message field)</td></tr>
@@ -616,7 +633,7 @@
 <p>What loses work, or what others will see, asks first. <strong>Cancel</strong> has the focus to begin with, so <kbd>↩</kbd> and <kbd>Space</kbd> cancel. The action runs only with its own keys or a click:</p>
 <table>
 <tr><th>Keys</th><th>Confirms</th></tr>
-<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Delete a branch or a comment, take back a review request, discard a pending review</td></tr>
+<tr><td><kbd>⌘</kbd><kbd>⌫</kbd></td><td>Delete a branch or a comment, take back a review request, discard changes or a pending review</td></tr>
 <tr><td><kbd>⌥</kbd><kbd>⌘</kbd><kbd>P</kbd></td><td>Force push</td></tr>
 <tr><td><kbd>⌘</kbd><kbd>↩</kbd></td><td>Merge, auto-merge, approve, re-run checks, change a pull request's state</td></tr>
 <tr><td><kbd>⇧</kbd><kbd>⌘</kbd><kbd>↩</kbd></td><td>Request changes</td></tr>

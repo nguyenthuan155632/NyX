@@ -334,7 +334,7 @@ if done.tag == "commit_diff" {
 <p><code>WRITES</code> maps the tag of every writing job to a <code>Touches</code>: the page, its files, the lists, the shared data, the status, the refs. When its answer comes, <code>Panel::touched</code> tells every screen. One in view reads again now; the others mark their data stale and read when they show.</p>
 <table>
 <tr><th>Tags</th><th>Touch</th></tr>
-<tr><td><code>stage</code>, <code>unstage</code>, <code>stage_all</code></td><td>Status</td></tr>
+<tr><td><code>stage</code>, <code>unstage</code>, <code>stage_all</code>, <code>discard</code>, <code>undo_discard</code></td><td>Status</td></tr>
 <tr><td><code>commit</code>, <code>checkout</code>, <code>create</code>, <code>branch_here</code></td><td>Status, refs</td></tr>
 <tr><td><code>tag_here</code></td><td>Refs</td></tr>
 <tr><td><code>fetch</code>, <code>pull</code></td><td>Status, refs</td></tr>
