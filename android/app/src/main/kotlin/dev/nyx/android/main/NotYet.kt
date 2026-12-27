@@ -36,6 +36,8 @@ import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.ReplyField
 import dev.nyx.android.design.ReplyLabels
 import dev.nyx.android.link.Pane
+import dev.nyx.android.words.notDone
+import dev.nyx.android.words.rememberWords
 import kotlinx.coroutines.launch
 
 /** For what the NyX on the Mac cannot send yet. */
@@ -77,6 +79,7 @@ fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Uni
         }
         if (!shows) return@Column
         val scope = rememberCoroutineScope()
+        val words = rememberWords()
         Column(
             Modifier
                 .align(Alignment.CenterHorizontally)
@@ -104,7 +107,7 @@ fun PlainAgentScreen(pane: Pane?, online: Boolean, bottom: Dp, onBack: () -> Uni
                     sending = true
                     scope.launch {
                         // What did not arrive stays in the field.
-                        onAnswer(text.trim()).fold({ text = ""; refused = null }, { refused = it.message })
+                        onAnswer(text.trim()).fold({ text = ""; refused = null }, { refused = notDone(it, R.string.agent_answer_may_be_there).text(words) })
                         sending = false
                     }
                 },
