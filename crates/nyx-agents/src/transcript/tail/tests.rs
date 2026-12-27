@@ -162,3 +162,17 @@ fn a_pipe_is_no_transcript_and_holds_up_nobody() {
     });
     assert_eq!(hears.recv_timeout(std::time::Duration::from_secs(5)), Ok([true; 3]));
 }
+
+/// It was cut once more between two looks at it: its length is not what it was.
+#[test]
+fn that_it_starts_again_is_said_also_when_reading_failed_first() {
+    let file = Temp::new("again", "{\"a\":1}\n{\"b\":2}\n");
+    let mut tail = Tail::from_start(&file.0);
+    tail.poll(1 << 20).unwrap();
+    let new = "{\"c\":3}\n";
+    let id = tail.file.map(|(dev, ino)| (dev, ino + 1));
+    assert!(tail.read(io::Cursor::new(""), new.len() as u64, id, 1 << 20).is_err());
+    let batch = tail.read(io::Cursor::new(new), new.len() as u64, id, 1 << 20).unwrap();
+    assert_eq!((batch.restarted, texts(&batch.lines)), (true, vec!["{\"c\":3}"]));
+    assert!(!tail.read(io::Cursor::new(new), new.len() as u64, id, 1 << 20).unwrap().restarted, "once");
+}

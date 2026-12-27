@@ -75,12 +75,14 @@ pub struct Tail {
     file: Option<(u64, u64)>,
     /// In a line that is too long: up to its new line nothing is given.
     skipping: bool,
+    /// It starts again, and nobody was told: reading failed since.
+    again: bool,
 }
 
 impl Tail {
     /// From the beginning of the file, which need not be there yet.
     pub fn from_start(path: impl Into<PathBuf>) -> Tail {
-        Tail { path: path.into(), offset: 0, origin: 0, file: None, skipping: false }
+        Tail { path: path.into(), offset: 0, origin: 0, file: None, skipping: false, again: false }
     }
 
     /// From the end of the file as it is now: only what is written from here
@@ -100,7 +102,7 @@ impl Tail {
             // The last line starts further back than is looked: it is skipped.
             None => (len, true),
         };
-        Ok(Tail { path, offset, origin: offset, file: identity(&meta), skipping })
+        Ok(Tail { path, offset, origin: offset, file: identity(&meta), skipping, again: false })
     }
 
     pub fn path(&self) -> &Path {
@@ -121,19 +123,23 @@ impl Tail {
     /// when the file cannot be read, as while it is not there; the place is
     /// kept, and a file that comes back as another one starts again.
     pub fn poll(&mut self, budget: usize) -> io::Result<Batch> {
-        let mut file = open(&self.path)?;
+        let file = open(&self.path)?;
         let meta = file.metadata()?;
-        let (len, id) = (meta.len(), identity(&meta));
+        self.read(file, meta.len(), identity(&meta), budget)
+    }
+
+    /// Reads on in `file`, which is `len` long.
+    fn read(&mut self, mut file: impl Read + Seek, len: u64, id: Option<(u64, u64)>, budget: usize) -> io::Result<Batch> {
         let mut batch = Batch::default();
         if (self.file.is_some() && id.is_some() && self.file != id) || len < self.offset {
-            (self.offset, self.origin, self.skipping) = (0, 0, false);
-            batch.restarted = true;
+            (self.offset, self.origin, self.skipping, self.again) = (0, 0, false, true);
         }
         self.file = id;
         let want = (budget.max(LEAST) as u64).min(len - self.offset) as usize;
         let mut bytes = vec![0; want];
         file.seek(SeekFrom::Start(self.offset))?;
         file.read_exact(&mut bytes)?;
+        batch.restarted = std::mem::take(&mut self.again);
         let full = want == budget.max(LEAST);
         let mut from = 0;
         if self.skipping {

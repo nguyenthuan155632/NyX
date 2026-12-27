@@ -34,7 +34,7 @@ pub(crate) fn capped(text: &str, most: usize) -> String {
 
 /// `text` on one line, of at most `most` characters, with `…` for the rest.
 pub(crate) fn one_line(text: &str, most: usize) -> String {
-    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
     if line.chars().count() <= most {
         return line;
     }
@@ -65,6 +65,7 @@ mod tests {
         assert_eq!(one_line("pnpm test authentication", 14), "pnpm test aut…");
         assert_eq!(one_line("abcdefghij", 4), "abc…");
         assert_eq!(one_line("", 4), "");
+        assert_eq!(one_line("Opus\u{1b}[31m 5.6\u{0}\u{7f}!", 40), "Opus [31m 5.6 !", "no terminal of a phone's either");
         assert!(one_line("ab cd ef gh", 6).chars().count() <= 6);
     }
 

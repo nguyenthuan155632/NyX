@@ -344,8 +344,8 @@ and prints nothing, so the hooks can stay when the agent runs in another termina
 
 - **Claude Code**, `~/.claude/settings.json`: `claude_install` adds one hook for
   each of `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`,
-  `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`,
-  `Interrupt` and `SessionEnd`, each in a group of its own at the end of its event.
+  `PostToolUse`, `PostToolUseFailure`, `Notification`, `SubagentStart`, `SubagentStop`,
+  `Stop`, `StopFailure`, `Interrupt` and `SessionEnd`, each in a group of its own at the end of its event.
   They may take 5 seconds; the one of `PermissionRequest` an hour, because it
   waits for a person. Other hooks and the order of the keys stay.
 - **Codex**, `~/.codex/config.toml`: `codex_install` adds one block at the end of
@@ -361,7 +361,8 @@ taken out first and put back at the end, so that nothing of the status bar gets 
 status line that is somebody else's stays, and the hooks are added all the same. Codex
 is told of in the output: **its hooks do nothing until you trust them with `/hooks`**.
 
-Adding twice is adding once. Hooks of an older form are replaced. `claude_remove`
+Adding twice is adding once. Hooks of an older form, or of a version that had fewer of them, are replaced
+by those of now. `claude_remove`
 and `codex_remove` take away what was added and nothing else. A file that is not
 understood (no JSON, `hooks` written as a value in TOML, marks that are no pair) is
 refused with the reason, and left as it is.
@@ -436,7 +437,7 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
 - **A subagent** is followed the same way once a phone opens it, from its own file, and its
   agent is read for as long, as that says whether it is done
   ([`src/agents/subs.rs`](../src/agents/subs.rs) joins the transcript and the hooks). Of a
-  pane that is kept, nothing of its subagents is told either.
+  pane that is kept, nothing of its subagents is told either. A file that is a link is not read.
 - **A picture** is made as small as the phone wants it, by macOS
   ([`src/picture.rs`](../src/picture.rs)). It becomes a JPEG, or stays a PNG where one can see
   through it. A file of up to 512 KiB that is small enough is sent as it is.
