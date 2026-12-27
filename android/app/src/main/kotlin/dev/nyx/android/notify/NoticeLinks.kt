@@ -1,0 +1,127 @@
+package dev.nyx.android.notify
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import androidx.core.net.toUri
+import dev.nyx.android.MainActivity
+
+/** Where a notification leads in the app. */
+sealed interface OpenRequest {
+    val pane: Long
+
+    data class Pane(val window: Long, val tab: Long, override val pane: Long) : OpenRequest
+
+    /** The changed files. [pane] is the one whose notice led there. */
+    data class Changes(override val pane: Long) : OpenRequest
+}
+
+/** Every intent of the notifications, made and read in this one place. */
+object NoticeLinks {
+    const val ReplyKey = "reply"
+
+    private const val Ask = "dev.nyx.android.ANSWER"
+    private const val Check = "dev.nyx.android.CHECK_NOW"
+    private const val Swept = "dev.nyx.android.DISMISSED"
+    private const val Pane = "pane"
+    private const val Question = "question"
+    private const val Label = "label"
+    private const val Text = "text"
+
+    fun openIntent(context: Context, request: OpenRequest): Intent {
+        val address = when (request) {
+            is OpenRequest.Pane -> "nyx://open/pane/${request.window}/${request.tab}/${request.pane}"
+            is OpenRequest.Changes -> "nyx://open/changes/${request.pane}"
+        }
+        return Intent(Intent.ACTION_VIEW, address.toUri(), context, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+
+    /** What an intent of [openIntent] asks for, or null for any other one. */
+    fun openRequest(intent: Intent?): OpenRequest? {
+        val address = intent?.data?.takeIf { it.scheme == "nyx" && it.host == "open" } ?: return null
+        // From the list of recent apps the last intent comes again, long after it was meant.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
+        val ids = address.pathSegments.drop(1).map { it.toLongOrNull() ?: return null }
+        return when {
+            address.pathSegments.firstOrNull() == "pane" && ids.size == 3 -> OpenRequest.Pane(ids[0], ids[1], ids[2])
+            address.pathSegments.firstOrNull() == "changes" && ids.size == 1 -> OpenRequest.Changes(ids[0])
+            else -> null
+        }
+    }
+
+    fun open(context: Context, request: OpenRequest): PendingIntent =
+        PendingIntent.getActivity(context, 0, openIntent(context, request), UPDATE or PendingIntent.FLAG_IMMUTABLE)
+
+    /** Opens the app where it was. */
+    fun app(context: Context): PendingIntent = PendingIntent.getActivity(
+        context,
+        0,
+        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        UPDATE or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    fun answer(context: Context, notice: Notice, answer: NoticeAction.Answer): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        answerIntent(context, notice, answer.label).putExtra(Label, answer.label).putExtra(Text, answer.text),
+        UPDATE or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** The system writes what was typed into this one, so it has to be open to change. */
+    fun reply(context: Context, notice: Notice): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        answerIntent(context, notice, "reply"),
+        UPDATE or if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0,
+    )
+
+    fun checkNow(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(Check, null, context, NoticeReceiver::class.java),
+        UPDATE or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** The user swept the notice of [pane] away. */
+    fun dismissed(context: Context, pane: Long): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(Swept, "nyx://dismissed/$pane".toUri(), context, NoticeReceiver::class.java).putExtra(Pane, pane),
+        UPDATE or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    // The address keeps the pending intents of different panes and buttons apart. Extras do not.
+    private fun answerIntent(context: Context, notice: Notice, button: String): Intent =
+        Intent(Ask, "nyx://answer/${notice.pane}/${Uri.encode(button)}".toUri(), context, NoticeReceiver::class.java)
+            .putExtra(Pane, notice.pane)
+            .putExtra(Question, notice.questionKey)
+
+    /** What the user pressed on a notification. */
+    sealed interface Press {
+        data class Answer(val pane: Long, val questionKey: String, val answer: NoticeAction.Answer) : Press
+        data object CheckNow : Press
+        data class Dismissed(val pane: Long) : Press
+    }
+
+    /** [typed] is the text of a direct reply, if there was one. */
+    fun press(intent: Intent, typed: String?): Press? = when (intent.action) {
+        Check -> Press.CheckNow
+        Swept -> Press.Dismissed(intent.getLongExtra(Pane, -1))
+        Ask -> {
+            val text = typed?.trim() ?: intent.getStringExtra(Text)
+            val question = intent.getStringExtra(Question)
+            if (text.isNullOrEmpty() || question == null) {
+                null
+            } else {
+                val label = intent.getStringExtra(Label) ?: text
+                Press.Answer(intent.getLongExtra(Pane, -1), question, NoticeAction.Answer(label, text))
+            }
+        }
+        else -> null
+    }
+
+    private const val UPDATE = PendingIntent.FLAG_UPDATE_CURRENT
+}

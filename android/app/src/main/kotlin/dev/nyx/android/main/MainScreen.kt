@@ -32,30 +32,24 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import dev.nyx.android.AppContainer
 import dev.nyx.android.agent.AgentScreen
-import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
-import dev.nyx.android.link.AgentLink
-import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Workspace
-import dev.nyx.android.settings.SettingsScreen
-import dev.nyx.android.settings.ThemeStore
+import dev.nyx.android.notify.FollowNotices
+import dev.nyx.android.notify.OpenRequest
+import dev.nyx.android.notify.TellOpenPane
+import dev.nyx.android.settings.settingsPages
 import dev.nyx.android.terminal.TerminalScreen
 import dev.nyx.android.words.waitingPanes
 
 /** Everything after pairing. [online] is false while the link is down and the last workspace is still shown. */
 @Composable
-fun MainScreen(
-    link: NyxLink,
-    themes: ThemeStore,
-    macName: String,
-    online: Boolean,
-    agents: AgentLink,
-    replyVoice: VoiceSource,
-) {
+fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
+    val link = container.link
     val nav = rememberNavController()
     val workspace by link.workspace.collectAsStateWithLifecycle()
     val current = nav.currentBackStackEntryAsState().value?.destination
@@ -90,16 +84,16 @@ fun MainScreen(
             }
             composable<ChangesRoute> { ChangesScreen(bottom) }
             composable<FindingsRoute> { FindingsScreen(bottom) }
-            composable<SettingsRoute> { SettingsScreen(macName, online, themes, bottom, onUnpair = link::unpair) }
             composable<TerminalRoute> { entry ->
                 val route = entry.toRoute<TerminalRoute>()
+                TellOpenPane(container.notices, route.pane)
                 TerminalScreen(workspace.paneName(route), bottom, onBack = { nav.popBackStack() })
             }
             composable<AgentRoute> { entry ->
                 val route = entry.toRoute<AgentRoute>()
                 AgentScreen(
-                    agents = agents,
-                    voice = replyVoice,
+                    agents = container.agents,
+                    voice = container.replyVoice,
                     workspace = workspace,
                     pane = route.pane,
                     bottom = bottom,
@@ -107,6 +101,16 @@ fun MainScreen(
                     onTerminal = { nav.otherSide(TerminalRoute(route.window, route.tab, route.pane)) },
                     onRetry = link::retry,
                 )
+            }
+            settingsPages(nav, container, macName, bottom)
+        }
+        // After the graph is set: a notification can lead here before the first frame.
+        FollowNotices(container.notices) { request ->
+            when (request) {
+                is OpenRequest.Pane -> nav.navigate(TerminalRoute(request.window, request.tab, request.pane)) {
+                    launchSingleTop = true
+                }
+                is OpenRequest.Changes -> nav.select(Destination.Changes)
             }
         }
     }

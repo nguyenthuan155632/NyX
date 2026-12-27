@@ -1,0 +1,223 @@
+package dev.nyx.android.notify
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.getSystemService
+import dev.nyx.android.link.AskSource
+import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.NyxLink
+import dev.nyx.android.settings.SettingsStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** A notice with what is happening to it. */
+data class Posted(val notice: Notice, val phase: Phase = Phase.Plain)
+
+/**
+ * The notifications that are up, and the answers given from them. [LinkService] feeds it with changes, the
+ * buttons come in through [NoticeReceiver]. Everything here runs on the main thread.
+ */
+class NoticeBoard(
+    context: Context,
+    private val link: NyxLink,
+    private val asks: AskSource,
+    private val settings: SettingsStore,
+) {
+    private val compat = NotificationManagerCompat.from(context)
+    private val manager = checkNotNull(context.getSystemService<NotificationManager>())
+    private val builder = NoticeBuilder(context)
+    private val posted = mutableMapOf<Long, Posted>()
+
+    /** The pane whose terminal is on the screen, set by the screen itself. */
+    val openPane = MutableStateFlow<Long?>(null)
+
+    /** Where a tapped notification leads. The main screen goes there and sets it back to null. */
+    val request = MutableStateFlow<OpenRequest?>(null)
+
+    private val _card = MutableStateFlow<Posted?>(null)
+
+    /** What the app itself shows of an answer under way, when the user comes in while it is. */
+    val card: StateFlow<Posted?> = _card.asStateFlow()
+
+    /** The phone is locked: notices keep their content to themselves. */
+    var locked = false
+        set(value) {
+            if (field == value) return
+            field = value
+            redraw()
+        }
+
+    init {
+        Channels.create(context)
+    }
+
+    fun snapshot() = Snapshot(link.workspace.value, asks.asks.value)
+
+    /** [first] is the first snapshot since the app started. What is still up from before then stays quiet. */
+    fun apply(changes: List<NoticeChange>, first: Boolean = false) {
+        if (first) clearOutdated()
+        for (change in changes) when (change) {
+            is NoticeChange.Clear -> clear(change.pane)
+            is NoticeChange.Raise ->
+                put(Posted(change.notice), alert = change.alert && !(first && isUp(change.pane)))
+        }
+    }
+
+    fun clear(pane: Long) {
+        posted.remove(pane)
+        if (_card.value?.notice?.pane == pane) _card.value = null
+        compat.cancel(tag(pane), NOTICE)
+        updateSummary()
+    }
+
+    fun clearAll() {
+        manager.activeNotifications.filter { it.id == NOTICE }.forEach { compat.cancel(it.tag, NOTICE) }
+        posted.clear()
+        _card.value = null
+        request.value = null
+        updateSummary()
+    }
+
+    /** The user went where a notice points to: what only informs has done its work. */
+    fun opened(pane: Long) {
+        val there = posted[pane] ?: return
+        if (there.notice.says !is Says.Asks) clear(pane) else if (there.phase == Phase.Offline) _card.value = there
+    }
+
+    /** Swept away: it does not come back with the next redraw. An answer under way still tells how it ended. */
+    fun dismissed(pane: Long) {
+        if (posted[pane]?.phase is Phase.Sending) return
+        posted.remove(pane)
+        updateSummary()
+    }
+
+    fun dismissCard() {
+        _card.value = null
+    }
+
+    /** Draws what is up once more, after a setting or the lock changed. [all] also brings back what is not up. */
+    fun redraw(all: Boolean = false) {
+        for (item in posted.values.toList()) when {
+            item.notice.says is Says.Asks && !choices.needsAnswer -> clear(item.notice.pane)
+            all || isUp(item.notice.pane) -> show(item, alert = false)
+        }
+        updateSummary()
+    }
+
+    /** The link has been down for a while. Nothing can be answered until [online]. */
+    fun offline() = turn(from = Phase.Plain, to = Phase.Offline)
+
+    fun online() {
+        if (_card.value?.phase == Phase.Offline) _card.value = null
+        turn(from = Phase.Offline, to = Phase.Plain)
+    }
+
+    private fun turn(from: Phase, to: Phase) {
+        for (item in posted.values.toList()) {
+            if (item.notice.says !is Says.Asks || item.phase != from) continue
+            val turned = item.copy(phase = to)
+            posted[item.notice.pane] = turned
+            if (isUp(item.notice.pane)) show(turned, alert = false)
+        }
+    }
+
+    /** Sends an answer given on a notification, and shows how it goes there. */
+    suspend fun answer(pane: Long, questionKey: String, answer: NoticeAction.Answer) {
+        val notice = snapshot().answerable(pane, questionKey)
+        if (notice == null) return showCurrent(pane)
+        if (link.state.value !is LinkState.Connected) {
+            put(Posted(notice, Phase.Failed(answer)), alert = true)
+            return link.retry()
+        }
+        put(Posted(notice, Phase.Sending(answer.label)), alert = false)
+        link.answer(pane, answer.text)
+        val arrived = withTimeoutOrNull(ARRIVE_MS) {
+            combine(link.workspace, asks.asks, link.state) { workspace, details, state ->
+                when {
+                    Snapshot(workspace, details).waitingNotices().none { it.asksTheSameAs(notice) } -> workspace != null
+                    state !is LinkState.Connected -> false
+                    else -> null
+                }
+            }.first { it != null }
+        }
+        // Another change may have taken the place of the notice meanwhile, and that one counts.
+        if (posted[pane]?.phase !is Phase.Sending) return
+        if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer)), alert = true)
+    }
+
+    /** The question the user answered is no longer the one that is asked. */
+    private fun showCurrent(pane: Long) {
+        val current = snapshot().waitingNotices().find { it.pane == pane }
+        if (current == null) clear(pane) else put(Posted(current), alert = false)
+    }
+
+    private fun put(item: Posted, alert: Boolean) {
+        val pane = item.notice.pane
+        posted[pane] = item
+        when {
+            item.phase is Phase.Sending || item.phase is Phase.Failed -> _card.value = item
+            _card.value?.notice?.pane == pane -> _card.value = null
+        }
+        show(item, alert)
+        updateSummary()
+    }
+
+    private fun show(item: Posted, alert: Boolean) {
+        val hidden = locked && !choices.questionsOnLockScreen
+        post(tag(item.notice.pane), builder.build(item.notice, macName, choices, item.phase, alert, hidden))
+    }
+
+    private fun updateSummary() {
+        if (posted.isEmpty()) compat.cancel(SUMMARY_TAG, SUMMARY) else {
+            post(SUMMARY_TAG, builder.summary(macName, posted.values.map { it.notice }), SUMMARY)
+        }
+    }
+
+    /** Questions left over from before the app was stopped that nobody asks any more. */
+    private fun clearOutdated() {
+        val waiting = snapshot().waitingNotices().map { tag(it.pane) }
+        manager.activeNotifications
+            .filter { it.id == NOTICE && it.notification.channelId == Channels.Answer && it.tag !in waiting }
+            .forEach { compat.cancel(it.tag, NOTICE) }
+    }
+
+    @SuppressLint("MissingPermission") // Asked for right here. Without it there is simply nothing in the shade.
+    private fun post(tag: String, notification: Notification, id: Int = NOTICE) {
+        if (compat.areNotificationsEnabled()) compat.notify(tag, id, notification)
+    }
+
+    private fun isUp(pane: Long) = manager.activeNotifications.any { it.tag == tag(pane) && it.id == NOTICE }
+
+    private fun tag(pane: Long) = "pane:$pane"
+
+    private val choices get() = settings.settings.value.notifications
+
+    private val macName
+        get() = when (val state = link.state.value) {
+            is LinkState.JustPaired -> state.macName
+            is LinkState.Connected -> state.macName
+            is LinkState.Reconnecting -> state.macName
+            else -> "Mac"
+        }
+
+    companion object {
+        const val CONNECTION = 1
+        const val NOTICE = 2
+        const val SUMMARY = 3
+        private const val SUMMARY_TAG = "mac"
+
+        /** An answer that has not changed the pane by then did not arrive. */
+        const val ARRIVE_MS = 8_000L
+    }
+}
+
+/** Without the details, which may still be on their way. */
+private fun Notice.asksTheSameAs(other: Notice): Boolean = pane == other.pane && since == other.since &&
+    (says as? Says.Asks)?.question == (other.says as? Says.Asks)?.question

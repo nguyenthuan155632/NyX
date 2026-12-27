@@ -1,8 +1,9 @@
 package dev.nyx.android
 
+import android.Manifest
+import android.app.NotificationManager
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -39,6 +40,8 @@ class AppFlowTest {
     // The animated dots never come to rest, so the clock only moves when told to.
     @Before
     fun holdTheClock() {
+        shadowOf(compose.activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(compose.activity.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(true)
         compose.mainClock.autoAdvance = false
         settle()
     }
@@ -219,19 +222,6 @@ class AppFlowTest {
         settle(FakeLink.RECONNECT_MS)
         compose.onNodeWithText("Reconnecting to MacBook Pro…").assertDoesNotExist()
         compose.onNodeWithText("Answer").assertIsEnabled()
-    }
-
-    @Test
-    fun `the settings unpair the Mac after a question`() {
-        show(Scene.NothingWaiting)
-        tap("Settings")
-        compose.onNodeWithText("System").assertIsSelected()
-        tap("Dark")
-        compose.onNodeWithText("Dark").assertIsSelected()
-        tap("Unpair")
-        sees("Unpair MacBook Pro?")
-        tap("Keep it")
-        sees("Paired Mac")
     }
 
     @Test

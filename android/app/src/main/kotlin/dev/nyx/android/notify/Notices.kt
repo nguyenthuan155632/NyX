@@ -1,0 +1,167 @@
+package dev.nyx.android.notify
+
+import dev.nyx.android.link.Ask
+import dev.nyx.android.link.Pane
+import dev.nyx.android.link.Pane.Kind
+import dev.nyx.android.link.Pane.State
+import dev.nyx.android.link.Workspace
+import dev.nyx.android.settings.NotificationChoices
+
+// What to notify about. Pure: two snapshots in, the changes to the notifications out.
+
+/** The workspace at one moment, with the details of the questions in it. */
+data class Snapshot(val workspace: Workspace?, val asks: Map<Long, Ask> = emptyMap())
+
+/** One pane that has something to say. There is never more than one notice for a pane. */
+data class Notice(
+    val window: Long,
+    val tab: Long,
+    val pane: Long,
+    /** The title of the tab, such as "api-server". */
+    val place: String,
+    /** The name of the pane, such as "claude". */
+    val name: String,
+    val says: Says,
+    /** Unix seconds. */
+    val since: Long?,
+)
+
+sealed interface Says {
+    /** [ask] is null when only the plain question is known. */
+    data class Asks(val question: String?, val ask: Ask? = null) : Says
+    data class Finished(val detail: String?) : Says
+    data class StoppedWithError(val detail: String?) : Says
+    data class CommandEnded(val detail: String?, val failed: Boolean) : Says
+}
+
+sealed interface NoticeChange {
+    val pane: Long
+
+    /** Shows [notice] in place of what was shown for its pane. Without [alert] it changes quietly. */
+    data class Raise(val notice: Notice, val alert: Boolean = true) : NoticeChange {
+        override val pane get() = notice.pane
+    }
+
+    data class Clear(override val pane: Long) : NoticeChange
+}
+
+private data class Placed(val window: Long, val tab: Long, val place: String, val pane: Pane) {
+    fun notice(says: Says) = Notice(window, tab, pane.id, place, pane.name, says, pane.since)
+}
+
+private fun Snapshot.panes(): Map<Long, Placed> = workspace?.windows.orEmpty().flatMap { window ->
+    window.tabs.flatMap { tab -> tab.panes.map { Placed(window.id, tab.id, tab.title, it) } }
+}.associateBy { it.pane.id }
+
+/**
+ * What changes when the workspace goes from [before] to [after]. [before] is null for the first snapshot: agents
+ * that wait are told then, work that had already finished is not. Nothing is raised for the [openPane], which
+ * the user is looking at.
+ */
+fun noticeChanges(
+    before: Snapshot?,
+    after: Snapshot,
+    choices: NotificationChoices,
+    openPane: Long?,
+): List<NoticeChange> {
+    val old = before?.panes().orEmpty()
+    val new = after.panes()
+    val gone = (old.keys - new.keys).map { NoticeChange.Clear(it) }
+    return gone + new.values.mapNotNull { now ->
+        val was = old[now.pane.id]
+        if (now.pane.state == State.Waiting) {
+            waitingChange(was?.pane, before, now, after, choices, openPane)
+        } else {
+            endedChange(was?.pane, now, choices, openPane)
+        }
+    }
+}
+
+private fun waitingChange(
+    was: Pane?,
+    before: Snapshot?,
+    now: Placed,
+    after: Snapshot,
+    choices: NotificationChoices,
+    openPane: Long?,
+): NoticeChange? {
+    val pane = now.pane
+    val says = after.asks(pane)
+    // The same words with a later beginning are a new question: the last one was answered in between.
+    val stillWaiting = was?.state == State.Waiting && (was.since == pane.since || was.since == null)
+    val said = if (stillWaiting) before?.asks(was) else null
+    return when {
+        said == says -> null
+        // What is shown for the pane is out of date, and the new question is not to be shown.
+        !choices.needsAnswer || pane.id == openPane -> if (was != null) NoticeChange.Clear(pane.id) else null
+        // The same question with its details filled in is no news.
+        else -> NoticeChange.Raise(
+            now.notice(says),
+            alert = said == null || (said.question != null && said.question != says.question),
+        )
+    }
+}
+
+private fun endedChange(was: Pane?, now: Placed, choices: NotificationChoices, openPane: Long?): NoticeChange? {
+    val pane = now.pane
+    if (was == null || was.state == pane.state) return null
+    val says = ending(was, pane, choices)
+    return when {
+        says != null && pane.id != openPane -> NoticeChange.Raise(now.notice(says))
+        // The answer was given, or new work has begun. A pane that only falls idle keeps its last word.
+        was.state == State.Waiting || pane.state != State.Idle -> NoticeChange.Clear(pane.id)
+        else -> null
+    }
+}
+
+/** What there is to tell about work that ended, when the user wants to hear it. */
+private fun ending(was: Pane, now: Pane, choices: NotificationChoices): Says? {
+    val detail = now.detail?.takeIf { it.isNotBlank() }
+    return when (now.kind) {
+        Kind.Agent -> when (now.state) {
+            State.Finished -> Says.Finished(detail).takeIf { choices.finishes }
+            State.Failed -> Says.StoppedWithError(detail).takeIf { choices.stopsWithError }
+            else -> null
+        }
+        Kind.Command, Kind.Shell -> {
+            val ended = now.state == State.Finished || now.state == State.Failed || now.state == State.Idle
+            val seconds = now.since?.let { end -> was.since?.let { end - it } } ?: 0
+            Says.CommandEnded(detail, failed = now.state == State.Failed).takeIf {
+                choices.longCommand && was.state == State.Running && ended &&
+                    seconds > NotificationChoices.LongCommandSeconds
+            }
+        }
+        Kind.Web, Kind.Editor -> null
+    }
+}
+
+/** Details that belong to another question than the pane asks are older or newer than it, and are left out. */
+private fun Snapshot.asks(pane: Pane): Says.Asks {
+    val question = pane.question?.takeIf { it.isNotBlank() }
+    val ask = asks[pane.id]?.takeIf { question == null || it.question == question }
+    return Says.Asks(question ?: ask?.question, ask)
+}
+
+/** The notice of every agent that waits in this snapshot, to draw them again when something around them changes. */
+fun Snapshot.waitingNotices(): List<Notice> =
+    panes().values.filter { it.pane.state == State.Waiting }.map { it.notice(asks(it.pane)) }
+
+/** Tells one question of a pane from the next, also when both have the same words. */
+val Notice.questionKey: String
+    get() {
+        val asks = says as? Says.Asks
+        val details = when (val ask = asks?.ask) {
+            is Ask.Permission -> ask.command.orEmpty()
+            is Ask.Choice -> ask.options.joinToString("\n") { it.label }
+            null -> ""
+        }
+        return "$since\n${asks?.question}\n$details"
+    }
+
+/**
+ * The notice an answer may still be sent to: its pane waits, and asks what the user read. An answer from an old
+ * notification must never land on a newer question, nor one tap approve what is risky.
+ */
+fun Snapshot.answerable(pane: Long, questionKey: String): Notice? = waitingNotices().find {
+    it.pane == pane && it.questionKey == questionKey && ((it.says as Says.Asks).ask as? Ask.Permission)?.risky != true
+}

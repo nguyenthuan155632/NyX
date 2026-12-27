@@ -1,0 +1,142 @@
+package dev.nyx.android.settings
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.composable
+import dev.nyx.android.AppContainer
+import dev.nyx.android.main.SettingsRoute
+import dev.nyx.android.main.currentTime
+import dev.nyx.android.notify.rememberNotificationAccess
+import kotlinx.serialization.Serializable
+
+@Serializable
+data object TerminalTextRoute
+
+@Serializable
+data object KeyRowRoute
+
+@Serializable
+data object NotificationChoicesRoute
+
+@Serializable
+data object PairedMacRoute
+
+@Serializable
+data object VoiceLanguageRoute
+
+/** The settings and every page they lead to. */
+fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContainer, macName: String, bottom: Dp) {
+    val store = container.settings
+    val back: () -> Unit = { nav.popBackStack() }
+
+    composable<SettingsRoute> { SettingsHome(nav, container, bottom) }
+    composable<TerminalTextRoute> {
+        val settings by store.settings.collectAsStateWithLifecycle()
+        TerminalTextScreen(settings.terminal, bottom, back, store::changeTerminal)
+    }
+    composable<KeyRowRoute> {
+        val settings by store.settings.collectAsStateWithLifecycle()
+        KeyRowScreen(settings.keyRow, bottom, back, store::changeKeyRow)
+    }
+    composable<NotificationChoicesRoute> {
+        val settings by store.settings.collectAsStateWithLifecycle()
+        val access = rememberNotificationAccess()
+        NotificationChoicesScreen(
+            settings.notifications,
+            access.allowed,
+            bottom,
+            back,
+            onAllow = access.ask,
+            onChange = store::changeNotifications,
+        )
+    }
+    composable<PairedMacRoute> {
+        val settings by store.settings.collectAsStateWithLifecycle()
+        val link by container.link.state.collectAsStateWithLifecycle()
+        val info by container.macs.mac.collectAsStateWithLifecycle()
+        val now = currentTime(link)
+        PairedMacScreen(
+            macName,
+            info,
+            macStatus(link, info, now),
+            settings.paneSize,
+            now,
+            bottom,
+            back,
+            store::choosePaneSize,
+            onUnpair = container.link::unpair,
+        )
+    }
+    composable<VoiceLanguageRoute> {
+        val settings by store.settings.collectAsStateWithLifecycle()
+        val offer by container.voices.offer.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { container.voices.refresh() }
+        VoiceLanguageScreen(
+            settings.voiceLanguage,
+            phoneLanguage(),
+            offer,
+            bottom,
+            back,
+            store::chooseVoiceLanguage,
+            container.voices::download,
+        )
+    }
+}
+
+@Composable
+private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom: Dp) {
+    val settings by container.settings.settings.collectAsStateWithLifecycle()
+    val link by container.link.state.collectAsStateWithLifecycle()
+    val info by container.macs.mac.collectAsStateWithLifecycle()
+    val offer by container.voices.offer.collectAsStateWithLifecycle()
+    val access = rememberNotificationAccess()
+    var triedAt by rememberSaveable { mutableStateOf<Long?>(null) }
+    var choosingTheme by rememberSaveable { mutableStateOf(false) }
+    var anotherMac by rememberSaveable { mutableStateOf(false) }
+    val now = currentTime(link to triedAt)
+    val mac = macStatus(link, info, now, triedAt)
+    val voice = voiceStatus(settings.voiceLanguage, phoneLanguage(), offer)
+    LaunchedEffect(Unit) { container.voices.refresh() }
+
+    SettingsScreen(
+        mac,
+        settings,
+        voice,
+        access.allowed,
+        now,
+        bottom,
+        SettingsActions(
+            openMac = { nav.navigate(PairedMacRoute) },
+            pair = { anotherMac = true },
+            retry = {
+                triedAt = System.currentTimeMillis() / 1000
+                container.link.retry()
+            },
+            theme = { choosingTheme = true },
+            terminalText = { nav.navigate(TerminalTextRoute) },
+            keyRow = { nav.navigate(KeyRowRoute) },
+            notifications = { nav.navigate(NotificationChoicesRoute) },
+            voiceLanguage = { nav.navigate(VoiceLanguageRoute) },
+            useEnglish = { container.settings.chooseVoiceLanguage(englishTag(offer)) },
+            downloadVoice = { container.voices.download(downloadTag(voice.tag, offer)) },
+        ),
+    )
+    if (choosingTheme) {
+        ThemeSheet(settings.theme, container.settings::chooseTheme, onDismiss = { choosingTheme = false })
+    }
+    if (anotherMac && mac is MacStatus.Connected) {
+        OneMacSheet(mac.name, onOpenMac = { nav.navigate(PairedMacRoute) }, onDismiss = { anotherMac = false })
+    }
+}
+
+@Composable
+private fun phoneLanguage(): String = LocalConfiguration.current.locales[0].toLanguageTag()

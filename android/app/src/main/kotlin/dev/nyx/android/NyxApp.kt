@@ -15,6 +15,7 @@ import dev.nyx.android.debug.DebugMenuHost
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.main.MainScreen
+import dev.nyx.android.notify.NoticeHost
 import dev.nyx.android.pair.PairFlow
 
 /** Pairing until the Mac is connected, its workspace from then on. */
@@ -34,14 +35,7 @@ fun NyxApp(container: AppContainer) {
             if (macName == null) {
                 PairFlow(container.link, shown)
             } else {
-                MainScreen(
-                    container.link,
-                    container.themes,
-                    macName,
-                    online = shown is LinkState.Connected,
-                    agents = container.agents,
-                    replyVoice = container.replyVoice,
-                )
+                NoticeHost(container) { MainScreen(container, macName, online = shown is LinkState.Connected) }
             }
         }
     }

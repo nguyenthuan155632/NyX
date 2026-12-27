@@ -1,5 +1,6 @@
 package dev.nyx.android
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -11,16 +12,18 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.design.NyxTheme
+import dev.nyx.android.notify.NoticeLinks
 import dev.nyx.android.settings.ThemeChoice
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val container = (application as NyxApplication).container
+        if (savedInstanceState == null) follow(intent)
         enableEdgeToEdge()
         setContent {
-            val theme by container.themes.choice.collectAsStateWithLifecycle()
-            val dark = when (theme) {
+            val settings by container.settings.settings.collectAsStateWithLifecycle()
+            val dark = when (settings.theme) {
                 ThemeChoice.System -> isSystemInDarkTheme()
                 ThemeChoice.Light -> false
                 ThemeChoice.Dark -> true
@@ -32,5 +35,15 @@ class MainActivity : ComponentActivity() {
             }
             NyxTheme(dark) { NyxApp(container) }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        follow(intent)
+    }
+
+    /** Goes where the notification that was tapped points to. */
+    private fun follow(intent: Intent?) {
+        NoticeLinks.openRequest(intent)?.let { (application as NyxApplication).container.notices.request.value = it }
     }
 }
