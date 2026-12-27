@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,7 +40,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import dev.nyx.android.design.FieldShape
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 
@@ -122,6 +122,9 @@ fun CodeBoxes(
     )
 }
 
+/** The pages draw the boxes of the code with corners of 14 dp, between those of a key and of a field. */
+private val BoxShape = RoundedCornerShape(14.dp)
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun RowScope.CodeBox(character: Char?, active: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
@@ -130,9 +133,9 @@ private fun RowScope.CodeBox(character: Char?, active: Boolean, onClick: () -> U
         Modifier
             .weight(1f)
             .heightIn(min = 60.dp)
-            .clip(FieldShape)
+            .clip(BoxShape)
             .background(colors.card)
-            .border(if (active) 2.dp else 1.dp, if (active) colors.accent else colors.line, FieldShape)
+            .border(if (active) 2.dp else 1.dp, if (active) colors.accent else colors.line, BoxShape)
             .combinedClickable(onLongClick = onLongClick, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

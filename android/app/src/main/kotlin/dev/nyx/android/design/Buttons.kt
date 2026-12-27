@@ -22,7 +22,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 enum class ButtonLook {
@@ -37,14 +39,41 @@ enum class ButtonLook {
 
     /** Over the dark camera view. */
     OnViewfinder,
+
+    /** An action like any other, without a colour of its own. */
+    Neutral,
+
+    /** Takes something away: unpair, discard. */
+    Danger,
+
+    /** Text only, in the size of a button. */
+    Text,
 }
+
+enum class ButtonSize(internal val height: Dp, internal val radius: Dp) {
+    /** In the bar over a workspace. */
+    Small(48.dp, 24.dp),
+    Regular(52.dp, 26.dp),
+
+    /** The answer to an agent: Approve once, Deny. */
+    Answer(60.dp, 30.dp),
+}
+
+private val ButtonSize.style: TextStyle
+    get() = when (this) {
+        ButtonSize.Small -> NyxType.buttonSmall
+        ButtonSize.Regular -> NyxType.button
+        ButtonSize.Answer -> NyxType.buttonLarge
+    }
 
 private class ButtonColors(val fill: Color, val text: Color, val border: Color = Color.Transparent)
 
 @Composable
 private fun ButtonLook.colors(enabled: Boolean): ButtonColors {
     val c = Nyx.colors
-    if (!enabled && this != ButtonLook.OnAccent) return ButtonColors(c.sunken, c.muted)
+    if (!enabled && this != ButtonLook.OnAccent) {
+        return ButtonColors(if (this == ButtonLook.Text) Color.Transparent else c.sunken, c.muted)
+    }
     return when (this) {
         ButtonLook.Primary -> ButtonColors(c.accent, c.onAccent)
         ButtonLook.Tinted -> ButtonColors(c.tint, c.onTint)
@@ -53,10 +82,11 @@ private fun ButtonLook.colors(enabled: Boolean): ButtonColors {
             if (enabled) ButtonColors(c.onAccent, c.accent) else ButtonColors(c.onAccent.copy(alpha = 0.5f), c.accent)
         ButtonLook.OnAccentOutlined -> ButtonColors(Color.Transparent, c.onAccent, c.onAccent)
         ButtonLook.OnViewfinder -> ButtonColors(Color.Transparent, ViewfinderColors.ink, ViewfinderColors.muted)
+        ButtonLook.Neutral -> ButtonColors(c.sunken, c.ink)
+        ButtonLook.Danger -> ButtonColors(c.badSoft, c.bad)
+        ButtonLook.Text -> ButtonColors(Color.Transparent, c.onTint)
     }
 }
-
-private val ButtonShape = RoundedCornerShape(26.dp)
 
 @Composable
 fun NyxButton(
@@ -66,22 +96,24 @@ fun NyxButton(
     look: ButtonLook = ButtonLook.Primary,
     enabled: Boolean = true,
     glyph: Glyph? = null,
+    size: ButtonSize = ButtonSize.Regular,
 ) {
     val colors = look.colors(enabled)
+    val shape = RoundedCornerShape(size.radius)
     CompositionLocalProvider(LocalContentColor provides colors.text) {
         Row(
             modifier
-                .heightIn(min = 52.dp)
-                .clip(ButtonShape)
+                .heightIn(min = size.height)
+                .clip(shape)
                 .background(colors.fill)
-                .border(1.dp, colors.border, ButtonShape)
+                .border(1.dp, colors.border, shape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (glyph != null) GlyphIcon(glyph, 20.dp, colors.text)
-            Text(text, style = NyxType.button, textAlign = TextAlign.Center)
+            Text(text, style = size.style, textAlign = TextAlign.Center)
         }
     }
 }
@@ -95,13 +127,14 @@ fun QuietButton(
     enabled: Boolean = true,
     color: Color = Nyx.colors.onTint,
     glyph: Glyph? = null,
+    disabledColor: Color = Nyx.colors.muted,
 ) {
-    val shown = if (enabled) color else Nyx.colors.muted
+    val shown = if (enabled) color else disabledColor
     CompositionLocalProvider(LocalContentColor provides shown) {
         Row(
             modifier
                 .heightIn(min = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(KeyShape)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
@@ -114,13 +147,28 @@ fun QuietButton(
 }
 
 @Composable
-fun GlyphButton(glyph: Glyph, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun GlyphButton(glyph: Glyph, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) =
+    RoundButton(glyph, description, onClick, modifier)
+
+/** An icon to tap on, plain or on a round plate of colour [fill]. */
+@Composable
+fun RoundButton(
+    glyph: Glyph,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 48.dp,
+    fill: Color = Color.Transparent,
+    color: Color = Nyx.colors.ink,
+    enabled: Boolean = true,
+) {
     Box(
         modifier
-            .size(48.dp)
+            .size(size)
             .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .background(fill)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
-    ) { GlyphIcon(glyph, 23.dp, Nyx.colors.ink) }
+    ) { GlyphIcon(glyph, 23.dp, color) }
 }

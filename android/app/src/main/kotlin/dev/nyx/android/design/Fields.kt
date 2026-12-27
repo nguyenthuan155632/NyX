@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -18,14 +17,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 
-val FieldShape = RoundedCornerShape(14.dp)
-
+/** A text field. On a sheet, which has the colour of a card, [fill] it with the background instead. */
 @Composable
 fun NyxField(
     value: String,
@@ -37,6 +36,7 @@ fun NyxField(
     singleLine: Boolean = true,
     options: KeyboardOptions = KeyboardOptions.Default,
     actions: KeyboardActions = KeyboardActions.Default,
+    fill: Color = Nyx.colors.card,
 ) {
     val colors = Nyx.colors
     val interactions = remember { MutableInteractionSource() }
@@ -55,7 +55,7 @@ fun NyxField(
             Box(
                 Modifier
                     .heightIn(min = 60.dp)
-                    .background(colors.card, FieldShape)
+                    .background(fill, FieldShape)
                     .border(
                         if (focused) 2.dp else 1.dp,
                         if (focused) colors.accent else colors.line,
