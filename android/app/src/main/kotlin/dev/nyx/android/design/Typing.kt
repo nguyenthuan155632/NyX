@@ -9,12 +9,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusTarget
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -35,6 +38,17 @@ class Typing {
         internal set
 
     internal val focus = FocusRequester()
+
+    /** See [restsHere]. */
+    internal val rest = FocusRequester()
+    internal var rests by mutableStateOf(false)
+    internal var hasRest = false
+
+    /** Something around the field has the focus, or the field itself. */
+    internal var hasFocus = false
+
+    /** How often a field was taken away. */
+    internal var taken by mutableIntStateOf(0)
     internal var leave: () -> Unit = {}
     private var keyboardWasUp = false
 
@@ -51,6 +65,12 @@ class Typing {
     /** Brings the keyboard, as a tap in the field does. */
     fun begin() {
         focus.requestFocus()
+    }
+
+    /** False when there is no place for it. */
+    internal fun toRest(): Boolean {
+        rests = true
+        return (hasRest && rest.requestFocus()).also { rests = it }
     }
 
     /** The keyboard came, or went without this page having asked for it, as with Back. */
@@ -83,8 +103,17 @@ fun rememberTyping(): Typing {
     SideEffect {
         typing.leave = {
             keyboard?.hide()
-            focus.clearFocus()
+            // Without a place to rest.
+            if (!typing.toRest()) focus.clearFocus()
         }
+    }
+    val before = remember { Before() }
+    LaunchedEffect(typing.inField, typing.taken) {
+        // Taken away while it was typed into. With a keyboard of its own the device has given the focus to Back by now.
+        val lost = typing.taken != before.taken || !typing.hasFocus
+        if (before.inField && !typing.inField && lost) typing.toRest()
+        before.inField = typing.inField
+        before.taken = typing.taken
     }
     val up = WindowInsets.isImeVisible
     LaunchedEffect(up) { typing.keyboard(up) }
@@ -98,6 +127,9 @@ fun rememberTyping(): Typing {
     return typing
 }
 
+/** What was known of the field a moment ago. */
+private class Before(var inField: Boolean = false, var taken: Int = 0)
+
 /** Longer than any keyboard takes to go. */
 private const val GOES_MS = 1_000L
 
@@ -105,8 +137,32 @@ private const val GOES_MS = 1_000L
 @Composable
 fun Modifier.typedInto(typing: Typing): Modifier {
     // A field that is taken away while it is typed into does not say that it lost the focus.
-    DisposableEffect(typing) { onDispose { typing.inField = false } }
+    DisposableEffect(typing) {
+        onDispose {
+            typing.inField = false
+            typing.taken++
+        }
+    }
     return focusRequester(typing.focus).onFocusChanged { typing.inField = it.isFocused }
+}
+
+/**
+ * What is around the field that [typing] is about. It has the focus once the field was left, and does nothing with the keys
+ * that still come: Android would give them to what is first on the page, and there a space is a tap on Back.
+ */
+@Composable
+fun Modifier.restsHere(typing: Typing): Modifier {
+    DisposableEffect(typing) {
+        typing.hasRest = true
+        onDispose { typing.hasRest = false }
+    }
+    return focusRequester(typing.rest)
+        .onFocusChanged {
+            typing.hasFocus = it.hasFocus
+            if (!it.isFocused) typing.rests = false
+        }
+        .focusProperties { canFocus = typing.rests }
+        .focusTarget()
 }
 
 /** A finger that scrolls what is in here puts the keyboard away. */

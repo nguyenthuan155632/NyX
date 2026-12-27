@@ -63,6 +63,7 @@ import dev.nyx.android.design.Space
 import dev.nyx.android.design.WideFrom
 import dev.nyx.android.design.dragEnds
 import dev.nyx.android.design.rememberTyping
+import dev.nyx.android.design.restsHere
 import dev.nyx.android.diff.joined
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentInfo
@@ -339,8 +340,9 @@ private fun Chat(
     // Into the field, to be read over: only the person sends it.
     if (speaking) VoiceSheet({ draft.text = joined(draft.text, it) }, { speaking = false })
 
+    val page = modifier.restsHere(typing)
     if (shape is DockShape.Beside && dock != Dock.Field) {
-        Row(modifier) {
+        Row(page) {
             Column(Modifier.weight(1f)) {
                 top()
                 if (!online) OfflineBanner(actions.retry)
@@ -354,7 +356,7 @@ private fun Chat(
             // The answers would cover it.
             writingTo = ask?.id
         }
-        Column(modifier.dropsPictures(dropped.takeIf { attach?.takes == true && online && !view.closed })) {
+        Column(page.dropsPictures(dropped.takeIf { attach?.takes == true && online && !view.closed })) {
             top()
             if (!online) OfflineBanner(actions.retry)
             // The conversation goes on under what floats over its end.

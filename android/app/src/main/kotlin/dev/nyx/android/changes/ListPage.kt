@@ -36,6 +36,7 @@ import dev.nyx.android.design.Tone
 import dev.nyx.android.design.Typing
 import dev.nyx.android.design.dragEnds
 import dev.nyx.android.design.rememberTyping
+import dev.nyx.android.design.restsHere
 import dev.nyx.android.design.typedInto
 import dev.nyx.android.diff.PageLayout
 import dev.nyx.android.link.ChangedFile
@@ -167,7 +168,7 @@ private fun CommitBar(model: ChangesModel, layout: PageLayout, online: Boolean, 
     val staged = model.groups.staged.size
     val roomy = layout == PageLayout.Roomy
     val ready = staged > 0 && !model.committing && (!roomy || commitMessage(model.message) != null)
-    Column(if (roomy) Modifier.imePadding() else Modifier) {
+    Column(if (roomy) Modifier.imePadding().restsHere(typing) else Modifier) {
         Divider()
         Column(
             Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + bottom),

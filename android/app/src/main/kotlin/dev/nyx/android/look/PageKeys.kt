@@ -36,6 +36,7 @@ import dev.nyx.android.design.RoundButton
 import dev.nyx.android.design.Space
 import dev.nyx.android.design.described
 import dev.nyx.android.design.rememberTyping
+import dev.nyx.android.design.restsHere
 import dev.nyx.android.design.typedInto
 import dev.nyx.android.diff.joined
 import dev.nyx.android.link.LookAct
@@ -92,7 +93,7 @@ private fun TypeInto(enabled: Boolean, onAct: (LookAct) -> Unit, modifier: Modif
         onAct(LookAct.Text(text))
         text = ""
     }
-    Row(modifier, Arrangement.spacedBy(Space.s4), Alignment.CenterVertically) {
+    Row(modifier.restsHere(typing), Arrangement.spacedBy(Space.s4), Alignment.CenterVertically) {
         NyxField(
             text,
             { text = it },

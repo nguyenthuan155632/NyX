@@ -32,6 +32,7 @@ import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.RoundButton
 import dev.nyx.android.design.rememberTyping
+import dev.nyx.android.design.restsHere
 import dev.nyx.android.design.typedInto
 import dev.nyx.android.diff.joined
 import dev.nyx.android.link.Repo
@@ -51,7 +52,7 @@ fun CommitSheet(model: ChangesModel, repo: Repo, online: Boolean, onDismiss: () 
         LaunchedEffect(model.answers) { if (model.answers != before) close {} }
 
         Text(commitContent(repo, staged, rememberWords()), style = NyxType.rowText, color = Nyx.colors.muted)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.restsHere(typing), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.changes_message), style = NyxType.label)
             MessageField(model.message, model::type, Modifier.typedInto(typing), rows = 4)
             // The page and what it says are behind this sheet.
