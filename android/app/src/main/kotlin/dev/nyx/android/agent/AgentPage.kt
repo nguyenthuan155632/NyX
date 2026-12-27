@@ -48,6 +48,7 @@ import dev.nyx.android.agent.voice.VoiceState
 import dev.nyx.android.attach.AttachFieldSheet
 import dev.nyx.android.attach.Attaching
 import dev.nyx.android.attach.NoteActions
+import dev.nyx.android.attach.OnPicture
 import dev.nyx.android.attach.dropsPictures
 import dev.nyx.android.attach.rememberAttachField
 import dev.nyx.android.attach.rememberDraft
@@ -324,7 +325,12 @@ private fun Chat(
             Box(Modifier.width(420.dp).fillMaxHeight()) { DockContent(dock, below) }
         }
     } else {
-        Column(modifier.dropsPictures(attach?.takeIf { it.takes && online && !view.closed }?.onPicture)) {
+        val dropped: OnPicture = { uri, letGo ->
+            attach?.onPicture?.invoke(uri, letGo) ?: letGo()
+            // The answers would cover it.
+            writingTo = ask?.id
+        }
+        Column(modifier.dropsPictures(dropped.takeIf { attach?.takes == true && online && !view.closed })) {
             top()
             if (!online) OfflineBanner(actions.retry)
             // The conversation goes on under what floats over its end.
