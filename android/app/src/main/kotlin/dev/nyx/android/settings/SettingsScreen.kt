@@ -35,6 +35,7 @@ class SettingsActions(
     val pair: () -> Unit = {},
     val retry: () -> Unit = {},
     val theme: () -> Unit = {},
+    val smoothScrolling: (Boolean) -> Unit = {},
     val terminalText: () -> Unit = {},
     val keyRow: () -> Unit = {},
     val notifications: () -> Unit = {},
@@ -63,6 +64,14 @@ fun SettingsScreen(
     SettingsGroup(stringResource(R.string.settings_paired_macs)) { MacRows(mac, now, actions) }
     SettingsGroup(stringResource(R.string.settings_look)) {
         ListRow(stringResource(R.string.settings_theme), note = stringResource(settings.theme.label), glyph = Glyphs.Moon, onClick = actions.theme)
+        RowDivider(afterGlyph = true)
+        SwitchRow(
+            stringResource(R.string.settings_smooth),
+            stringResource(R.string.settings_smooth_note),
+            settings.smoothScrolling,
+            Glyphs.Waves,
+            actions.smoothScrolling,
+        )
         RowDivider(afterGlyph = true)
         ListRow(
             stringResource(R.string.settings_terminal_text),

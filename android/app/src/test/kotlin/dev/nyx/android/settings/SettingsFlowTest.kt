@@ -103,6 +103,14 @@ class SettingsFlowTest {
     }
 
     @Test
+    fun `smooth scrolling is on until it is turned off`() {
+        openSettings()
+        assertTrue(stored.smoothScrolling)
+        tap("Smooth scrolling")
+        assertFalse(stored.smoothScrolling)
+    }
+
+    @Test
     fun `the terminal text follows its page`() {
         openSettings()
         tap("Terminal text")

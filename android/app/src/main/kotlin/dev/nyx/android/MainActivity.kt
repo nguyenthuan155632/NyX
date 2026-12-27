@@ -12,6 +12,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.design.NyxTheme
+import dev.nyx.android.main.preferFastDisplay
 import dev.nyx.android.notify.NoticeLinks
 import dev.nyx.android.pair.incomingPairLink
 import dev.nyx.android.settings.ThemeChoice
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
                 val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
                 enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
             }
+            LaunchedEffect(settings.smoothScrolling) { window.preferFastDisplay(settings.smoothScrolling) }
             NyxTheme(dark) { NyxApp(container) }
         }
     }

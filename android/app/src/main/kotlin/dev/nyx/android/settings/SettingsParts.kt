@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.BackBar
 import dev.nyx.android.design.ButtonLook
+import dev.nyx.android.design.Glyph
 import dev.nyx.android.design.GlyphIcon
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.ListCard
@@ -101,10 +102,11 @@ internal fun ChoiceRow(title: String, note: String? = null, chosen: Boolean, onC
 
 /** The whole row turns the switch. */
 @Composable
-internal fun SwitchRow(title: String, note: String? = null, on: Boolean, onChange: (Boolean) -> Unit) = ListRow(
+internal fun SwitchRow(title: String, note: String? = null, on: Boolean, glyph: Glyph? = null, onChange: (Boolean) -> Unit) = ListRow(
     title,
     Modifier.toggleable(on, role = Role.Switch, onValueChange = onChange),
     note,
+    glyph,
 ) { NyxSwitch(on, onChange = null) }
 
 /** For what cannot be taken back. */

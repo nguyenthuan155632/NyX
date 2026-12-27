@@ -44,6 +44,8 @@ class SettingsStore(
 
     fun chooseTheme(theme: ThemeChoice) = update { it.copy(theme = theme) }
 
+    fun chooseSmoothScrolling(smooth: Boolean) = update { it.copy(smoothScrolling = smooth) }
+
     fun changeTerminal(change: (TerminalText) -> TerminalText) = update { it.copy(terminal = change(it.terminal)) }
 
     fun changeKeyRow(change: (KeyRow) -> KeyRow) = update { it.copy(keyRow = change(it.keyRow)) }

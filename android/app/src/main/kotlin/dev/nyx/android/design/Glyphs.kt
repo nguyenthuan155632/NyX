@@ -91,6 +91,7 @@ object Glyphs {
     /** [Tick] and [CrossSmall] at the size of a line of text. */
     val Done = Glyph(24f, 2.2f) { line("M5 12.5 l4.5 4.5 L19 7.5") }
     val Moon = Glyph(24f, 1.7f) { line("M19.5 14 A8 8 0 1 1 9.5 4.5 A6.5 6.5 0 0 0 19.5 14 z") }
+    val Waves = Glyph(24f, 1.7f) { line("M3.5 9.5 c2.8 -3 5.7 -3 8.5 0 c2.8 3 5.7 3 8.5 0 M3.5 15.5 c2.8 -3 5.7 -3 8.5 0 c2.8 3 5.7 3 8.5 0") }
     val Letters = Glyph(24f, 1.7f) { line("M4 18 L9 6 l5 12 M5.7 14 h6.6 M15.5 18 l2.7 -7 l2.8 7 M16.5 15.5 h3.5") }
     val Prompt = Glyph(24f, 1.7f) { line("M5 7 l5 5 l-5 5 M12.5 18 H19") }
     val Bell = Glyph(24f, 1.7f) { line("M6 16.5 V11 a6 6 0 0 1 12 0 v5.5 l1.5 1.5 h-15 z M10 20.5 h4") }

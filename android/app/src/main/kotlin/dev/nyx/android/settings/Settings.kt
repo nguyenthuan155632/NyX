@@ -16,6 +16,8 @@ import kotlinx.serialization.encoding.Encoder
 @Serializable
 data class Settings(
     val theme: ThemeChoice = ThemeChoice.System,
+    /** The display runs at its highest rate while something moves. */
+    val smoothScrolling: Boolean = true,
     val terminal: TerminalText = TerminalText(),
     val keyRow: KeyRow = KeyRow(),
     val notifications: NotificationChoices = NotificationChoices(),

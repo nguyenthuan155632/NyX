@@ -127,6 +127,7 @@ private fun SettingsHome(nav: NavHostController, container: AppContainer, bottom
                 container.link.retry()
             },
             theme = { choosingTheme = true },
+            smoothScrolling = container.settings::chooseSmoothScrolling,
             terminalText = { nav.navigate(TerminalTextRoute) },
             keyRow = { nav.navigate(KeyRowRoute) },
             notifications = { nav.navigate(NotificationChoicesRoute) },
