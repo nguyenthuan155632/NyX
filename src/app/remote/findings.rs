@@ -15,8 +15,16 @@ use crate::remote::{Front, unix};
 const SETTLES: Duration = Duration::from_millis(400);
 /// So many times as long as a look took it is not looked again.
 const RESTS: u32 = 10;
+/// The most that comes to: one look that took long on a busy Mac must not leave
+/// a phone with old lines for minutes.
+const LONGEST: Duration = Duration::from_secs(20);
 
 const NO_AGENT: &str = "there is no agent in this pane";
+
+/// How long after files changed the lines are looked for, when the last look took `took`.
+fn rests(took: Duration) -> Duration {
+    took.saturating_mul(RESTS).clamp(SETTLES, LONGEST)
+}
 
 impl App {
     /// The reviews are `reviews` now.
@@ -46,14 +54,16 @@ impl App {
     pub(super) fn lines_may_move(&mut self) {
         if self.remote.recheck.is_none()
             && !self.reviews.is_empty()
-            && let Some(running) = &self.remote.running
+            && self.remote.running.is_some()
         {
-            self.remote.recheck = Some(Instant::now() + (running.link.checks.took() * RESTS).max(SETTLES));
+            self.remote.recheck = Some(Instant::now());
         }
     }
 
     pub(super) fn recheck_due(&mut self, now: Instant) -> Option<Instant> {
-        let at = self.remote.recheck?;
+        // By the last look there was, which can be a quicker one than when they changed.
+        let took = self.remote.running.as_ref().map_or(Duration::ZERO, |running| running.link.checks.took());
+        let at = self.remote.recheck? + rests(took);
         if at > now {
             return Some(at);
         }
@@ -140,5 +150,17 @@ impl App {
             Some(why) => drop(reply.try_send(Err(why))),
             None => self.type_for_phone(id, text, asked, reply),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_look_does_not_put_the_next_off_for_minutes() {
+        assert_eq!(rests(Duration::ZERO), SETTLES);
+        assert_eq!(rests(Duration::from_millis(100)), Duration::from_secs(1));
+        assert_eq!(rests(Duration::from_secs(30)), LONGEST);
     }
 }

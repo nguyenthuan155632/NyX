@@ -60,7 +60,7 @@ pub(crate) struct Remote {
     keys: Vec<agents::Keys>,
     /// When something came into the reviews.
     times: crate::remote::reviews::times::Times,
-    /// When the lines of the findings are looked for again.
+    /// Since when the lines of the findings are to be looked for again.
     recheck: Option<Instant>,
     /// A pairing that `nyx remote pair` waits for.
     ticket: Option<command::Ticket>,
