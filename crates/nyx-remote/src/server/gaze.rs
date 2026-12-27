@@ -88,7 +88,7 @@ impl Gaze {
     pub(crate) fn seen(&self) -> Vec<(PeerId, LookTarget)> {
         let state = lock(&self.state);
         let glances = state.glances.iter().filter(|(.., at)| at.elapsed() < GLANCE).map(|(peer, target, _)| (*peer, *target));
-        state.plan.watched().chain(glances).collect()
+        state.plan.watched(Instant::now(), GLANCE).chain(glances).collect()
     }
 
     pub(crate) fn changed(&self, target: &LookTarget, least: Duration) {
@@ -123,6 +123,7 @@ impl Gaze {
             let revision = self.revision();
             // As in `pump`, it outlives a bug of the app.
             let shot = catch_unwind(AssertUnwindSafe(|| look::take(shared, target, max))).unwrap_or_else(|_| Err("NyX could not take the picture".into()));
+            lock(&self.state).plan.came(&target, max, shot.is_ok(), Instant::now());
             let message = match shot {
                 Ok(shot) => FromMac::Look { target, shot },
                 Err(error) => FromMac::LookFailed { target, error },

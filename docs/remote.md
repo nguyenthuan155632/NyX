@@ -945,7 +945,8 @@ to be so:
   deliberate: a Mac at which nobody sits is not to be open to a phone because it once was.
   Nothing of it is in the config, and no command turns it on, as whoever runs commands in a pane
   could then give the permissions of NyX to a phone of their own.
-- **The phone sees it now**: it watches this target, or took a picture of it in the last seconds.
+- **The phone sees it now**: it watches this target, or took a picture of it in the last seconds. One that watches
+  and gets only errors in place of pictures, for longer than ten seconds or from the start, does not see it.
 - **Nothing private is open, and nothing that is kept on the Mac**, exactly as for the pictures.
 - **macOS allows it**: NyX needs the Accessibility permission. NyX has macOS ask for it once,
   the first time that a phone does something without it, and never again. After that the phone is told where
@@ -1025,7 +1026,7 @@ What is watched comes like this:
 - When the app says that something looks different (`Server::look_changed`), the next picture
   is taken at once, but not within 500 milliseconds after the last. NyX says so when a page
   came or finished loading, and when it did what the phone asked for.
-- `Server::looks` says which phone looks at what, for the person at the Mac.
+- `Server::looks` says which phone looks at what, for the person at the Mac. A phone that gets only errors is not in it.
 
 ### Notes
 

@@ -236,8 +236,8 @@ impl Server {
     }
 
     /// Which device looks at what, once for each: what it has pictures sent of as
-    /// they change, and what it got one of in the last ten seconds. For the
-    /// person at the Mac to see.
+    /// they change, and what it got one of in the last ten seconds. A phone that
+    /// is sent nothing but errors does not look. For the person at the Mac to see.
     pub fn looks(&self) -> Vec<(DeviceId, LookTarget)> {
         let seen = self.shared.gaze.seen();
         let known: BTreeSet<_> = seen.into_iter().filter_map(|(peer, target)| Some((self.shared.peers.device(peer)?, target))).collect();

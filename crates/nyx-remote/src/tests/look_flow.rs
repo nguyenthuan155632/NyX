@@ -126,6 +126,20 @@ fn the_mac_knows_who_looks_at_what() {
 }
 
 #[test]
+fn a_phone_that_gets_no_picture_does_not_look() {
+    let mac = Gallery::new();
+    let phone = mac.pair("One");
+    let session = mac.session(&phone);
+    mac.becomes(Err("NyX needs Screen Recording permission on this Mac".into()));
+    session.look_watch(PAGE, 800, Duration::from_millis(500), LONG).unwrap();
+    session.next_event(LONG).unwrap();
+    until("it counts no more", || mac.server.looks().is_empty());
+    mac.becomes(Ok(shot("two")));
+    assert_eq!(next(&session), b"two");
+    assert_eq!(mac.server.looks(), [(phone.device_id, PAGE)]);
+}
+
+#[test]
 fn only_so_much_is_looked_at_at_once() {
     let mac = Gallery::new();
     let phones = [mac.session(&mac.pair("One")), mac.session(&mac.pair("Two")), mac.session(&mac.pair("Three"))];

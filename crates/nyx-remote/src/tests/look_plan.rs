@@ -96,3 +96,21 @@ fn only_so_much_is_looked_at() {
     plan.leave(3);
     plan.keep(4, "x", LookTarget::pane(4), 800, LEAST).unwrap();
 }
+
+#[test]
+fn whoever_gets_only_errors_does_not_look() {
+    let (start, mut plan) = (Instant::now(), Plan::default());
+    let (screen, still) = (LookTarget::screen(1), ms(10_000));
+    let looks = |plan: &Plan<&str>, at| plan.watched(at, still).count();
+    plan.keep(1, "a", screen, 800, ms(2000)).unwrap();
+    plan.begin(1, &screen, start);
+    assert_eq!((plan.due(start), looks(&plan, start)), (Due::Look { target: screen, max: 800, views: vec!["a"] }, 1));
+    plan.came(&screen, 800, false, start);
+    assert_eq!(looks(&plan, start), 0, "it never saw it");
+    plan.came(&screen, 800, true, start);
+    assert_eq!(looks(&plan, start + ms(60_000)), 1, "nothing went wrong since, however long that is");
+    plan.came(&screen, 800, false, start + ms(3000));
+    assert_eq!((looks(&plan, start + ms(9000)), looks(&plan, start + ms(10_000))), (1, 0), "one that fails now and then is no reason");
+    plan.came(&screen, 1200, true, start + ms(11_000));
+    assert_eq!(looks(&plan, start + ms(11_000)), 0, "that was of another size");
+}
