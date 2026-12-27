@@ -710,7 +710,7 @@ fn unquoted(command: &str, wanted: &str) -> bool {
 }
 
 /// `path` as a word of a shell command.
-fn shell_word(path: &Path) -> String {
+pub(crate) fn shell_word(path: &Path) -> String {
     let text = path.display().to_string();
     if text.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-+@%=:,".contains(&b)) {
         text

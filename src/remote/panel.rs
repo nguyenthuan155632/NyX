@@ -31,14 +31,16 @@ pub enum Deed {
     Pages(bool),
     /// And of a whole screen.
     Screen(bool),
+    /// Whether they send any.
+    Pictures(bool),
 }
 
 impl Deed {
     /// The words on its button.
     pub fn says(self) -> &'static str {
         match self {
-            Deed::TurnOn | Deed::Pages(true) | Deed::Screen(true) => "Turn on",
-            Deed::TurnOff | Deed::Pages(false) | Deed::Screen(false) => "Turn off",
+            Deed::TurnOn | Deed::Pages(true) | Deed::Screen(true) | Deed::Pictures(true) => "Turn on",
+            Deed::TurnOff | Deed::Pages(false) | Deed::Screen(false) | Deed::Pictures(false) => "Turn off",
             Deed::Remove(_) | Deed::Confirm(_) => "Remove",
             Deed::Keep => "Keep",
             Deed::CopyLink => "Copy link",
@@ -92,15 +94,17 @@ pub struct Talk {
     pub kept: bool,
 }
 
-/// What phones may look at. A refusal names the switch with the same words.
+/// What phones may look at, and whether they send pictures. A refusal names the switch with the same words.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Sights {
     pub pages: bool,
     pub screen: bool,
+    pub pictures: bool,
 }
 
 pub const SEE_PAGES: &str = "Let phones see NyX's pages and windows";
 pub const SEE_SCREEN: &str = "Let phones see the whole screen";
+pub const SEND_PICTURES: &str = "Let phones send pictures";
 
 /// What the panel shows besides its own state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

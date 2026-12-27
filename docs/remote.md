@@ -62,6 +62,10 @@ Under it are two switches for what a phone may [look at](#looking-at-the-mac):
   again. Later you allow it in System Settings › Privacy & Security › Screen & System Audio
   Recording. A NyX that you built and installed anew may have to be allowed again there.
 
+A third switch, **Let phones send pictures**, is on until you turn it off. It is for what a phone
+[sends to an agent or a terminal](#pictures-from-a-phone). When one came, the panel and the status bar say so,
+as in "Pixel 9 sent a picture to claude · 2.0 MB", the panel for ten minutes.
+
 A phone that looks at something comes first in the list and says so, as in
 "Is looking at a window of NyX", also for a few seconds after it took one picture.
 A low window leaves the switches out; they are in the config too.
@@ -610,6 +614,27 @@ word for it, and then says what becomes of it.
   used as one.
 - The app can refuse at `upload_begin`, before anything is sent, and again when the picture is used.
 
+What NyX does with one:
+
+- It writes the picture to `~/Library/Caches/Nyx/phone-uploads/<random>/<name>.<ext>`, which only your user
+  can read. The name has letters, digits and `-` alone, made of what the phone called it, and the ending is
+  that of what the picture is. NyX deletes one after 7 days, as it starts and when the next one comes, and the oldest
+  before that when all of them have more than 200 MiB.
+- `file` is good until NyX quits. After that, or once the picture was deleted, the phone is told to send it again.
+- **An agent** gets the path of each picture as a paste of its own, then the text as another, then Return.
+  Claude Code takes such a path for the picture and has `[Image #1]` in its prompt, and so does Codex by its source, which was not
+  tried. NyX goes on when that shows, or after 1.5 seconds without it: the path is in the prompt
+  then, for the agent to read. All of it has 15 seconds, so a phone waits for 20.
+- It is refused where a text would be: with no agent in the pane, or when it is kept on the Mac. An agent that works
+  takes it, and has it wait as it does with text. One that asks something does not, as an answer has no room for a
+  picture. When something goes wrong after the first paste, the error says that the picture may be
+  in the prompt.
+- **A terminal** gets the path, in quotes where a shell needs them, and no Return.
+- With **Let phones send pictures** off, all of this is refused, also for a picture that is there already. The
+  error names the switch.
+- What the agent made of it is in its [conversation](#the-conversations-of-the-agents), with the picture. The agent
+  keeps a copy of its own there, which NyX does not delete.
+
 ## The repositories
 
 A Mac with the feature `git` has the repositories of its open tabs, as its Git panel shows
@@ -905,7 +930,8 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
 
 - **Threads.** The server calls its `Host` on threads of its own. That is `Link` in
   [`src/remote/host.rs`](../src/remote/host.rs): it sends an event to the thread of
-  the windows and waits for the answer, 2 seconds, or 6 for an answer to an agent.
+  the windows and waits for the answer, 2 seconds, 6 for an answer to an agent, or
+  15 for one with pictures.
   The thread of the windows never waits for the server while that waits for
   it: before the server is stopped, `Link::end` has all of them give up. What was asked
   too long ago is not done any more, as the phone was told that it failed.

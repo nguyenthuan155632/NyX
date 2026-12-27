@@ -36,7 +36,7 @@ impl App {
         let Some(win) = self.windows.get_mut(&wid) else { return };
         win.glass_open = false;
         win.phone = Panel::open();
-        self.remote.said = None;
+        self.remote.said = self.picture_news();
         self.see_way();
         self.sync_pairing(Instant::now());
         self.show_phones();
@@ -119,7 +119,7 @@ impl App {
         // One that looks at something shows, however many there are.
         devices.sort_by_key(|phone| !looks.iter().any(|(who, _)| *who == phone.id));
         let phones = devices.iter().map(row).collect();
-        let sights = Sights { pages: self.config.remote.show_pages, screen: self.config.remote.show_screen };
+        let sights = self.sights();
         Shown { status, code, place: panel::place(hosts, port), phones, talk: None, sights, said: self.remote.said.clone() }
     }
 
@@ -140,11 +140,17 @@ impl App {
         }
     }
 
+    fn sights(&self) -> Sights {
+        let remote = &self.config.remote;
+        Sights { pages: remote.show_pages, screen: remote.show_screen, pictures: remote.take_pictures }
+    }
+
     /// It holds from the next picture on, and after the next start.
-    fn let_phones_see(&mut self, sights: Sights) {
+    fn let_phones(&mut self, sights: Sights) {
+        self.config.remote.take_pictures = sights.pictures;
         self.config.remote.show_pages = sights.pages;
         self.config.remote.show_screen = sights.screen;
-        if let Err(why) = config::save_shown(sights.pages, sights.screen) {
+        if let Err(why) = config::save_shown(sights.pages, sights.screen, sights.pictures) {
             self.remote.said = Some(format!("This is so until NyX starts again: {why}"));
         }
     }
@@ -180,8 +186,9 @@ impl App {
             }
             Deed::Hide(pane) => self.keep_agent(pane, true),
             Deed::Show(pane) => self.keep_agent(pane, false),
-            Deed::Pages(on) => self.let_phones_see(Sights { pages: on, screen: self.config.remote.show_screen }),
-            Deed::Screen(on) => self.let_phones_see(Sights { pages: self.config.remote.show_pages, screen: on }),
+            Deed::Pages(pages) => self.let_phones(Sights { pages, ..self.sights() }),
+            Deed::Screen(screen) => self.let_phones(Sights { screen, ..self.sights() }),
+            Deed::Pictures(pictures) => self.let_phones(Sights { pictures, ..self.sights() }),
             Deed::Remove(_) | Deed::Keep => {}
         }
         self.sync_pairing(Instant::now());

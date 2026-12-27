@@ -660,7 +660,7 @@ fn view_text(name: &str, size: Option<u64>) -> String {
 }
 
 /// A file size as people read it: 512 bytes, 820 KB, 1.2 MB.
-fn file_size(n: u64) -> String {
+pub(crate) fn file_size(n: u64) -> String {
     const KB: f64 = 1000.0;
     let f = n as f64;
     if n < 1000 {

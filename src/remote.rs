@@ -9,6 +9,7 @@ pub mod facts;
 pub mod front;
 pub mod host;
 pub mod keys;
+pub mod labels;
 pub mod look;
 pub mod panel;
 pub mod prompts;
@@ -19,6 +20,7 @@ pub mod route;
 pub mod screen;
 pub mod shape;
 pub mod tailscale;
+pub mod uploads;
 
 use std::time::SystemTime;
 

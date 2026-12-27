@@ -397,7 +397,7 @@ Mac", and that its agent works, waits or has finished. They see and do nothing e
 - The conversation, what the agent does and what it asks are not sent, and the hook does not wait.
 - The terminal is not shown, neither the screen nor the lines above it. A phone that has it
   open is told why it ends.
-- Nothing from a phone is typed there: no text, no key, no answer, and no request for a commit
+- Nothing from a phone is typed there: no text, no picture, no key, no answer, and no request for a commit
   message, a repair or a review.
 - A window of NyX that has the pane in it cannot be looked at, nor a screen while the pane is
   open anywhere, as with a [private page](remote.md#what-leaves-the-mac).

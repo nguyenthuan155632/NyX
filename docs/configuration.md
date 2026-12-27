@@ -53,7 +53,8 @@ watermark = true      # the NyX mark behind the text
 # enabled = true      # paired phones can reach NyX; the Phone panel (⇧⌘I) writes this
 # port = 47600        # where they do
 # show_pages = true   # they may look at the web pages and windows of NyX
-# show_screen = false # and at the whole screen; the Phone panel writes both
+# show_screen = false # and at the whole screen
+# take_pictures = true # they may send pictures; the Phone panel writes these three
 
 # [colors]
 # foreground = "#DDE3F0"
@@ -138,8 +139,9 @@ Tailscale.
 Without `enabled` nothing listens until you open the Phone panel, which writes `true`;
 **Turn off** in the panel writes `false`. Another `port`, for NyX and for Tailscale, is for when 47600 is taken: pair
 your phones again after you change it.
-`show_pages` and `show_screen` are the two switches at the bottom of the panel, for what a phone
-may [look at](remote.md#looking-at-the-mac).
+`show_pages`, `show_screen` and `take_pictures` are the three switches at the bottom of the panel, for what a phone
+may [look at](remote.md#looking-at-the-mac) and whether it may
+[send pictures](remote.md#pictures-from-a-phone) to an agent or a terminal.
 
 `wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`
 wraps Markdown, plain text and other prose but not code, `"on"` and `"off"`

@@ -310,6 +310,7 @@ How these were measured, and how to run them yourself:
   shows your windows, tabs and panes with what runs in each, opens a tab, and
   types an answer for an agent. A pane opens as the terminal it is: with its
   colours and its history, and with keys, paste, split and close.
+- It sends a photo or a screenshot to the agent in a pane, or its path to a terminal.
 - It also shows what changed in the repositories of your tabs, stages and commits,
   and goes through the findings of reviews. An agent can write the message for it.
 - It looks at your web pages and at the windows of NyX, and taps and types in a page. The whole

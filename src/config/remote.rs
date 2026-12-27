@@ -22,11 +22,13 @@ pub struct Remote {
     /// And of a whole screen, with whatever else is on it: only the person turns
     /// that on.
     pub show_screen: bool,
+    /// Phones send pictures, for an agent or a terminal.
+    pub take_pictures: bool,
 }
 
 impl Default for Remote {
     fn default() -> Self {
-        Self { enabled: None, port: PORT, show_pages: true, show_screen: false }
+        Self { enabled: None, port: PORT, show_pages: true, show_screen: false, take_pictures: true }
     }
 }
 
@@ -48,9 +50,10 @@ pub fn save_remote(on: bool) -> Result<(), String> {
     save_to_file(path().ok_or("no home directory")?, on)
 }
 
-/// Writes to it whether phones see the pages and windows, and the screen.
-pub fn save_shown(pages: bool, screen: bool) -> Result<(), String> {
-    write(path().ok_or("no home directory")?, &[("show_pages", pages), ("show_screen", screen)])
+/// Writes to it whether phones see the pages and windows, and the screen, and
+/// whether they send pictures.
+pub fn save_shown(pages: bool, screen: bool, pictures: bool) -> Result<(), String> {
+    write(path().ok_or("no home directory")?, &[("show_pages", pages), ("show_screen", screen), ("take_pictures", pictures)])
 }
 
 fn save_to_file(path: PathBuf, on: bool) -> Result<(), String> {
@@ -76,6 +79,7 @@ mod tests {
         assert_eq!((cfg.remote.show_pages, cfg.remote.show_screen), (true, false), "a whole screen only once it was turned on");
         let (cfg, warnings) = parse("[remote]\nshow_pages = false\nshow_screen = true\n");
         assert_eq!((cfg.remote.show_pages, cfg.remote.show_screen, warnings.len()), (false, true, 0));
+        assert!(cfg.remote.take_pictures && !parse("[remote]\ntake_pictures = false\n").0.remote.take_pictures);
         for bad in ["port = 0", "port = 70000", "enabled = \"yes\"", "host = \"x\""] {
             let (cfg, warnings) = parse(&format!("cols = 90\n[remote]\n{bad}\n"));
             assert_eq!((cfg.cols, cfg.remote), (90, Remote::default()), "{bad}");
@@ -96,8 +100,8 @@ mod tests {
         assert!(read().contains("cols = 90 # wide") && read().contains("port = 5000"), "{}", read());
         save_to_file(path.clone(), false).unwrap();
         assert_eq!(parse(&read()).0.remote, Remote { enabled: Some(false), port: 5000, ..Remote::default() });
-        write(path.clone(), &[("show_pages", false), ("show_screen", true)]).unwrap();
-        assert_eq!(parse(&read()).0.remote, Remote { enabled: Some(false), port: 5000, show_pages: false, show_screen: true });
+        write(path.clone(), &[("show_pages", false), ("show_screen", true), ("take_pictures", false)]).unwrap();
+        assert_eq!(parse(&read()).0.remote, Remote { enabled: Some(false), port: 5000, show_pages: false, show_screen: true, take_pictures: false });
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

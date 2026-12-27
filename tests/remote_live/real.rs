@@ -10,7 +10,7 @@ const NOTES: &str = "one\ntwo\nthree\n";
 
 impl Desk {
     /// The real one, in a small repository of its own.
-    fn real(session: Session, pane: u64, start: &str) -> Self {
+    pub(super) fn real(session: Session, pane: u64, start: &str) -> Self {
         let work = home(&format!("work-{pane}"));
         let _ = std::fs::remove_dir_all(&work);
         std::fs::create_dir_all(&work).unwrap();
@@ -41,7 +41,7 @@ impl Desk {
         desk
     }
 
-    fn shown(&self) -> String {
+    pub(super) fn shown(&self) -> String {
         let screen = self.session.term_open(self.pane, WAIT).unwrap();
         screen.lines.iter().map(|line| text(line) + "\n").collect()
     }
@@ -51,7 +51,7 @@ impl Desk {
         self.session.agent_reply(self.pane, text, WAIT).unwrap();
     }
 
-    fn is_done(&mut self) {
+    pub(super) fn is_done(&mut self) {
         self.wait("the end of the turn", |desk| {
             let pane = desk.seen.as_ref().map(|pane| pane.state);
             matches!(pane, Some(State::Finished | State::Idle)) && desk.view.ask.is_none() && !matches!(desk.view.status, AgentStatus::Working { .. } | AgentStatus::Waiting)
@@ -59,7 +59,7 @@ impl Desk {
     }
 
     /// The second has to come soon after the first.
-    fn leaves(&self) {
+    pub(super) fn leaves(&self) {
         for _ in 0..2 {
             std::thread::sleep(Duration::from_millis(400));
             self.session.term_type(self.pane, "\x03", WAIT).unwrap();

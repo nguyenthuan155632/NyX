@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use super::*;
 
 mod asks;
+mod pictures;
 mod real;
 
 /// Stands in for an agent, by the name it is compiled to. It writes what it reads

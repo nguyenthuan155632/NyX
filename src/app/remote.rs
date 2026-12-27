@@ -4,14 +4,15 @@
 //! out what runs in the panes, `requests` does what a phone asks for and
 //! `terminals` what it does in a terminal, `agents` what it does with an agent,
 //! `repos` what it does with the repositories and `findings` with the reviews,
-//! `look` what it looks at and `notes` what an agent shows it,
-//! `shown` is the panel and `command` is `nyx remote`.
+//! `pictures` what it does with a picture that it sent, `look` what it looks at
+//! and `notes` what an agent shows it, `shown` is the panel and `command` is `nyx remote`.
 
 mod agents;
 mod command;
 mod findings;
 pub(super) mod look;
 mod notes;
+mod pictures;
 mod repos;
 mod requests;
 mod shown;
@@ -37,6 +38,10 @@ pub(crate) struct Remote {
     watch: watch::Watch,
     /// Answers on their way to an agent.
     typing: Vec<requests::Typing>,
+    /// Pictures on their way to one.
+    handing: Vec<pictures::Handing>,
+    /// The last picture that came, as the panel says it, and when.
+    news: Option<(String, Instant)>,
     /// What pages were asked for a phone.
     asks: look::Asks,
     /// Answers that are typed as keys, in a moment.
@@ -117,6 +122,10 @@ impl App {
     pub(in crate::app) fn remote_ready(&mut self) {
         if self.config.remote.on() && self.remote.running.is_none() && self.remote.failed.is_none() {
             self.start_remote();
+        }
+        // Also where no phone comes any more.
+        if self.has_phones() {
+            crate::remote::uploads::clean();
         }
         // The NyX before this one crashed, and phones are not to get here now.
         if self.remote.running.is_none() && self.has_phones() && route_note().is_some_and(|note| Route::is_left(&note)) {
@@ -224,6 +233,7 @@ impl App {
     fn stop_remote(&mut self) {
         // Those who wait for an answer hear that there is none.
         self.remote.typing.clear();
+        self.remote.handing.clear();
         self.remote.keys.clear();
         self.remote.recheck = None;
         self.remote.running = None;
@@ -289,6 +299,9 @@ impl App {
             Event::Answer { pane, text, asked, reply } => self.answer_from_phone(pane, &text, asked, reply),
             Event::AgentAnswer { pane, ask, answer, asked, reply } => self.agent_answer_from_phone(pane, ask, answer, asked, reply),
             Event::AgentReply { pane, text, asked, reply } => self.agent_reply_from_phone(pane, &text, asked, reply),
+            Event::Pictures(reply) => drop(reply.try_send(self.config.remote.take_pictures)),
+            Event::AgentPictures { pane, pictures, text, asked, reply } => self.pictures_from_phone(pane, pictures, &text, asked, reply),
+            Event::PastePicture { pane, picture, asked, reply } => drop(reply.try_send(self.paste_picture(pane, &picture, asked))),
             Event::Input { pane, input, asked, reply } => drop(reply.try_send(self.input_from_phone(pane, input, asked))),
             Event::Split { pane, right, asked, reply } => drop(reply.try_send(self.split_for_phone(pane, right, asked))),
             Event::Close { pane, force, asked, reply } => drop(reply.try_send(self.close_for_phone(event_loop, pane, force, asked))),
@@ -338,7 +351,7 @@ impl App {
         self.sync_pairing(now);
         let ticket = self.remote.ticket.as_ref().and_then(|ticket| ticket.ends(now));
         let way = self.way_due(now);
-        [ticket, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.keys_due(now), self.recheck_due(now)].into_iter().flatten().min()
+        [ticket, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.handing_due(now), self.keys_due(now), self.recheck_due(now)].into_iter().flatten().min()
     }
 
     /// Phones can pair exactly while a panel is open or `nyx remote pair` waits,

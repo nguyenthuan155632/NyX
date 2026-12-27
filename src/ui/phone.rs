@@ -2,7 +2,7 @@
 //! and the phones that are paired, each with a button that removes it.
 
 use super::*;
-use crate::remote::panel::{Code, Deed, Panel, Phone, SEE_PAGES, SEE_SCREEN, Shown, Sights, Status, Talk};
+use crate::remote::panel::{Code, Deed, Panel, Phone, SEE_PAGES, SEE_SCREEN, SEND_PICTURES, Shown, Sights, Status, Talk};
 use crate::remote::qr::{QUIET, Qr};
 
 // Design sizes, CSS px.
@@ -20,8 +20,8 @@ const LABEL_H: f32 = 32.0;
 const CODE_H: f32 = 118.0;
 /// The agent of the pane, and whether phones have it.
 const TALK_H: f32 = 56.0;
-/// What phones may look at: two switches.
-const SIGHTS_H: f32 = 76.0;
+/// What phones may look at and send: three switches.
+const SIGHTS_H: f32 = 108.0;
 /// How much of the width is left to the code beside a QR code.
 const CODE_W: f32 = 150.0;
 const PANEL: Rgba = rgb(0x121726, 0.96);
@@ -155,10 +155,14 @@ pub(super) fn panel(ui: &mut Ui, st: &UiState, panel: Panel, shown: &Shown) -> R
     frame
 }
 
-/// What phones may look at, each with a dot that says whether they may now.
+/// What phones may look at and send, each with a dot that says whether they may now.
 fn draw_sights(ui: &mut Ui, sights: Sights, r: Rect) {
     let s = ui.s;
-    let rows = [(SEE_PAGES, sights.pages, Deed::Pages(!sights.pages)), (SEE_SCREEN, sights.screen, Deed::Screen(!sights.screen))];
+    let rows = [
+        (SEE_PAGES, sights.pages, Deed::Pages(!sights.pages)),
+        (SEE_SCREEN, sights.screen, Deed::Screen(!sights.screen)),
+        (SEND_PICTURES, sights.pictures, Deed::Pictures(!sights.pictures)),
+    ];
     for (i, (what, on, deed)) in rows.into_iter().enumerate() {
         let cy = r.y + (22.0 + 32.0 * i as f32) * s;
         let x = r.x + 15.0 * s;

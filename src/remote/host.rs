@@ -5,12 +5,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use nyx_remote::{
     AgentAnswer, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
     Picture, Repo, Review, Shot, Size, StepDetail, TermGone,
-    TermHistory, TermInput, TermScreen, Workspace, feature,
+    TermHistory, TermInput, TermScreen, Upload, Workspace, feature,
 };
 
 use super::asking::{self, Taker, Wait};
@@ -22,6 +22,7 @@ use super::reviews::{Checks, Known};
 use super::route::Way;
 use crate::agents::talks::Talks;
 use super::screen::Screens;
+use super::uploads::{PICTURES_OFF, Sent, Uploads};
 use crate::instance::{self, BUSY, QUITTING};
 
 /// For the thread of the windows.
@@ -33,6 +34,12 @@ pub enum Event {
     Answer { pane: u64, text: String, asked: Instant, reply: Reply },
     AgentAnswer { pane: u64, ask: String, answer: AgentAnswer, asked: Instant, reply: Reply },
     AgentReply { pane: u64, text: String, asked: Instant, reply: Reply },
+    /// Whether phones may send pictures.
+    Pictures(SyncSender<bool>),
+    /// Pictures for the agent in a pane, with what the person says of them.
+    AgentPictures { pane: u64, pictures: Vec<Sent>, text: String, asked: Instant, reply: Reply },
+    /// The path of one, for the terminal of a pane.
+    PastePicture { pane: u64, picture: Sent, asked: Instant, reply: Reply },
     Input { pane: u64, input: TermInput, asked: Instant, reply: Reply },
     Split { pane: u64, right: bool, asked: Instant, reply: Reply },
     Close { pane: u64, force: bool, asked: Instant, reply: SyncSender<Result<CloseAnswer, String>> },
@@ -71,6 +78,8 @@ pub type Reply = SyncSender<Result<(), String>>;
 /// How long an answer may take to be read by the agent it is for. The other
 /// requests have `instance::ANSWER_WAIT`.
 pub const TYPING: Duration = Duration::from_secs(6);
+/// The same with pictures, each of which the agent reads by itself.
+pub const HANDING: Duration = Duration::from_secs(15);
 /// How long a picture may wait for its turn. It changes nothing, and whoever
 /// watches would see an error in its place each time NyX has much to do.
 pub const SEEING: Duration = Duration::from_secs(6);
@@ -93,6 +102,8 @@ pub struct Link {
     pub repos: Repos,
     /// Where the findings of the reviews are by now.
     pub checks: Checks,
+    /// The pictures that phones sent.
+    uploads: Uploads,
 }
 
 /// How often it is seen whether the app is still there to answer.
@@ -102,7 +113,7 @@ impl Link {
     /// `send` gives an event to the thread of the windows, and says whether it
     /// is still there.
     pub fn new(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Self {
-        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), repos: Repos::default(), checks: Checks::default() }
+        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), repos: Repos::default(), checks: Checks::default(), uploads: Uploads::default() }
     }
 
     /// Nothing is answered any more: whoever waits hears so at once. Before the
@@ -148,6 +159,10 @@ impl Link {
     fn sight(&self, target: LookTarget) -> Result<Sight, String> {
         let asked = Instant::now();
         self.ask(SEEING, |reply| Event::Look { target, asked, reply })?
+    }
+
+    fn takes_pictures(&self) -> Result<(), String> {
+        if self.ask(instance::ANSWER_WAIT, Event::Pictures)? { Ok(()) } else { Err(PICTURES_OFF.into()) }
     }
 
     fn takers(&self) -> Result<Vec<Taker>, String> {
@@ -205,7 +220,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK]
+        &[feature::TERM, feature::AGENT, feature::GIT, feature::FINDINGS, feature::LOOK, feature::UPLOAD]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -255,6 +270,27 @@ impl Host for Link {
     fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {
         let (asked, text) = (Instant::now(), text.to_string());
         self.ask(TYPING, |reply| Event::AgentReply { pane, text, asked, reply })?
+    }
+
+    fn upload_begins(&self) -> Result<(), String> {
+        self.takes_pictures()
+    }
+
+    /// It may have been turned off while the picture came.
+    fn upload_store(&self, upload: Upload) -> Result<String, String> {
+        self.takes_pictures()?;
+        self.uploads.store(&upload, SystemTime::now())
+    }
+
+    fn agent_reply_with(&self, pane: u64, text: &str, files: &[String]) -> Result<(), String> {
+        let (asked, text) = (Instant::now(), text.to_string());
+        let pictures = files.iter().map(|file| self.uploads.find(file)).collect::<Result<_, _>>()?;
+        self.ask(HANDING, |reply| Event::AgentPictures { pane, pictures, text, asked, reply })?
+    }
+
+    fn term_paste_file(&self, pane: u64, file: &str) -> Result<(), String> {
+        let (asked, picture) = (Instant::now(), self.uploads.find(file)?);
+        self.ask(instance::ANSWER_WAIT, |reply| Event::PastePicture { pane, picture, asked, reply })?
     }
 
     fn agent_answer(&self, pane: u64, ask: &str, answer: AgentAnswer) -> Result<(), String> {

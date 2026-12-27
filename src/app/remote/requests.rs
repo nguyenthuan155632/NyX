@@ -2,6 +2,7 @@
 //! answer is typed as a draft of Pilot is (see `app::pilot::delivery`), with a
 //! Return after it once the agent has read it.
 
+use super::pictures::ON_ITS_WAY;
 use super::*;
 use crate::app::pilot::delivery::deliver;
 use crate::pilot::destination::{Agent, Held, Refused, recheck};
@@ -11,7 +12,7 @@ use crate::remote::host::{Reply, TYPING, too_late};
 
 /// How long after an agent read a text Return is pressed: one that comes with
 /// the text may be taken for a part of it.
-const THEN: Duration = Duration::from_millis(150);
+pub(super) const THEN: Duration = Duration::from_millis(150);
 
 /// An answer on its way to an agent.
 pub(super) struct Typing {
@@ -45,6 +46,10 @@ impl App {
             let _ = reply.try_send(Err(instance::BUSY.into()));
             return;
         }
+        // It would become a part of that.
+        if self.is_handing(id) {
+            return drop(reply.try_send(Err(ON_ITS_WAY.into())));
+        }
         // The Return would be the answer to what it asks.
         if let Err(why) = self.agents.takes(id).and_then(|ask| ask.map_or(Ok(()), |_| Err(ASKS))) {
             return drop(reply.try_send(Err(why.into())));
@@ -74,6 +79,10 @@ impl App {
             }
             Err(why) => drop(reply.try_send(Err(refused(to, why)))),
         }
+    }
+
+    pub(super) fn is_typing(&self, id: u64) -> bool {
+        self.remote.typing.iter().any(|typing| typing.to.pane == id)
     }
 
     /// Pane `id`, when a program there reads what is typed.
@@ -116,7 +125,7 @@ impl App {
     }
 
     /// Presses Return for the agent `to`, if it is still the one that reads it.
-    fn press_return(&self, to: Agent) -> Result<(), String> {
+    pub(super) fn press_return(&self, to: Agent) -> Result<(), String> {
         let pane = self.panes.get(&to.pane).filter(|pane| !pane.ended).ok_or_else(|| refused(to, Refused::Closed))?;
         recheck(&pane.pty, to.job).map_err(|why| refused(to, why))?;
         pane.pty.write(&b"\r"[..]).map_err(|_| refused(to, Refused::Busy))

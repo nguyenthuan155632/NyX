@@ -22,7 +22,7 @@ fn on(names: &[&str]) -> Shown {
         place: "studio.tail1234.ts.net".into(),
         phones: phones.collect(),
         talk: Some(Talk { pane: 7, name: Some("Claude"), kept: false }),
-        sights: Sights { pages: true, screen: false },
+        sights: Sights { pages: true, screen: false, pictures: true },
         said: None,
     }
 }
