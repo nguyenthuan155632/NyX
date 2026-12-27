@@ -443,6 +443,24 @@ class OutgoingTest {
     }
 
     @Test
+    fun `an answer that is kept before the page is back takes nothing from what the system kept`() = with { out ->
+        val said = listOf(Kept("sent before", emptyList()))
+        out.draft.add("from a notification")
+        out.restore("half a thought", null, aside = "", said = said)
+        assertEquals("half a thought\nfrom a notification", out.draft.text)
+        assertEquals(listOf("sent before"), out.echoes.all.map { it.text })
+        // The phone is turned: the page has kept all of it by now.
+        out.restore(out.draft.text, null, aside = "", said = out.echoes.kept())
+        assertEquals("half a thought\nfrom a notification", out.draft.text)
+        assertEquals(1, out.echoes.all.size)
+        val alone = Outgoing(8, backgroundScope, phoneWords(), out.pictures, { mac }, asked)
+        alone.draft.add("from a notification")
+        alone.restore("", null, aside = "")
+        alone.restore("from a notification", null, aside = "")
+        assertEquals("from a notification", alone.draft.text)
+    }
+
+    @Test
     fun `what was sent and not told yet comes back with the app, and is known again`() = with { out ->
         val before = List(20) { AgentItem.Prompt("p$it", "go on") }
         out.echoes.tell(before, emptyMap())

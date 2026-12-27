@@ -39,9 +39,21 @@ class Draft {
             touched = true
         }
 
-    /** Puts [more] below what is there. */
+    /** Puts [more] below what is there. What the system kept is still to come back, above it. */
     fun add(more: String) {
-        text = if (text.isBlank()) more else "$text\n$more"
+        written = if (written.isBlank()) more else "$written\n$more"
+    }
+
+    /** The [kept] text is back. */
+    fun restore(kept: String) {
+        val added = written
+        text = kept
+        if (added.isNotBlank()) add(added)
+    }
+
+    /** Nothing is to come back any more. */
+    fun restored() {
+        touched = true
     }
 }
 
@@ -290,10 +302,12 @@ class Outgoing(
         if (files && aside.isEmpty() && !used && !draft.touched) gone = true
         if (!draft.touched && (text.isNotEmpty() || said.isNotEmpty())) {
             echoes.again(said, words.text(R.string.agent_echo_closed))
-            draft.text = text
+            draft.restore(text)
             written = word ?: now
             if (now != null) runs(now)
         }
+        // What was added is kept with the page from here on, and would come back twice.
+        if (draft.text.isNotEmpty()) draft.restored()
         if (left == null && aside.isNotEmpty()) left = Left(aside, files)
     }
 
