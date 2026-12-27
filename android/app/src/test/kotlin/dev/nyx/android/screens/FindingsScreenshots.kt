@@ -124,6 +124,13 @@ class FindingsScreenshots(private val theme: String) {
     fun failed() = state("failed", Scene.Failed)
 
     @Test
+    fun openedWithoutTheMac() {
+        state("never-read", null, online = false)
+        compose.onNodeWithText("Nothing to show yet").assertExists()
+        compose.onNodeWithText("You can read", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun offline() = state("offline", Scene.Findings, online = false)
 
     @Test

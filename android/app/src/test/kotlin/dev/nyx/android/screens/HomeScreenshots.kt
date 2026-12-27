@@ -156,6 +156,29 @@ class HomeScreenshots(private val theme: String) {
     }
 
     @Test
+    fun theMacWasNotReached() {
+        home("home-not-reached", null, online = false)
+        compose.onNodeWithText("Can’t reach your Mac").assertExists()
+        compose.onNodeWithText("Try again").assertExists()
+        compose.onNodeWithText("This is how it was", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Getting your tabs").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_LANDSCAPE)
+    fun theMacWasNotReachedInLandscape() = home("landscape-home-not-reached", null, online = false)
+
+    /** Nobody knows yet whether the Mac is there, so nothing says that it is away. */
+    @Test
+    fun theFirstTryIsUnderWay() {
+        show { Home(null, online = false, connecting = true) }
+        capture("home-connecting-$theme")
+        compose.onNodeWithText("Mac offline", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("Can’t reach your Mac").assertDoesNotExist()
+        compose.onNodeWithText("Getting your tabs").assertExists()
+    }
+
+    @Test
     fun beforeTheFirstSnapshot() = home("home-loading-reading-the-tabs", null)
 
     @Test
@@ -205,7 +228,7 @@ class HomeScreenshots(private val theme: String) {
 }
 
 @Composable
-private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.VersionMismatch? = null, look: LookEntry? = null) {
+private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.VersionMismatch? = null, look: LookEntry? = null, connecting: Boolean = false) {
     MainFrame(Destination.Workspace, workspace?.waitingPanes().orEmpty().size, {}) { bottom ->
         WorkspaceScreen(
             macName = "MacBook Pro",
@@ -217,6 +240,7 @@ private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.Ver
             lastSeen = NOW - 60,
             mismatch = mismatch,
             look = look,
+            connecting = connecting,
         )
     }
 }

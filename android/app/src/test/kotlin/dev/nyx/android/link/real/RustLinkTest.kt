@@ -284,7 +284,7 @@ class RustLinkTest {
     fun `the app starts where it was`() = runTest {
         paired()
         val link = link()
-        assertEquals(LinkState.Reconnecting("Studio"), link.state.value)
+        assertEquals(LinkState.Reconnecting("Studio", tried = false), link.state.value)
         pass(50)
         assertEquals(LinkState.Connected("Studio"), link.state.value)
     }

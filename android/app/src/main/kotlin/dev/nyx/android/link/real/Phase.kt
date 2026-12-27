@@ -32,7 +32,7 @@ internal sealed interface Phase {
                 Way.Up -> LinkState.Connected(mac)
                 Way.OtherVersion -> LinkState.VersionMismatch(mac)
                 Way.Unknown -> LinkState.NotKnown(mac)
-                is Way.Down -> LinkState.Reconnecting(mac, way.lastSeen, way.tailscaleOff)
+                is Way.Down -> LinkState.Reconnecting(mac, way.lastSeen, way.tailscaleOff, way.tried)
             }
         }
     }
@@ -42,7 +42,8 @@ internal sealed interface Phase {
 internal sealed interface Way {
     data object Up : Way
 
-    data class Down(val lastSeen: Long? = null, val tailscaleOff: Boolean = false) : Way
+    /** Not [tried] before the first try has ended. */
+    data class Down(val lastSeen: Long? = null, val tailscaleOff: Boolean = false, val tried: Boolean = false) : Way
 
     data object OtherVersion : Way
 
@@ -95,7 +96,7 @@ internal fun Phase.after(move: Move): Phase = when (move) {
         this !is Phase.Paired -> this
         // What the Mac said last says more than that it is quiet now.
         way == Way.OtherVersion || way == Way.Unknown -> this
-        else -> copy(way = Way.Down(move.lastSeen, move.tailscaleOff))
+        else -> copy(way = Way.Down(move.lastSeen, move.tailscaleOff, tried = true))
     }
     Move.OtherVersion -> if (this is Phase.Paired) copy(way = Way.OtherVersion) else this
     Move.Unknown -> if (this is Phase.Paired) copy(way = Way.Unknown) else this

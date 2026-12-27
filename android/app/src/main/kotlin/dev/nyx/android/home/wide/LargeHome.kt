@@ -89,10 +89,10 @@ private fun TabColumn(home: HomeView) = LazyColumn(
                 Modifier.weight(1f).semantics { heading() },
                 style = NyxType.title,
             )
-            MacStatus(home.macName, home.online, home.actions.openSettings)
+            MacStatus(home.macName, home.online, home.actions.openSettings, connecting = home.connecting)
         }
     }
-    if (!home.online) item(key = "offline") { OfflineBanner(home) }
+    if (home.away) item(key = "offline") { OfflineBanner(home) }
     if (home.workspace == null) {
         item(key = "loading") { LoadingHeadline() }
         skeletons()

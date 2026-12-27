@@ -35,7 +35,8 @@ import dev.nyx.android.words.isEmpty
 /**
  * The whole workspace of the Mac, arranged for the shape of the window. [workspace] is null until the first
  * snapshot; [now] and [lastSeen], when the link dropped, are in Unix seconds. [mismatch] is set when NyX on the
- * Mac is too old to talk to, [notKnown] when the Mac does not know this phone any more. [slots] are what other features draw beside the tabs on a wide screen.
+ * Mac is too old to talk to, [notKnown] when the Mac does not know this phone any more, and [connecting] while the
+ * first try since the start is under way. [slots] are what other features draw beside the tabs on a wide screen.
  */
 @Composable
 fun WorkspaceScreen(
@@ -51,18 +52,24 @@ fun WorkspaceScreen(
     tailscaleOff: Boolean = false,
     notKnown: Boolean = false,
     look: LookEntry? = null,
+    connecting: Boolean = false,
 ) {
     val home = HomeView(
         macName, online, lastSeen, tailscaleOff, mismatch, workspace, now, bottom, actions,
         onOpen = actions::open,
         onTerminal = actions.openTerminal,
         look = look,
+        connecting = connecting,
     )
     val shape = windowShape()
     when {
         notKnown -> Column(Modifier.fillMaxSize()) {
             HomeHeader(macName, online = false, actions.openSettings)
             NotKnown(home)
+        }
+        workspace == null && home.away -> Column(Modifier.fillMaxSize()) {
+            HomeHeader(macName, online = false, actions.openSettings)
+            Unreached(home)
         }
         mismatch != null -> WholeScreen(home) { UpdateNeeded(home, mismatch) }
         workspace != null && workspace.isEmpty -> WholeScreen(home) { NoTabs(home) }
@@ -77,7 +84,7 @@ fun WorkspaceScreen(
 @Composable
 private fun WholeScreen(home: HomeView, content: @Composable () -> Unit) = Column(Modifier.fillMaxSize()) {
     HomeHeader(home.macName, home.linked, home.actions.openSettings)
-    if (!home.linked) OfflineBanner(home, UnderBar)
+    if (home.away) OfflineBanner(home, UnderBar)
     content()
 }
 
@@ -102,8 +109,8 @@ internal fun OfflineBanner(
 @Composable
 internal fun HomeColumn(home: HomeView, modifier: Modifier = Modifier, columns: Int = 1) = Column(modifier) {
     val loading = home.workspace == null
-    HomeHeader(home.macName, home.online, home.actions.openSettings)
-    if (!home.online) OfflineBanner(home, UnderBar)
+    HomeHeader(home.macName, home.online, home.actions.openSettings, home.connecting)
+    if (home.away) OfflineBanner(home, UnderBar)
     LazyColumn(
         Modifier.fillMaxSize().fadedUnless(home.online),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp + home.bottom),

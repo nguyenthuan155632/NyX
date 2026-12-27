@@ -86,6 +86,22 @@ internal fun NoTabs(home: HomeView, modifier: Modifier = Modifier) = EmptyState(
     )
 }
 
+/** The app was started and the Mac does not answer, so there is nothing of it to show. */
+@Composable
+internal fun Unreached(home: HomeView, modifier: Modifier = Modifier) = EmptyState(
+    Glyphs.Offline,
+    stringResource(R.string.pair_unreachable),
+    stringResource(if (home.tailscaleOff) R.string.home_tailscale_off else R.string.home_unreached_text),
+    modifier,
+    tone = Tone.Problem,
+    bottom = home.bottom,
+) {
+    val tailscale = if (home.tailscaleOff) ButtonLook.Primary else ButtonLook.Outlined
+    val again = if (home.tailscaleOff) ButtonLook.Outlined else ButtonLook.Primary
+    NyxButton(stringResource(R.string.try_again), home.actions.retry, Modifier.fillMaxWidth(), again)
+    NyxButton(stringResource(R.string.pair_open_tailscale), home.actions.openTailscale, Modifier.fillMaxWidth(), tailscale)
+}
+
 /** The Mac says that it does not know this phone. The pairing is kept until another one took its place. */
 @Composable
 internal fun NotKnown(home: HomeView, modifier: Modifier = Modifier) = EmptyState(

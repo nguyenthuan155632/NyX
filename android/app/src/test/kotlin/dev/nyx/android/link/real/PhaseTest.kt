@@ -16,7 +16,8 @@ class PhaseTest {
         assertEquals(LinkState.JustPaired("Mac"), shown(Search, Move.Pair("Mac")))
         assertEquals(LinkState.JustPaired("Mac"), shown(Search, Move.Pair("Mac"), Move.Up("Mac")))
         assertEquals(LinkState.Connected("Mac"), shown(Move.Pair("Mac"), Move.Up("Mac"), Move.Acknowledge))
-        assertEquals(LinkState.Reconnecting("Mac"), shown(Move.Pair("Mac"), Move.Acknowledge))
+        assertEquals(LinkState.Reconnecting("Mac", tried = false), shown(Move.Pair("Mac"), Move.Acknowledge))
+        assertEquals(LinkState.Reconnecting("Mac"), shown(Move.Pair("Mac"), Move.Acknowledge, Move.Down()))
         assertEquals(LinkState.Connected("Mac"), shown(Move.Pair("Mac"), Move.Acknowledge, Move.Up("Mac")))
     }
 
@@ -55,7 +56,7 @@ class PhaseTest {
         val again = arrayOf(Move.Pair("Mac"), Move.Acknowledge, Move.Unknown, Move.Again("Mac"))
         assertEquals(LinkState.PairAgain("Mac"), shown(*again))
         assertEquals(LinkState.PairAgain("Mac"), shown(*again, Search, Move.Cancel("Mac")))
-        assertEquals(LinkState.Reconnecting("Mac"), shown(*again, Move.Resume("Mac")))
+        assertEquals(LinkState.Reconnecting("Mac", tried = false), shown(*again, Move.Resume("Mac")))
         assertEquals(LinkState.JustPaired("Studio"), shown(*again, Search, Move.Pair("Studio")))
     }
 

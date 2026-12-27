@@ -115,12 +115,14 @@
     <string name="home_update_step_restart">Quit NyX with ⌘Q and open it again. Until then the old version keeps running.</string>
     <string name="home_update_step_back">Come back here and tap Try again. This phone stays paired.</string>
     <string name="done">Done</string>
+    <string name="home_unreached_text">NyX keeps trying. Check that the Mac is awake, that NyX is open there, and that Tailscale is connected on both.</string>
     <string name="home_offline">Mac offline</string>
     <string name="home_offline_at">Mac offline. This is how it was at %1$s.</string>
     <string name="home_offline_on">Mac offline. This is how it was on %1$s.</string>
     <string name="home_offline_unknown">Mac offline. This is how it was last.</string>
     <string name="retry">Retry</string>
     <string name="home_mac_connected">%1$s, connected</string>
+    <string name="home_mac_connecting">%1$s, connecting</string>
     <string name="home_mac_offline">%1$s, offline</string>
 
     <!-- Home: windows, tabs and panes -->
@@ -634,6 +636,7 @@
     <string name="finding_changed">What changed</string>
     <string name="review_continue_short">Continue</string>
     <string name="findings_reading">Reading the findings</string>
+    <string name="findings_unread_text">The findings appear here once the Mac is back.</string>
     <string name="findings_offline">Mac offline. You can read, but not repair.</string>
     <string name="findings_unreadable">Can’t read the findings</string>
     <string name="review_stopped">The review stopped early</string>

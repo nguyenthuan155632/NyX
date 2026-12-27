@@ -155,6 +155,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     mismatch = state as? LinkState.VersionMismatch,
                     tailscaleOff = (state as? LinkState.Reconnecting)?.tailscaleOff == true,
                     notKnown = state is LinkState.NotKnown,
+                    connecting = (state as? LinkState.Reconnecting)?.tried == false,
                     look = LookEntry({ nav.navigate(LookListRoute) }, { nav.navigate(NotesRoute()) }, notes.firstOrNull(), notePictures),
                     slots = DetailSlots(
                         single = { open ->

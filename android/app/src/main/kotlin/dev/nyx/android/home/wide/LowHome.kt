@@ -36,7 +36,7 @@ internal fun LowHome(home: HomeView) = Row(Modifier.fillMaxSize()) {
         contentPadding = PaddingValues(start = 4.dp, end = 16.dp, top = 16.dp, bottom = end),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (!home.online) item(key = "offline") { OfflineBanner(home) }
+        if (home.away) item(key = "offline") { OfflineBanner(home) }
         when {
             home.workspace == null -> item(key = "headline") {
                 Text(
@@ -49,7 +49,7 @@ internal fun LowHome(home: HomeView) = Row(Modifier.fillMaxSize()) {
         }
         waitingCards(home, Modifier.fadedUnless(home.online))
         if (home.workspace != null) lookCard(home.look, home.now, home.online, Modifier.fadedUnless(home.online))
-        item(key = "mac") { MacStatus(home.macName, home.online, home.actions.openSettings) }
+        item(key = "mac") { MacStatus(home.macName, home.online, home.actions.openSettings, connecting = home.connecting) }
     }
     LazyColumn(
         Modifier.weight(1 - LEFT).fadedUnless(home.online),

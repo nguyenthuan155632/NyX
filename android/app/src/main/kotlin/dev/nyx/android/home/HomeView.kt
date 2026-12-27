@@ -58,11 +58,16 @@ internal class HomeView(
     val onTerminal: (window: Long, tab: Long, pane: Long) -> Unit,
     /** The way to the pictures of the Mac. */
     val look: LookEntry? = null,
+    /** The first try since the app was started is under way. */
+    val connecting: Boolean = false,
 ) {
     val waiting: List<WaitingPane> = workspace?.waitingPanes().orEmpty()
 
     /** With another version on the Mac there is still a link to it. */
     val linked: Boolean get() = online || mismatch != null
+
+    /** It was tried, and the Mac does not answer. */
+    val away: Boolean get() = !linked && !connecting
 
     /** The same with the panes shown beside the tabs by [choose]. */
     fun choosingWith(choose: (tab: Long, pane: Long) -> Unit) = HomeView(
@@ -70,5 +75,6 @@ internal class HomeView(
         onOpen = { _, tab, pane -> choose(tab.id, pane) },
         onTerminal = { _, tab, pane -> choose(tab, pane) },
         look = look,
+        connecting = connecting,
     )
 }

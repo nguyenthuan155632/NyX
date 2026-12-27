@@ -31,7 +31,7 @@ import dev.nyx.android.design.NyxType
 
 /** The name of the app, and the Mac it is connected to. */
 @Composable
-fun HomeHeader(macName: String, online: Boolean, onMac: () -> Unit) {
+fun HomeHeader(macName: String, online: Boolean, onMac: () -> Unit, connecting: Boolean = false) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -39,7 +39,7 @@ fun HomeHeader(macName: String, online: Boolean, onMac: () -> Unit) {
     ) {
         Logo(26.dp, Modifier.debugMenuGesture())
         Text(stringResource(R.string.app_name), style = NyxType.wordmark)
-        MacStatus(macName, online, onMac, Modifier.weight(1f), Alignment.End)
+        MacStatus(macName, online, onMac, Modifier.weight(1f), Alignment.End, connecting)
     }
 }
 
@@ -51,9 +51,18 @@ fun MacStatus(
     onMac: () -> Unit,
     modifier: Modifier = Modifier,
     side: Alignment.Horizontal = Alignment.Start,
+    connecting: Boolean = false,
 ) {
     val colors = Nyx.colors
-    val description = stringResource(if (online) R.string.home_mac_connected else R.string.home_mac_offline, macName)
+    val description = stringResource(
+        when {
+            online -> R.string.home_mac_connected
+            connecting -> R.string.home_mac_connecting
+            else -> R.string.home_mac_offline
+        },
+        macName,
+    )
+    val bad = !online && !connecting
     Row(
         modifier
             .heightIn(min = 48.dp)
@@ -64,12 +73,12 @@ fun MacStatus(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A ring instead of a dot: colour is never the only sign.
-        val dot = if (online) Modifier.background(colors.good, CircleShape) else Modifier.border(2.dp, colors.bad, CircleShape)
+        val dot = if (online) Modifier.background(colors.good, CircleShape) else Modifier.border(2.dp, if (bad) colors.bad else colors.muted, CircleShape)
         Box(dot.size(8.dp))
         Text(
-            if (online) macName else stringResource(R.string.home_offline),
+            if (bad) stringResource(R.string.home_offline) else macName,
             style = NyxType.smallMedium,
-            color = if (online) colors.muted else colors.bad,
+            color = if (bad) colors.bad else colors.muted,
             textAlign = TextAlign.End,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

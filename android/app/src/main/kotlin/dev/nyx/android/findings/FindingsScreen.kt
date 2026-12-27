@@ -77,7 +77,7 @@ fun FindingsScreen(model: FindingsModel, now: Long, online: Boolean, bottom: Dp,
             if (model.showsRepair) model.hideRepair() else model.close()
         }
 
-        val offline: @Composable () -> Unit = { if (!connected) OfflineBanner(actions.retry) }
+        val offline: @Composable () -> Unit = { if (!connected) OfflineBanner(model.reviews is Loaded.Ready, actions.retry) }
         val listPage: @Composable (Modifier, String?) -> Unit = { modifier, selected ->
             Column(modifier) {
                 Title(layout, actions.leave)
@@ -150,9 +150,9 @@ private fun Detail(
 }
 
 @Composable
-private fun OfflineBanner(onRetry: () -> Unit) =
+private fun OfflineBanner(read: Boolean, onRetry: () -> Unit) =
     Banner(
-        stringResource(R.string.findings_offline),
+        stringResource(if (read) R.string.findings_offline else R.string.home_offline),
         Glyphs.Offline,
         Tone.Problem,
         UnderBar,
@@ -188,7 +188,9 @@ private fun Title(layout: PageLayout, onLeave: () -> Unit) {
 @Composable
 private fun WithoutList(model: FindingsModel, stopped: Review?, online: Boolean) {
     when (val read = model.reviews) {
-        Loaded.Loading -> FindingBones(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+        Loaded.Loading -> if (!online) {
+            EmptyState(Glyphs.Offline, stringResource(R.string.changes_unread), stringResource(R.string.findings_unread_text), tone = Tone.Quiet)
+        } else FindingBones(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
         is Loaded.Failed ->
             EmptyState(
                 Glyphs.Refresh,

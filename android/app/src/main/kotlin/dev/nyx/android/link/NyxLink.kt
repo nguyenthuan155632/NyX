@@ -41,12 +41,14 @@ sealed interface LinkState {
 
     /**
      * Was connected, the link dropped, trying again. [lastSeen] is when it dropped, in Unix seconds. With
-     * [tailscaleOff] it cannot come back before the user turns Tailscale on.
+     * [tailscaleOff] it cannot come back before the user turns Tailscale on. While the app has only just started and
+     * the first try is still under way it is not [tried]: nobody knows yet whether the Mac is there.
      */
     data class Reconnecting(
         val macName: String,
         val lastSeen: Long? = null,
         val tailscaleOff: Boolean = false,
+        val tried: Boolean = true,
     ) : LinkState
 
     enum class Reason {
