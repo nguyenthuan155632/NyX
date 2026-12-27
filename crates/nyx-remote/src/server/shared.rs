@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::SystemTime;
 
+use super::agents::Agents;
 use super::book::Book;
 use super::desk::Desk;
 use super::devices::Devices;
@@ -31,6 +32,7 @@ pub(crate) struct Shared {
     pub peers: Peers,
     pub desk: Desk,
     pub terms: Terms,
+    pub agents: Agents,
     pub threads: Threads,
     book: Mutex<Book>,
 }
@@ -44,6 +46,7 @@ impl Shared {
             peers: Peers::default(),
             desk: Desk::default(),
             terms: Terms::default(),
+            agents: Agents::default(),
             threads: Threads::default(),
             book: Mutex::new(Book::new(timing.code)),
             timing,
@@ -81,6 +84,7 @@ impl Shared {
     /// The connection `id` ended.
     pub(crate) fn leave(&self, id: PeerId) {
         self.terms.leave(id);
+        self.agents.leave(id);
         if let Some(device) = self.peers.leave(id) {
             self.devices.seen(&device, self.timing.clock.now());
             self.desk.tell(Notice::PeersChanged);

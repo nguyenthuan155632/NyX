@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::net::{Shutdown, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::net::TcpStream;
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use super::dial::dial;
-use super::error::{ConnectError, RequestError, lost};
+use super::error::{ConnectError, RequestError};
 use super::events::{Event, Events};
-use super::held::{Held, Outcome};
+use super::held::Held;
+use super::talks::Agents;
 use crate::frame;
 use crate::id::{DeviceId, Key};
 use crate::incoming::Incoming;
@@ -25,10 +26,10 @@ use crate::outbox::Outbox;
 use crate::preamble::{Purpose, Status};
 use crate::seal::{Opener, Sealer};
 use crate::sync::lock;
-use crate::term::TermStatus;
 use crate::timed::Timed;
 use crate::timing::Timing;
-use crate::wire::{self, Call, FromMac, Numbered, Reply, Request, Welcome};
+use crate::request::Request;
+use crate::wire::{self, Call, FromMac, Reply, Welcome};
 
 /// How a paired phone proves which one it is. `key` is a secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,24 +46,26 @@ pub struct Session {
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
-struct Inner {
-    stream: Arc<TcpStream>,
-    outbox: Outbox,
-    events: Events,
-    waiting: Mutex<Waiting>,
+pub(super) struct Inner {
+    pub stream: Arc<TcpStream>,
+    pub outbox: Outbox,
+    pub events: Events,
+    pub waiting: Mutex<Waiting>,
     /// The panes that are open. Locked while an event of one is added, so that
     /// none comes after the pane was closed.
-    held: Mutex<Held>,
+    pub held: Mutex<Held>,
+    /// The conversations that are open, locked in the same way.
+    pub agents: Mutex<Agents>,
     /// The id of the last request.
-    last: AtomicU64,
+    pub last: AtomicU64,
 }
 
 /// The requests that have no reply yet.
 #[derive(Default)]
-struct Waiting {
-    calls: HashMap<u64, SyncSender<Reply>>,
+pub(super) struct Waiting {
+    pub calls: HashMap<u64, SyncSender<Reply>>,
     /// Why there will be none.
-    closed: Option<String>,
+    pub closed: Option<String>,
 }
 
 impl Session {
@@ -94,14 +97,10 @@ impl Session {
             waiting.calls.insert(id, reply);
         }
         // Before it is sent: the reply may be here before `send` returns.
-        match request {
-            Request::TermOpen { pane } => lock(&self.inner.held).open(id, pane),
-            Request::TermClose { pane } => self.inner.close_term(pane),
-            _ => {}
-        }
+        self.inner.asks(id, &request);
         let sent = self.inner.outbox.send(message);
         if !sent {
-            lock(&self.inner.held).unsent(id);
+            self.inner.unsent(id);
         }
         let error = match sent.then(|| wait.recv_timeout(timeout)) {
             Some(Ok(reply)) => return Ok(reply),
@@ -115,7 +114,7 @@ impl Session {
 
     /// Wait for the next event, for `timeout` at most; `None` when there was
     /// none. Only the newest workspace is given, and of each pane that is open
-    /// only its newest screen. After [`Event::Closed`] every call gives that
+    /// only its newest screen and conversation. After [`Event::Closed`] every call gives that
     /// again.
     pub fn next_event(&self, timeout: Duration) -> Option<Event> {
         self.inner.events.next(timeout)
@@ -157,7 +156,7 @@ pub(crate) fn connect_with(addr: &str, credentials: &Credentials, app_version: &
     let welcome = greet(&mut io, &mut sealer, &mut opener, &hello)?;
 
     let stream = Arc::new(answer.stream);
-    let inner = Arc::new(Inner { stream: stream.clone(), outbox: Outbox::default(), events: Events::default(), waiting: Mutex::default(), held: Mutex::default(), last: AtomicU64::new(HELLO) });
+    let inner = Arc::new(Inner { stream: stream.clone(), outbox: Outbox::default(), events: Events::default(), waiting: Mutex::default(), held: Mutex::default(), agents: Mutex::default(), last: AtomicU64::new(HELLO) });
     let session = Session { inner: inner.clone(), welcome, threads: Mutex::default() };
     let incoming = Incoming::new(stream, opener, timing.silence);
     let (reader, writer) = (inner.clone(), inner);
@@ -189,94 +188,5 @@ impl Session {
         let thread = thread::Builder::new().name(name.into()).spawn(work)?;
         lock(&self.threads).push(thread);
         Ok(())
-    }
-}
-
-impl Inner {
-    fn fresh(&self) -> u64 {
-        self.last.fetch_add(1, Ordering::Relaxed) + 1
-    }
-
-    /// Take what the Mac sends until the connection ends.
-    fn read(&self, mut incoming: Incoming) {
-        loop {
-            let message = match incoming.next() {
-                Ok(message) => message,
-                Err(error) => return self.end(&lost(&error)),
-            };
-            match serde_json::from_slice(&message) {
-                Ok(FromMac::Reply(numbered)) => {
-                    self.take_screen(&numbered);
-                    // Nobody waits for the one to a ping, or for one too late.
-                    if let Some(call) = lock(&self.waiting).calls.remove(&numbered.id) {
-                        let _ = call.send(numbered.reply);
-                    }
-                }
-                Ok(FromMac::Workspace { workspace }) => self.events.show(workspace),
-                Ok(FromMac::Term { pane, news }) => {
-                    let mut held = lock(&self.held);
-                    let outcome = held.news(pane, news);
-                    self.settle(&mut held, pane, outcome);
-                }
-                Ok(FromMac::TermStatus { pane, status }) => {
-                    let mut held = lock(&self.held);
-                    if held.over(pane) {
-                        self.events.end_term(pane, status);
-                    }
-                }
-                // A newer Mac may have more to say than this knows.
-                Ok(FromMac::Unknown) => {}
-                Err(error) => return self.end(&format!("the Mac sent something this app does not understand: {error}")),
-            }
-        }
-    }
-
-    /// The reply may be to a request for a screen. What the Mac sends next
-    /// follows it, so it has to be here before anything else is read.
-    fn take_screen(&self, numbered: &Numbered) {
-        let mut held = lock(&self.held);
-        if let Some((pane, outcome)) = held.reply(numbered.id, &numbered.reply) {
-            self.settle(&mut held, pane, outcome);
-        }
-    }
-
-    fn settle(&self, held: &mut Held, pane: u64, outcome: Outcome) {
-        match outcome {
-            Outcome::Shows(screen) => self.events.show_term(pane, screen),
-            Outcome::Failed(message) => self.events.end_term(pane, TermStatus::Failed { message }),
-            Outcome::Lost => {
-                let id = self.fresh();
-                // When it is not taken, the next delta asks again.
-                if self.outbox.send(wire::bytes(&Call { id, request: &Request::TermOpen { pane } })) {
-                    held.ask(id, pane);
-                }
-            }
-            Outcome::Nothing => {}
-        }
-    }
-
-    fn close_term(&self, pane: u64) {
-        lock(&self.held).close(pane);
-        self.events.forget_term(pane);
-    }
-
-    fn write(&self, mut sealer: Sealer, silence: Duration, ping: Duration) {
-        let message = || wire::bytes(&Call { id: self.fresh(), request: &Request::Ping });
-        if let Err(error) = self.outbox.run(&self.stream, &mut sealer, silence, Some((ping, &message))) {
-            self.end(&lost(&error));
-        }
-    }
-
-    /// The session is over. The first reason counts.
-    fn end(&self, reason: &str) {
-        {
-            let mut waiting = lock(&self.waiting);
-            waiting.closed.get_or_insert_with(|| reason.into());
-            // Whoever waits for a reply notices that nobody can send it.
-            waiting.calls.clear();
-        }
-        self.events.close(reason);
-        self.outbox.abandon();
-        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }

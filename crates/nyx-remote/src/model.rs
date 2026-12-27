@@ -8,6 +8,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::AgentAsk;
+
 /// Everything a phone is shown, at one moment.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
@@ -56,6 +58,19 @@ pub struct Pane {
     pub since: Option<u64>,
     /// What an agent asks, while it is [`State::Waiting`].
     pub question: Option<String>,
+    /// The same with what can be answered, when that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ask: Option<AgentAsk>,
+}
+
+impl Workspace {
+    /// The same as it is sent.
+    pub(crate) fn tidy(mut self) -> Self {
+        for pane in self.windows.iter_mut().flat_map(|window| &mut window.tabs).flat_map(|tab| &mut tab.panes) {
+            pane.ask = pane.ask.take().and_then(AgentAsk::tidy);
+        }
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

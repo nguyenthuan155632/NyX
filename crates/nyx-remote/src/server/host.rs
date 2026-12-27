@@ -1,0 +1,112 @@
+//! What the server needs of the app.
+
+use super::agent::{AgentAnswer, AgentGone, NO_AGENTS};
+use super::terminal::{TermGone, TermInput, UNSUPPORTED};
+use super::Notice;
+#[cfg(doc)]
+use super::Server;
+use crate::agent::{AgentPage, AgentView, StepDetail};
+use crate::model::Workspace;
+use crate::term::{CloseAnswer, TermHistory, TermScreen};
+
+/// NyX, as the server needs it. Everything here is called on a thread of the
+/// server, never on the one that calls a method of [`Server`], so a host may
+/// hold a lock while it calls one. It may block for a moment: that holds up
+/// the phone that asked, and for [`workspace`](Host::workspace) and
+/// [`notice`](Host::notice) what the phones are shown of it, and for
+/// [`term_screen`](Host::term_screen) what they are shown of the terminals, but
+/// nothing else.
+pub trait Host: Send + Sync + 'static {
+    /// What there is now. After an error it is asked for again a second later.
+    fn workspace(&self) -> Result<Workspace, String>;
+    /// Open a tab in the window with this id.
+    fn new_tab(&self, window: u64) -> Result<(), String>;
+    /// Type `text` into the pane of an agent that waits, and press Return.
+    /// `text` is as the phone sent it.
+    fn answer(&self, pane: u64, text: &str) -> Result<(), String>;
+    /// What this host does of what not every one does: names out of
+    /// [`feature`](crate::feature). A phone is told as it connects, and shows
+    /// nothing of a family that is not named, so name only one whose methods
+    /// are all here. Those of a family that is left out refuse by themselves.
+    fn features(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// The screen of `pane`, all of it. Asked for when a phone opens the pane,
+    /// and then after [`Server::term_changed`]; what of it is new to a phone
+    /// is for the server to find out. After an error the pane is not open any
+    /// more.
+    fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
+        let _ = pane;
+        Err(TermGone::Unsupported)
+    }
+    /// The up to `count` lines just above line number `before`, as far as they
+    /// are kept: [`TermHistory::range`] has their numbers.
+    fn term_history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
+        let _ = (pane, before, count);
+        Err(UNSUPPORTED.into())
+    }
+    /// Type, press a key or paste. What one phone puts in comes in its order.
+    fn term_input(&self, pane: u64, input: TermInput) -> Result<(), String> {
+        let _ = (pane, input);
+        Err(UNSUPPORTED.into())
+    }
+    /// Give the terminal another size, each from 1 to
+    /// [`MAX_SIDE`](crate::limits::MAX_SIDE).
+    fn term_resize(&self, pane: u64, cols: u32, rows: u32) -> Result<(), String> {
+        let _ = (pane, cols, rows);
+        Err(UNSUPPORTED.into())
+    }
+    /// Open a pane to the right of `pane`, or below it.
+    fn pane_split(&self, pane: u64, right: bool) -> Result<(), String> {
+        let _ = (pane, right);
+        Err(UNSUPPORTED.into())
+    }
+    /// Close `pane`. Without `force`, not when something runs in it.
+    fn pane_close(&self, pane: u64, force: bool) -> Result<CloseAnswer, String> {
+        let _ = (pane, force);
+        Err(UNSUPPORTED.into())
+    }
+
+    /// The conversation of the agent in `pane`: at least its newest
+    /// [`MAX_AGENT_ITEMS`](crate::limits::MAX_AGENT_ITEMS) items, or all there
+    /// are. Asked for when a phone opens it; from then on
+    /// [`Server::agent_changed`] says what is different. One that changes
+    /// while this is read may be in it or not, but has to be told all the same.
+    fn agent_view(&self, pane: u64) -> Result<AgentView, AgentGone> {
+        let _ = pane;
+        Err(AgentGone::Unsupported)
+    }
+    /// The up to `count` items just before the one with the id `before`.
+    fn agent_older(&self, pane: u64, before: &str, count: u32) -> Result<AgentPage, String> {
+        let _ = (pane, before, count);
+        Err(NO_AGENTS.into())
+    }
+    /// What the step with the id `item` did.
+    fn agent_detail(&self, pane: u64, item: &str) -> Result<StepDetail, String> {
+        let _ = (pane, item);
+        Err(NO_AGENTS.into())
+    }
+    /// Give the agent `text`, and press Return.
+    fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {
+        let _ = (pane, text);
+        Err(NO_AGENTS.into())
+    }
+    /// Answer the ask with the id `ask`. Only the host knows what the agent asks
+    /// at this moment: when that is another ask, or none, it has to do nothing
+    /// and say so with an error. The same goes for an answer that does not fit,
+    /// such as an option that is not there.
+    fn agent_answer(&self, pane: u64, ask: &str, answer: AgentAnswer) -> Result<(), String> {
+        let _ = (pane, ask, answer);
+        Err(NO_AGENTS.into())
+    }
+    /// Start an agent that has stopped again, in the same pane.
+    fn agent_restart(&self, pane: u64) -> Result<(), String> {
+        let _ = pane;
+        Err(NO_AGENTS.into())
+    }
+
+    /// Something changed that the app shows. Notices come one at a time, in
+    /// their order.
+    fn notice(&self, what: Notice);
+}

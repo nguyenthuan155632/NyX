@@ -1,11 +1,14 @@
 //! The side of the Mac: it waits for phones, pairs them, shows them the
 //! workspace and does what they ask through its [`Host`].
 
+mod agent;
+mod agents;
 mod book;
 mod connection;
 mod desk;
 mod devices;
 mod dispatch;
+mod host;
 mod keeper;
 mod listen;
 mod pairing;
@@ -25,81 +28,20 @@ use std::time::SystemTime;
 
 #[cfg(test)]
 pub(crate) use book::Book;
+pub use agent::{AgentAnswer, AgentGone};
 pub use book::Pairing;
+pub use host::Host;
 pub use terminal::{TermGone, TermInput};
 #[cfg(test)]
 pub(crate) use listen::welcome;
 #[cfg(test)]
 pub(crate) use store::{read as read_store, write as write_store};
 
+use crate::agent::AgentChange;
 use crate::id::DeviceId;
-use crate::model::Workspace;
-use crate::term::{CloseAnswer, TermHistory, TermScreen, TermStatus};
+use crate::term::TermStatus;
 use crate::timing::Timing;
 use shared::Shared;
-use terminal::UNSUPPORTED;
-
-/// NyX, as the server needs it. Everything here is called on a thread of the
-/// server, never on the one that calls a method of [`Server`], so a host may
-/// hold a lock while it calls one. It may block for a moment: that holds up
-/// the phone that asked, and for [`workspace`](Host::workspace) and
-/// [`notice`](Host::notice) what the phones are shown of it, and for
-/// [`term_screen`](Host::term_screen) what they are shown of the terminals, but
-/// nothing else.
-pub trait Host: Send + Sync + 'static {
-    /// What there is now. After an error it is asked for again a second later.
-    fn workspace(&self) -> Result<Workspace, String>;
-    /// Open a tab in the window with this id.
-    fn new_tab(&self, window: u64) -> Result<(), String>;
-    /// Type `text` into the pane of an agent that waits, and press Return.
-    /// `text` is as the phone sent it.
-    fn answer(&self, pane: u64, text: &str) -> Result<(), String>;
-    /// What this host does of what not every one does: names out of
-    /// [`feature`](crate::feature). A phone is told as it connects.
-    fn features(&self) -> &'static [&'static str] {
-        &[]
-    }
-
-    /// The screen of `pane`, all of it. Asked for when a phone opens the pane,
-    /// and then after [`Server::term_changed`]; what of it is new to a phone
-    /// is for the server to find out. After an error the pane is not open any
-    /// more.
-    fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
-        let _ = pane;
-        Err(TermGone::Unsupported)
-    }
-    /// The up to `count` lines just above line number `before`, as far as they
-    /// are kept: [`TermHistory::range`] has their numbers.
-    fn term_history(&self, pane: u64, before: u64, count: u32) -> Result<TermHistory, String> {
-        let _ = (pane, before, count);
-        Err(UNSUPPORTED.into())
-    }
-    /// Type, press a key or paste. What one phone puts in comes in its order.
-    fn term_input(&self, pane: u64, input: TermInput) -> Result<(), String> {
-        let _ = (pane, input);
-        Err(UNSUPPORTED.into())
-    }
-    /// Give the terminal another size, each from 1 to
-    /// [`MAX_SIDE`](crate::limits::MAX_SIDE).
-    fn term_resize(&self, pane: u64, cols: u32, rows: u32) -> Result<(), String> {
-        let _ = (pane, cols, rows);
-        Err(UNSUPPORTED.into())
-    }
-    /// Open a pane to the right of `pane`, or below it.
-    fn pane_split(&self, pane: u64, right: bool) -> Result<(), String> {
-        let _ = (pane, right);
-        Err(UNSUPPORTED.into())
-    }
-    /// Close `pane`. Without `force`, not when something runs in it.
-    fn pane_close(&self, pane: u64, force: bool) -> Result<CloseAnswer, String> {
-        let _ = (pane, force);
-        Err(UNSUPPORTED.into())
-    }
-
-    /// Something changed that the app shows. Notices come one at a time, in
-    /// their order.
-    fn notice(&self, what: Notice);
-}
 
 /// What changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -207,6 +149,18 @@ impl Server {
     /// may be opening it at this moment.
     pub fn term_gone(&self, pane: u64, status: TermStatus) {
         self.shared.terms.gone(pane, status);
+    }
+
+    /// The conversation of the agent in `pane` changed, and how. What comes from
+    /// several threads has to come in the order in which it happened. The host
+    /// is not asked for anything, and it never waits for a phone. While no
+    /// phone has the conversation open, it costs next to nothing.
+    ///
+    /// Of an item that changed there has to be all of it. An item that is
+    /// older than those of [`Host::agent_view`] is not one of the upserts: it
+    /// would be taken for a new one.
+    pub fn agent_changed(&self, pane: u64, change: AgentChange) {
+        self.shared.agents.changed(pane, change);
     }
 
     /// Let phones pair, with the code that is returned. When they can already,

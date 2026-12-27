@@ -10,6 +10,7 @@ use super::connection::Visit;
 use super::dispatch::Then;
 use super::pump::{self, fits};
 use super::terms::Viewer;
+use crate::clip;
 use crate::key::TermKey;
 use crate::limits::{MAX_HISTORY, MAX_PASTED, MAX_SIDE, MAX_TERMS, MAX_TYPED};
 use crate::outbox::Outbox;
@@ -62,9 +63,9 @@ impl From<TermGone> for TermStatus {
     }
 }
 
-type Outcome = Result<Value, String>;
+pub(crate) type Outcome = Result<Value, String>;
 
-fn value(result: impl Serialize) -> Outcome {
+pub(crate) fn value(result: impl Serialize) -> Outcome {
     serde_json::to_value(result).map_err(|error| error.to_string())
 }
 
@@ -114,9 +115,7 @@ pub(crate) fn history(visit: &Visit, pane: u64, before: u64, count: u32) -> Outc
 
 /// `text` is checked before anything is done with it.
 fn text(visit: &Visit, pane: u64, text: String, most: usize, input: fn(String) -> TermInput) -> Outcome {
-    if text.len() > most {
-        return Err(format!("the text is too long: {} bytes, and {most} at most", text.len()));
-    }
+    clip::check("text", &text, most)?;
     visit.shared.host.term_input(pane, input(text)).map(Value::from)
 }
 

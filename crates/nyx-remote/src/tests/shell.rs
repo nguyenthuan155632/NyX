@@ -56,11 +56,6 @@ pub(super) struct Shell {
 }
 
 impl Shell {
-    fn act(&self, what: String) -> Result<(), String> {
-        self.usual.done.lock().unwrap().push(what);
-        self.usual.refusal.lock().unwrap().clone().map_or(Ok(()), Err)
-    }
-
     pub(super) fn looked(&self) -> usize {
         self.looked.load(Ordering::SeqCst)
     }
@@ -103,11 +98,11 @@ impl Host for Shell {
             TermInput::Paste(text) if text.len() > 100 => format!("Paste of {} bytes", text.len()),
             other => format!("{other:?}"),
         };
-        self.act(format!("{what} into {pane}"))
+        self.usual.act(format!("{what} into {pane}"))
     }
 
     fn term_resize(&self, pane: u64, cols: u32, rows: u32) -> Result<(), String> {
-        self.act(format!("{pane} is {cols} by {rows}"))?;
+        self.usual.act(format!("{pane} is {cols} by {rows}"))?;
         let mut panes = self.panes.lock().unwrap();
         let printed = panes.get_mut(&pane).ok_or("there is no such pane")?;
         (printed.cols, printed.rows) = (cols, rows);
@@ -115,11 +110,11 @@ impl Host for Shell {
     }
 
     fn pane_split(&self, pane: u64, right: bool) -> Result<(), String> {
-        self.act(format!("split {pane} {}", if right { "right" } else { "below" }))
+        self.usual.act(format!("split {pane} {}", if right { "right" } else { "below" }))
     }
 
     fn pane_close(&self, pane: u64, force: bool) -> Result<CloseAnswer, String> {
-        self.act(format!("close {pane} {force}"))?;
+        self.usual.act(format!("close {pane} {force}"))?;
         Ok(self.runs.lock().unwrap().clone().filter(|_| !force).unwrap_or(CloseAnswer::Closed))
     }
 

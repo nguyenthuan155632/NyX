@@ -42,7 +42,7 @@ impl App {
 
     fn pane_told(&self, pane: &Pane) -> Told {
         let now = told(self.facts(pane));
-        Told { id: pane.id, name: now.name, kind: now.kind, state: now.state, detail: now.detail, since: now.since, question: now.question }
+        Told { id: pane.id, name: now.name, kind: now.kind, state: now.state, detail: now.detail, since: now.since, question: now.question, ask: None }
     }
 
     fn facts(&self, pane: &Pane) -> Facts {

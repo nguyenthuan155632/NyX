@@ -3,8 +3,8 @@
 //! Whoever puts something in never waits for the network. Messages are sent in
 //! order, and there are only so many of them: a peer that does not take its
 //! replies loses the connection. Of the workspace only the newest waits, and of
-//! each pane only its newest screen, so a slow phone skips what it had no time
-//! for.
+//! each pane only its newest screen and conversation, so a slow phone skips what
+//! it had no time for.
 
 use std::collections::VecDeque;
 use std::io;
@@ -12,12 +12,14 @@ use std::net::TcpStream;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use crate::limits::{MAX_TERMS, MAX_WAITING};
+use crate::agent_news::{Moment, news};
+use crate::latest::{Due as Later, Latest};
+use crate::limits::{MAX_AGENTS, MAX_TERMS, MAX_WAITING};
 use crate::seal::Sealer;
 use crate::sync::{lock, wait};
 use crate::term::{TermScreen, TermStatus};
 use crate::views::{Due, Views};
-use crate::wire;
+use crate::wire::{self, FromMac};
 
 #[derive(Default)]
 pub(crate) struct Outbox {
@@ -34,6 +36,10 @@ struct State {
     shown: Option<Arc<[u8]>>,
     /// The panes that are open.
     views: Views,
+    /// The conversations that are open.
+    agents: Latest<u64, Moment>,
+    /// Whose turn it is of those two, so that neither keeps the other waiting.
+    turn: usize,
     /// Nothing more is taken.
     closed: bool,
 }
@@ -43,20 +49,41 @@ enum Next {
     Message(Vec<u8>),
     Workspace(Arc<[u8]>),
     Term(Due),
+    Agent(Later<u64, Moment>),
     /// Nothing came for as long as was asked.
     Idle,
     End,
+}
+
+impl State {
+    /// The next of what is watched, of each kind in turn.
+    fn watched(&mut self) -> Option<Next> {
+        const KINDS: usize = 2;
+        (0..KINDS).find_map(|_| {
+            self.turn = (self.turn + 1) % KINDS;
+            match self.turn {
+                0 => self.views.next().map(Next::Term),
+                _ => self.agents.next().map(Next::Agent),
+            }
+        })
+    }
 }
 
 impl Outbox {
     /// Send `message` after what waits already. `false` when it is not taken:
     /// too much waits, or the connection ends.
     pub(crate) fn send(&self, message: Vec<u8>) -> bool {
+        self.reply_and(message, |_| {})
+    }
+
+    /// Send `message`, and with it do what makes something follow it.
+    fn reply_and(&self, message: Vec<u8>, with: impl FnOnce(&mut State)) -> bool {
         let mut state = lock(&self.state);
         if state.closed || state.messages.len() >= MAX_WAITING {
             return false;
         }
         state.messages.push_back(message);
+        with(&mut state);
         self.ready.notify_all();
         true
     }
@@ -86,14 +113,7 @@ impl Outbox {
     /// of `pane` after it. As with [`send`](Self::send), `false` when it is
     /// not taken.
     pub(crate) fn open_term(&self, reply: Vec<u8>, pane: u64, screen: Arc<TermScreen>) -> bool {
-        let mut state = lock(&self.state);
-        if state.closed || state.messages.len() >= MAX_WAITING {
-            return false;
-        }
-        state.messages.push_back(reply);
-        state.views.begin(pane, screen);
-        self.ready.notify_all();
-        true
+        self.reply_and(reply, |state| state.views.begin(pane, screen))
     }
 
     /// Send nothing more of `pane`.
@@ -114,6 +134,29 @@ impl Outbox {
         self.ready.notify_all();
     }
 
+    /// Whether the conversation of one more pane may be open, or that of `pane`
+    /// is already.
+    pub(crate) fn has_agent_room(&self, pane: u64) -> bool {
+        lock(&self.state).agents.has_room(&pane, MAX_AGENTS)
+    }
+
+    /// The same as [`open_term`](Self::open_term) for the conversation of
+    /// `pane`.
+    pub(crate) fn open_agent(&self, reply: Vec<u8>, pane: u64, moment: Arc<Moment>) -> bool {
+        self.reply_and(reply, |state| state.agents.begin(pane, moment))
+    }
+
+    pub(crate) fn close_agent(&self, pane: u64) {
+        lock(&self.state).agents.close(&pane);
+    }
+
+    /// Show the conversation of `pane`, unless it is not open or this is not
+    /// the newest of it.
+    pub(crate) fn show_agent(&self, pane: u64, moment: &Arc<Moment>) {
+        lock(&self.state).agents.show(&pane, moment);
+        self.ready.notify_all();
+    }
+
     /// Take nothing more, and end once the messages that wait are sent.
     pub(crate) fn finish(&self) {
         self.close(false);
@@ -129,6 +172,7 @@ impl Outbox {
         state.closed = true;
         state.newest = None;
         state.views.clear();
+        state.agents.clear();
         if drop {
             state.messages.clear();
         }
@@ -146,8 +190,8 @@ impl Outbox {
                 state.shown = Some(workspace.clone());
                 return Next::Workspace(workspace);
             }
-            if let Some(due) = state.views.next() {
-                return Next::Term(due);
+            if let Some(due) = state.watched() {
+                return due;
             }
             if state.closed {
                 return Next::End;
@@ -172,6 +216,11 @@ impl Outbox {
                 Next::Workspace(workspace) => sealer.send(&mut to, &workspace)?,
                 // What changed is found out here, with no lock held.
                 Next::Term(due) => sealer.send(&mut to, &wire::bytes(&due.message()))?,
+                Next::Agent(Later { key: pane, from, to: moment }) => {
+                    if let Some(from) = from {
+                        sealer.send(&mut to, &wire::bytes(&FromMac::Agent { pane, news: news(&from, &moment) }))?;
+                    }
+                }
                 Next::Idle => sealer.send(&mut to, &idle.map(|(_, message)| message()).unwrap_or_default())?,
                 Next::End => return Ok(()),
             }

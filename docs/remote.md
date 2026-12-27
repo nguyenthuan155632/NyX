@@ -17,6 +17,7 @@ runtime, and is the same code on macOS and Android.
 - [Wire format](#wire-format)
 - [Messages](#messages)
 - [The terminals](#the-terminals)
+- [The conversations of the agents](#the-conversations-of-the-agents)
 - [Limits and times](#limits-and-times)
 - [Where the paired phones are stored](#where-the-paired-phones-are-stored)
 - [How NyX uses it](#how-nyx-uses-it)
@@ -181,7 +182,7 @@ These hold whatever a phone, or something that says it is one, sends.
 - No phone holds up NyX or another phone. Each connection has threads and a queue
   of its own, and what the app is told or asked is on a thread of the server.
 - Of the workspace only the newest waits for a phone that is slow, and of each
-  pane only its newest screen. One that does not take its replies loses the
+  pane only its newest screen and the newest of its conversation. One that does not take its replies loses the
   connection.
 - For a pane that no phone has open, nothing is done at all, however much it
   prints.
@@ -290,17 +291,24 @@ picks, and gets exactly one reply to each:
 | `{"t":"ping","id":5}` | Keeps the connection open | `"pong"` |
 | `{"t":"forget","id":6}` | Unpairs this phone. The Mac replies and closes the connection | |
 
-`features` names the families of requests that this Mac has beyond these. There is
-one so far, `term`: [the terminals](#the-terminals). A Mac that leaves `features`
-out has none, and a phone passes over a name that it does not know.
+`features` names the families of requests that this Mac has beyond these:
+
+| Name | What it has |
+| --- | --- |
+| `term` | [The terminals](#the-terminals) |
+| `agent` | [The conversations of the agents](#the-conversations-of-the-agents) |
+
+It is the app that lists what it really does, in `Host::features`. A Mac that leaves
+`features` out has none of them, and a phone passes over a name that it does not know.
+All of them are in `crates/nyx-remote`; NyX itself does not take them yet, and names none.
 
 A request that the Mac does not know, or that lacks something, gets a reply with
 an error, and the connection stays. So a newer phone can ask an older Mac and
 see what it does not do. Something without an `id` or a `t` is no request, and
 ends the connection. So does a first request that is not `hello`, after an error.
 
-What the Mac sends on its own has no `id`: `{"t":"workspace","workspace":{…}}`, and
-`term` and `term_status` of a pane that is open. A phone passes over a `t` that it
+What the Mac sends on its own has no `id`: `{"t":"workspace","workspace":{…}}`,
+`term` and `term_status` of a pane that is open, and `agent` of a conversation that is. A phone passes over a `t` that it
 does not know.
 
 ### The workspace
@@ -311,7 +319,7 @@ does not know.
 | Window | `id`, `number` (from 1, as you count them), `tabs` |
 | Tab | `id`, `title`, `folder` or null, `branch` or null, `layout`, `panes` |
 | Layout | `{"type":"pane","pane":<id>}`, or `{"type":"split","vertical":…,"ratio":…,"first":<layout>,"second":<layout>}`. `vertical` is true for left and right, false for above and below. `ratio` is the share of `first`, from 0 to 1 |
-| Pane | `id`, `name`, `kind`, `state`, `detail` or null, `since` (seconds since 1970) or null, `question` or null |
+| Pane | `id`, `name`, `kind`, `state`, `detail` or null, `since` (seconds since 1970) or null, `question` or null, and `ask` when what can be answered is known: an [ask](#the-conversation), as in the conversation |
 
 `kind` is `Shell`, `Command`, `Agent`, `Web` or `Editor`. `state` is `Idle`,
 `Running`, `Working`, `Waiting`, `Finished` or `Failed`; an agent that is
@@ -325,8 +333,7 @@ always the last.
 
 The Mac has the terminal, and the phone draws what it shows: rows of characters
 with their colours, not what the program printed. A Mac with the feature `term`
-has these requests. They are in `crates/nyx-remote`; NyX itself does not take them
-yet, and does not name the feature.
+has these requests.
 
 | Request | What it does | `result` |
 | --- | --- | --- |
@@ -399,6 +406,73 @@ out: it skips the screens between, and what it gets next follows what it has.
 The client in `crates/nyx-remote` does all of this. It gives the app whole screens
 only, and of each pane only the newest that the app has not taken.
 
+## The conversations of the agents
+
+A Mac with the feature `agent` shows what an agent said and did, not as its terminal
+has it but part by part, and takes answers for it. The names are those of
+`AgentConversation.kt` in the app, which reads all of it as it is.
+
+| Request | What it does | `result` |
+| --- | --- | --- |
+| `{"t":"agent_open","id":2,"pane":7}` | Sends the conversation now and whenever it changes. Again, it sends all of it again. After an error it is not open | `{"status":…,"items":[…],"ask":…}`: see [below](#the-conversation) |
+| `{"t":"agent_close","id":3,"pane":7}` | Sends it no more. The end of the connection does the same for all | |
+| `{"t":"agent_older","id":4,"pane":7,"before":"i9","count":50}` | Reads the up to `count` items just before the one with the id `before` | `{"items":[…],"more":true}`: the oldest first, and whether there are others before them |
+| `{"t":"agent_detail","id":5,"pane":7,"item":"i9"}` | Reads what a step did | `{"type":"diff","lines":[…]}` or `{"type":"output","text":"…"}` |
+| `{"t":"agent_reply","id":6,"pane":7,"text":"Go on"}` | Gives the agent the text, with Return | |
+| `{"t":"agent_approve","id":7,"pane":7,"ask":"a1"}` | Lets it do what it asks for | |
+| `{"t":"agent_deny","id":8,"pane":7,"ask":"a1"}` | Does not let it | |
+| `{"t":"agent_choose","id":9,"pane":7,"ask":"a1","index":1}` | Takes an option, counted from 0 | |
+| `{"t":"agent_restart","id":10,"pane":7}` | Starts an agent that has stopped again | |
+
+The answers name the ask that they are for. When the agent does not ask that any more,
+as somebody answered at the Mac, nothing is done and the reply is an error. It is the
+app on the Mac that knows and has to see to this; the crate only passes it on.
+
+### The conversation
+
+| | Fields |
+| --- | --- |
+| Status | `{"type":"loading"}`, `ready`, `waiting`, `finished`, `unavailable`, `working` with an `activity`, or `stopped` with a `reason`; both may be left out. `read-only` is what the app says to itself without a connection |
+| Item | `{"type":"prompt","id":…,"text":…}`, `{"type":"message","id":…,"markdown":…}` or a step |
+| Step | `{"type":"step","id":…,"kind":…,"title":…}`, where `kind` is `Read`, `Edit`, `Run`, `Search` or `Other`, and what there is of `note`, `added`, `removed`, `result`, `failed`, `excerpt` |
+| Line of a diff | `kind` (`Same`, `Added`, `Removed` or `Gap`), `text`, and `number` if it has one |
+| Ask | `{"type":"permission","id":…,"question":…,"tool":…}` and what there is of `command`, `folder`, `branch`, `risky`, `since`; or `{"type":"choice","id":…,"question":…,"options":[{"label":…,"note":…}],"since":…}` |
+
+- `items` are the newest, the oldest of them first: at most 200, and fewer when they are
+  long. An item keeps its id when it changes.
+- `ask` is null when the agent asks nothing. A field that is false or null is left out
+  elsewhere.
+- A step comes without its `detail`, which only `agent_detail` reads. The app puts it
+  into the step, and keeps it when the step changes.
+- What is too long is cut and ends with `…`, also the command of an ask. Of an output the
+  end is sent, after a line with `…`. A diff that is too long ends with a `Gap`. There is
+  no other sign that something is missing, and no `truncated`, as the app has no place for it.
+
+### What changed in it
+
+While a conversation is open, the Mac sends what is different from what it sent last:
+
+```
+{"t":"agent","pane":7,"status":{"type":"working","activity":"Running make"},"ask":null,
+  "drop":1,"items":[{"type":"step","id":"i9","kind":"Run","title":"Ran make","result":"done"}]}
+```
+
+Each field is left out when there is nothing to say of it; `ask` is null when nothing is
+asked any more. These are the steps, in this order:
+
+1. With `"reset":true` none of the items from before are left. The pane has another
+   conversation, or so much is new that nothing of what the phone has is among it.
+2. The first `drop` items go. They made room, and are still a part of the conversation.
+3. Each of `items` takes the place of the one with its id, or comes after all others.
+
+As with the screens, this is found out as it is sent, from what was sent last to the
+newest. A phone that falls behind misses nothing of what is there in the end.
+
+The client in `crates/nyx-remote` gives the app the whole each time, and only the newest that
+it has not taken: `{"t":"agent","pane":7,"view":{"status":…,"items":[…],"ask":…},"reset":true}`.
+`reset` is there after `agent_open` too, and says that older items the app has read do not
+belong before these. Without it they do, and so do those that went by `drop`.
+
 ## Limits and times
 
 | | |
@@ -409,6 +483,15 @@ only, and of each pane only the newest that the app has not taken.
 | Longest message | 4 MiB; 4 KiB before the phone is known |
 | Replies that wait to be sent | 64 |
 | Panes that one connection has open | 8 |
+| Conversations that one connection has open | 32 |
+| Items of a conversation, open or in one reply | 200, and 1 MiB together |
+| What was said at once, a command, an excerpt | 32 KiB, then it is cut |
+| A title, a note, an option, a line of a diff | 4 KiB, then it is cut |
+| Options of a choice | 32 |
+| What a command printed | the last 512 KiB |
+| Lines of a diff | 5,000, and 1 MiB together |
+| Text for an agent | 64 KiB |
+| Id that a phone sends | 1 KiB |
 | Text to type | 4 KiB |
 | Text to paste | 256 KiB |
 | Lines of history in one reply | 500 |
@@ -490,17 +573,19 @@ In the crate:
 
 | Task | Start at | Rule | Test |
 | --- | --- | --- | --- |
-| Add a request | A variant of `Request` in [`src/wire.rs`](../crates/nyx-remote/src/wire.rs), and an arm in `answer` of [`src/server/dispatch.rs`](../crates/nyx-remote/src/server/dispatch.rs). What only the app can do is a method of `Host` | Exactly one reply, and an error is a reply too. An older Mac says that it does not know it, so the version stays | `requests_and_replies_are_written_as_the_document_says`, and one in `tests/session.rs` |
+| Add a request | A variant of `Request` in [`src/request.rs`](../crates/nyx-remote/src/request.rs), and an arm in `answer` of [`src/server/dispatch.rs`](../crates/nyx-remote/src/server/dispatch.rs). What only the app can do is a method of `Host` | Exactly one reply, and an error is a reply too. An older Mac says that it does not know it, so the version stays | `requests_and_replies_are_written_as_the_document_says`, and one in `tests/session.rs` |
 | Send something else on the Mac's own account | A variant of `FromMac` in `src/wire.rs`, an `Event` in [`src/client/events.rs`](../crates/nyx-remote/src/client/events.rs), and a place in [`src/outbox.rs`](../crates/nyx-remote/src/outbox.rs) | Whoever puts it in never waits. Say what happens when it comes faster than the phone takes it | `tests/watching.rs` |
 | Change the workspace | [`src/model.rs`](../crates/nyx-remote/src/model.rs) | A field may be added, and none renamed or taken away: apps that are installed read them. A new `kind`, `state` or form of layout is not understood by them, and needs a new version | `the_workspace_is_written_as_the_phone_reads_it` |
 | Add a family of requests | A name in `feature` of `src/wire.rs`, which `Host::features` gives. The methods of `Host` have a body that refuses | A host without it still compiles, and a phone asks only a Mac that has the name | `an_app_without_terminals_says_that_it_has_none` |
 | Change what a screen has | [`src/term.rs`](../crates/nyx-remote/src/term.rs), and `Delta` in [`src/delta.rs`](../crates/nyx-remote/src/delta.rs) when it is not in the lines | As for the workspace. `news` and `apply` take the same steps, and `looks_like` has every field that shows | `tests/term_wire.rs`, `the_phone_always_shows_what_the_mac_does` |
 | Change when a terminal is looked at, and by whom | [`src/server/terms.rs`](../crates/nyx-remote/src/server/terms.rs) and [`src/server/pump.rs`](../crates/nyx-remote/src/server/pump.rs); what each phone still has to be sent is in [`src/views.rs`](../crates/nyx-remote/src/views.rs) | `term_changed` never waits for the host or a phone. A pane counts as unchanged before the host is asked, not after | `tests/term_flow.rs` |
+| Change what a conversation has | [`src/agent.rs`](../crates/nyx-remote/src/agent.rs), and how long it may be in [`src/agent_tidy.rs`](../crates/nyx-remote/src/agent_tidy.rs) | As for the workspace, and `AgentConversation.kt` has to have it too. What has a length is cut | `tests/agent_wire.rs`, `what_is_too_much_for_a_phone_is_cut` |
+| Change how a conversation is followed | [`src/agent_news.rs`](../crates/nyx-remote/src/agent_news.rs) and [`src/latest.rs`](../crates/nyx-remote/src/latest.rs); who has one open is in [`src/server/agents.rs`](../crates/nyx-remote/src/server/agents.rs) | `news` and `apply` take the same steps. What changes while the host reads one is kept until it has | `tests/agent_flow.rs` |
 | Change when a code is good | `Book` in [`src/server/book.rs`](../crates/nyx-remote/src/server/book.rs) | One code at a time. A try counts before it is answered | `tests/codes.rs` |
 | Change how a phone is paired | [`src/server/pairing.rs`](../crates/nyx-remote/src/server/pairing.rs) and [`src/client/pairing.rs`](../crates/nyx-remote/src/client/pairing.rs), which mirror each other; the key is made in [`src/spake.rs`](../crates/nyx-remote/src/spake.rs) | The phone proves that it has the code before the Mac does. It needs a new version, and a new salt | `tests/pairing.rs` |
 | Change the handshake or the frames | [`src/noise.rs`](../crates/nyx-remote/src/noise.rs), [`src/seal.rs`](../crates/nyx-remote/src/seal.rs), [`src/frame.rs`](../crates/nyx-remote/src/frame.rs) | It needs a new version (`PROTOCOL` in [`src/limits.rs`](../crates/nyx-remote/src/limits.rs)). The first five bytes of the preamble stay as they are in every version | `tests/channel.rs` |
 | Change a limit or a time | [`src/limits.rs`](../crates/nyx-remote/src/limits.rs) and [`src/timing.rs`](../crates/nyx-remote/src/timing.rs) | The silence allowed is more than twice the time between pings | `tests/caps.rs`, `tests/silence.rs` |
-| Ask the app something, or tell it | `Host` in [`src/server/mod.rs`](../crates/nyx-remote/src/server/mod.rs), from [`src/server/keeper.rs`](../crates/nyx-remote/src/server/keeper.rs) when no phone asked | Never on the thread that calls the server, and never with a lock held. Of the terminals, `src/server/pump.rs` asks | `tests/stop.rs`, `tests/watching.rs` |
+| Ask the app something, or tell it | `Host` in [`src/server/host.rs`](../crates/nyx-remote/src/server/host.rs), from [`src/server/keeper.rs`](../crates/nyx-remote/src/server/keeper.rs) when no phone asked | Never on the thread that calls the server, and never with a lock held. Of the terminals, `src/server/pump.rs` asks | `tests/stop.rs`, `tests/watching.rs` |
 
 The tests run both ends against each other on 127.0.0.1, with a clock that is set
 by hand: `cargo test -p nyx-remote`. They are in `src/tests`. The crate has to

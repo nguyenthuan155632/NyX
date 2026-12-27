@@ -1,0 +1,99 @@
+//! A conversation as it is sent: nothing in it longer than it may be.
+//!
+//! What has an id that is too long is left out, as an id cannot be cut.
+
+use crate::agent::{AgentAsk, AgentItem, AgentPage, AgentStatus, EditKind, EditLine, StepDetail};
+use crate::clip;
+use crate::limits::{MAX_AGENT_BYTES, MAX_AGENT_ITEMS, MAX_DIFF_BYTES, MAX_DIFF_LINES, MAX_ID, MAX_LINE, MAX_OPTIONS, MAX_OUTPUT, MAX_SAID};
+
+impl AgentStatus {
+    pub(crate) fn tidy(mut self) -> Self {
+        if let AgentStatus::Working { activity: words } | AgentStatus::Stopped { reason: words } = &mut self {
+            clip::maybe(words, MAX_LINE);
+        }
+        self
+    }
+}
+
+impl AgentItem {
+    pub fn id(&self) -> &str {
+        match self {
+            AgentItem::Prompt { id, .. } | AgentItem::Message { id, .. } => id,
+            AgentItem::Step(step) => &step.id,
+        }
+    }
+
+    pub(crate) fn tidy(mut self) -> Option<Self> {
+        match &mut self {
+            AgentItem::Prompt { text, .. } | AgentItem::Message { markdown: text, .. } => {
+                clip::text(text, MAX_SAID);
+            }
+            AgentItem::Step(step) => {
+                step.detail = None;
+                clip::text(&mut step.title, MAX_LINE);
+                clip::maybe(&mut step.note, MAX_LINE);
+                clip::maybe(&mut step.result, MAX_LINE);
+                clip::maybe(&mut step.excerpt, MAX_SAID);
+            }
+        }
+        (self.id().len() <= MAX_ID).then_some(self)
+    }
+}
+
+impl AgentAsk {
+    pub fn id(&self) -> &str {
+        match self {
+            AgentAsk::Permission(ask) => &ask.id,
+            AgentAsk::Choice(ask) => &ask.id,
+        }
+    }
+
+    pub(crate) fn tidy(mut self) -> Option<Self> {
+        match &mut self {
+            AgentAsk::Permission(ask) => {
+                clip::text(&mut ask.question, MAX_SAID);
+                clip::text(&mut ask.tool, MAX_LINE);
+                clip::maybe(&mut ask.command, MAX_SAID);
+                clip::maybe(&mut ask.folder, MAX_LINE);
+                clip::maybe(&mut ask.branch, MAX_LINE);
+            }
+            AgentAsk::Choice(ask) => {
+                clip::text(&mut ask.question, MAX_SAID);
+                ask.options.truncate(MAX_OPTIONS);
+                for option in &mut ask.options {
+                    clip::text(&mut option.label, MAX_LINE);
+                    clip::maybe(&mut option.note, MAX_LINE);
+                }
+            }
+        }
+        (self.id().len() <= MAX_ID).then_some(self)
+    }
+}
+
+impl AgentPage {
+    /// At most `count` items, the last ones.
+    pub(crate) fn tidy(self, count: usize) -> Self {
+        let mut items: Vec<AgentItem> = self.items.into_iter().filter_map(AgentItem::tidy).collect();
+        let cut = clip::last(&mut items, count.min(MAX_AGENT_ITEMS), MAX_AGENT_BYTES);
+        Self { items, more: self.more || cut }
+    }
+}
+
+impl StepDetail {
+    /// The end of what was printed, or the beginning of a diff with a gap after
+    /// it.
+    pub(crate) fn tidy(mut self) -> Self {
+        match &mut self {
+            StepDetail::Diff { lines } => {
+                for line in lines.iter_mut() {
+                    clip::text(&mut line.text, MAX_LINE);
+                }
+                if clip::first(lines, MAX_DIFF_LINES, MAX_DIFF_BYTES) {
+                    lines.push(EditLine { kind: EditKind::Gap, text: String::new(), number: None });
+                }
+            }
+            StepDetail::Output { text } => clip::end(text, MAX_OUTPUT),
+        }
+        self
+    }
+}

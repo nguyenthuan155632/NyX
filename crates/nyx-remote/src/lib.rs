@@ -1,5 +1,6 @@
 //! A phone as a remote for NyX: it shows what runs in the windows on the Mac,
-//! answers an agent that waits, and has the terminals of the panes.
+//! answers an agent that waits, and has the terminals of the panes and the
+//! conversations of the agents.
 //!
 //! Both ends are in here. NyX has the [`Server`] and is its [`Host`]; the
 //! phone calls [`pair`] once, keeps what it gets, and opens a [`Session`] with
@@ -21,19 +22,25 @@
 //! system: it is the same code on the Mac and on Android.
 
 mod address;
+mod agent;
+mod agent_news;
+mod agent_tidy;
 mod client;
+mod clip;
 pub mod code;
 mod delta;
 mod frame;
 mod id;
 mod incoming;
 mod key;
+mod latest;
 pub mod limits;
 mod link;
 mod model;
 mod noise;
 mod outbox;
 mod preamble;
+mod request;
 mod seal;
 mod server;
 mod spake;
@@ -47,11 +54,16 @@ mod wire;
 #[cfg(test)]
 mod tests;
 
+pub use agent::{
+    AgentAsk, AgentChange, AgentChoice, AgentItem, AgentOption, AgentPage, AgentPermission, AgentStatus, AgentStep, AgentView, EditKind, EditLine, StepDetail,
+    StepKind,
+};
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, RequestError, Session, pair};
 pub use id::{DeviceId, Key};
 pub use key::TermKey;
 pub use link::{PairingLink, pairing_link, parse_pairing_link};
 pub use model::{Kind, Layout, Pane, State, Tab, Window, Workspace};
-pub use server::{Device, Host, Notice, Options, Pairing, Server, TermGone, TermInput};
+pub use request::Request;
+pub use server::{AgentAnswer, AgentGone, Device, Host, Notice, Options, Pairing, Server, TermGone, TermInput};
 pub use term::{CloseAnswer, TermColor, TermCursor, TermHistory, TermLine, TermRun, TermScreen, TermShape, TermStatus};
-pub use wire::{Reply, Request, Welcome, feature};
+pub use wire::{Reply, Welcome, feature};

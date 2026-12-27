@@ -3,6 +3,9 @@
 //! They are in the crate, not beside it, for the clock and the times that only
 //! tests set.
 
+mod agent;
+mod agent_flow;
+mod agent_wire;
 mod caps;
 mod channel;
 mod codes;
@@ -14,6 +17,7 @@ mod removing;
 mod session;
 mod silence;
 mod stop;
+mod talk;
 mod shell;
 mod store;
 mod term_delta;

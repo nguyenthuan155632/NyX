@@ -37,6 +37,32 @@ pub const MAX_PASTED: usize = 256 * 1024;
 /// Most columns, and most rows, that a phone may give a terminal.
 pub const MAX_SIDE: u32 = 1000;
 
+/// Most conversations that one connection has open at once. There are more than
+/// of terminals, as a phone reads along with every agent that waits.
+pub const MAX_AGENTS: usize = 32;
+/// Most items of a conversation that are sent at once: those of an open one,
+/// and those in one reply.
+pub const MAX_AGENT_ITEMS: usize = 200;
+/// Most bytes of them, as they are written.
+pub(crate) const MAX_AGENT_BYTES: usize = 1024 * 1024;
+/// Most bytes of what a person or an agent said at once. What is longer is cut
+/// and ends with `…`.
+pub const MAX_SAID: usize = 32 * 1024;
+/// The same for a title, a note, or what else is a line or a few.
+pub const MAX_LINE: usize = 4 * 1024;
+/// Most options of a choice.
+pub const MAX_OPTIONS: usize = 32;
+/// Most bytes of a name that only programs read, such as that of an item.
+pub const MAX_ID: usize = 1024;
+/// Most bytes of text for an agent.
+pub const MAX_REPLY: usize = 64 * 1024;
+/// Most bytes of what a command printed. The last ones are sent.
+pub const MAX_OUTPUT: usize = 512 * 1024;
+/// Most lines of a diff.
+pub const MAX_DIFF_LINES: usize = 5000;
+/// Most bytes of them, as they are written.
+pub(crate) const MAX_DIFF_BYTES: usize = 1024 * 1024;
+
 /// Longest name of a phone or of a Mac, in characters.
 pub(crate) const MAX_NAME: usize = 64;
 

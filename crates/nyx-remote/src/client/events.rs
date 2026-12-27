@@ -6,13 +6,15 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::{AgentView, is_false};
 use crate::model::Workspace;
 use crate::sync::{lock, wait};
 use crate::term::{TermScreen, TermStatus};
 
 /// Something that happened in a session. As JSON,
 /// `{"t":"workspace","workspace":{…}}`, `{"t":"term","pane":7,"screen":{…}}`,
-/// `{"t":"term_status","pane":7,"status":{"type":"closed"}}` or
+/// `{"t":"term_status","pane":7,"status":{"type":"closed"}}`,
+/// `{"t":"agent","pane":7,"view":{…},"reset":true}` or
 /// `{"t":"closed","reason":"…"}`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -23,6 +25,17 @@ pub enum Event {
     Term { pane: u64, screen: TermScreen },
     /// The pane is not open any more, and why.
     TermStatus { pane: u64, status: TermStatus },
+    /// The newest part of a conversation that is open, all of it. An item that
+    /// is not in it any more, but was in the one before, only made room for
+    /// newer ones. With `reset` that is not so: nothing from before, also what
+    /// was read with [`Session::agent_older`](crate::Session::agent_older),
+    /// goes with it.
+    Agent {
+        pane: u64,
+        view: AgentView,
+        #[serde(default, skip_serializing_if = "is_false")]
+        reset: bool,
+    },
     /// The session is over.
     Closed { reason: String },
 }
@@ -32,7 +45,7 @@ impl Event {
     fn pane(&self) -> Option<u64> {
         match self {
             Event::Term { pane, .. } | Event::TermStatus { pane, .. } => Some(*pane),
-            Event::Workspace { .. } | Event::Closed { .. } => None,
+            Event::Workspace { .. } | Event::Agent { .. } | Event::Closed { .. } => None,
         }
     }
 }
@@ -84,6 +97,27 @@ impl Events {
     /// The app wants to hear no more of `pane`.
     pub(crate) fn forget_term(&self, pane: u64) {
         lock(&self.state).waiting.retain(|event| event.pane() != Some(pane));
+    }
+
+    /// Add the newest of the conversation of `pane`, in the place of one that
+    /// was not taken yet. That the one before has nothing to do with it still
+    /// counts then.
+    pub(crate) fn show_agent(&self, pane: u64, view: AgentView, reset: bool) {
+        let mut state = lock(&self.state);
+        let old = state.waiting.iter_mut().find_map(|event| match event {
+            Event::Agent { pane: other, view, reset } if *other == pane => Some((view, reset)),
+            _ => None,
+        });
+        match old {
+            Some((old, before)) => (*old, *before) = (view, *before || reset),
+            None => state.waiting.push_back(Event::Agent { pane, view, reset }),
+        }
+        self.ready.notify_all();
+    }
+
+    /// The app wants to hear no more of the conversation of `pane`.
+    pub(crate) fn forget_agent(&self, pane: u64) {
+        lock(&self.state).waiting.retain(|event| !matches!(event, Event::Agent { pane: other, .. } if *other == pane));
     }
 
     /// Nothing comes any more. The first reason counts.

@@ -32,7 +32,7 @@ fn show(shared: &Shared) {
     // Before the host is asked: a change from here on may not be in what it
     // says, and has to count.
     shared.desk.watched();
-    let workspace = shared.host.workspace().map(|workspace| wire::bytes(&FromMac::Workspace { workspace }));
+    let workspace = shared.host.workspace().map(|workspace| wire::bytes(&FromMac::Workspace { workspace: workspace.tidy() }));
     match workspace {
         Ok(bytes) if bytes.len() <= MAX_MESSAGE => {
             let bytes: Arc<[u8]> = bytes.into();

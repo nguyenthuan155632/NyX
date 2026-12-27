@@ -10,7 +10,7 @@ use super::error::RequestError;
 use super::session::Session;
 use crate::key::TermKey;
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
-use crate::wire::Request;
+use crate::request::Request;
 
 /// Each of these waits for the reply, for `timeout` at most. When the Mac says
 /// no, the error is [`RequestError::Refused`]. What is typed in comes in order
@@ -69,11 +69,11 @@ impl Session {
         self.request(request, timeout)?.outcome().map_err(RequestError::Refused)
     }
 
-    fn tell(&self, request: Request, timeout: Duration) -> Result<(), RequestError> {
+    pub(super) fn tell(&self, request: Request, timeout: Duration) -> Result<(), RequestError> {
         self.outcome(request, timeout).map(|_| ())
     }
 
-    fn ask<T: DeserializeOwned>(&self, request: Request, timeout: Duration) -> Result<T, RequestError> {
+    pub(super) fn ask<T: DeserializeOwned>(&self, request: Request, timeout: Duration) -> Result<T, RequestError> {
         let result = self.outcome(request, timeout)?;
         serde_json::from_value(result).map_err(|error| RequestError::Refused(format!("the Mac answered something else: {error}")))
     }

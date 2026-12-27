@@ -1,20 +1,13 @@
 //! A phone that has terminals of the Mac open.
 
-use super::mac::{LONG, Mac, until};
+use super::mac::{LONG, Mac, refused, until};
 use super::raw::Raw;
 use super::shell::{MOMENT, Studio, ending, line};
 use crate::limits::{MAX_HISTORY, MAX_PASTED, MAX_SIDE, MAX_TERMS, MAX_TYPED};
-use crate::{CloseAnswer, Event, Request, RequestError, Session, TermKey, TermStatus, feature};
+use crate::{CloseAnswer, Event, Request, Session, TermKey, TermStatus, feature};
 
 fn open(session: &Session, pane: u64) {
     session.term_open(pane, LONG).unwrap();
-}
-
-fn refused<T: std::fmt::Debug>(outcome: Result<T, RequestError>) -> String {
-    match outcome {
-        Err(RequestError::Refused(why)) => why,
-        other => panic!("not refused but {other:?}"),
-    }
 }
 
 #[test]

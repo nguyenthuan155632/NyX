@@ -4,12 +4,15 @@
 //! What goes to the app and comes from it (what [`pair`] gives, credentials,
 //! events, replies and errors) can be written as JSON.
 
+mod agent;
 mod dial;
 mod error;
 mod events;
 mod held;
 mod pairing;
+mod reader;
 mod session;
+mod talks;
 mod terminal;
 
 pub use error::{ConnectError, PairError, RequestError};

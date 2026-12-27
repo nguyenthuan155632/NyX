@@ -12,7 +12,7 @@ use crate::client::connect_with;
 use crate::limits::PROTOCOL;
 use crate::server::Setup;
 use crate::timing::{Clock, Timing};
-use crate::{ConnectError, Credentials, Event, Host, Kind, Layout, Notice, Options, PairError, Paired, Pane, Server, Session, State, Tab, Window, Workspace, pair};
+use crate::{ConnectError, Credentials, Event, Host, Kind, Layout, Notice, Options, PairError, Paired, Pane, RequestError, Server, Session, State, Tab, Window, Workspace, pair};
 
 /// Longer than anything here takes, however busy the machine is.
 pub(super) const LONG: Duration = Duration::from_secs(20);
@@ -81,7 +81,7 @@ pub(super) struct Fake {
 }
 
 impl Fake {
-    fn act(&self, what: String) -> Result<(), String> {
+    pub(super) fn act(&self, what: String) -> Result<(), String> {
         self.done.lock().unwrap().push(what);
         self.refusal.lock().unwrap().clone().map_or(Ok(()), Err)
     }
@@ -114,7 +114,7 @@ impl Host for Fake {
 
 /// A workspace with one tab, called `title`.
 pub(super) fn workspace(title: &str) -> Workspace {
-    let pane = Pane { id: 7, name: "agent".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: Some(1_790_000_000), question: Some("Go on?".into()) };
+    let pane = Pane { id: 7, name: "agent".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: Some(1_790_000_000), question: Some("Go on?".into()), ask: None };
     let tab = Tab { id: 3, title: title.into(), folder: Some("/src/shop".into()), branch: Some("main".into()), layout: Layout::Pane { pane: 7 }, panes: vec![pane] };
     Workspace { windows: vec![Window { id: 1, number: 1, tabs: vec![tab] }] }
 }
@@ -234,6 +234,14 @@ pub(super) fn closed(session: &Session) -> String {
             Some(_) => {}
             None => panic!("the session is still open"),
         }
+    }
+}
+
+/// The words in which the Mac refused.
+pub(super) fn refused<T: std::fmt::Debug>(outcome: Result<T, RequestError>) -> String {
+    match outcome {
+        Err(RequestError::Refused(why)) => why,
+        other => panic!("not refused but {other:?}"),
     }
 }
 

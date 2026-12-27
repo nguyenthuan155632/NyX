@@ -257,7 +257,7 @@ fn tab(id: u64, title: &str, folder: &str, branch: Option<&str>, layout: Layout,
 }
 
 fn pane(id: u64, name: &str, kind: Kind, state: State, detail: Option<&str>) -> Pane {
-    Pane { id, name: name.into(), kind, state, detail: detail.map(Into::into), since: Some(now()), question: None }
+    Pane { id, name: name.into(), kind, state, detail: detail.map(Into::into), since: Some(now()), question: None, ask: None }
 }
 
 /// In seconds since 1970.

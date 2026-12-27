@@ -1,0 +1,80 @@
+//! Everything a phone can ask.
+
+use serde::{Deserialize, Serialize};
+
+use crate::key::TermKey;
+
+/// What a phone asks. A new one is a variant here and an arm in `answer` of
+/// `server/dispatch.rs`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum Request {
+    /// Who calls. The first request of every connection, which
+    /// [`Session::connect`](crate::Session::connect) sends by itself. The
+    /// reply has a [`Welcome`](crate::Welcome).
+    Hello { app: String, proto: u8 },
+    /// Keeps the connection open. The session sends it by itself.
+    Ping,
+    /// Send the workspace now and whenever it changes.
+    Watch,
+    /// Open a tab in the window with this id.
+    NewTab { window: u64 },
+    /// Type `text` into the pane of an agent that waits, and press Return.
+    Answer { pane: u64, text: String },
+    /// Unpair this phone. The Mac replies and closes the connection.
+    Forget,
+    /// Send the screen of this pane now and whenever it changes. The reply has
+    /// a [`TermScreen`](crate::TermScreen).
+    TermOpen { pane: u64 },
+    /// Send it no more.
+    TermClose { pane: u64 },
+    /// The up to `count` lines just above line number `before`. The reply has
+    /// a [`TermHistory`](crate::TermHistory).
+    TermHistory { pane: u64, before: u64, count: u32 },
+    /// Text as it was typed.
+    TermType { pane: u64, text: String },
+    /// Press a key.
+    TermKey {
+        pane: u64,
+        key: TermKey,
+        #[serde(default)]
+        ctrl: bool,
+        #[serde(default)]
+        alt: bool,
+        #[serde(default)]
+        shift: bool,
+    },
+    /// Text from elsewhere, which the program in the pane may take as one
+    /// piece.
+    TermPaste { pane: u64, text: String },
+    /// Give the terminal of this pane another size.
+    TermResize { pane: u64, cols: u32, rows: u32 },
+    /// Open a pane to the right of this one, or below it.
+    PaneSplit { pane: u64, right: bool },
+    /// Close this pane. Without `force`, not when something runs in it. The
+    /// reply has a [`CloseAnswer`](crate::CloseAnswer).
+    PaneClose { pane: u64, force: bool },
+    /// Send the conversation of the agent in this pane now and whenever it
+    /// changes. The reply has an [`AgentView`](crate::AgentView).
+    AgentOpen { pane: u64 },
+    /// Send it no more.
+    AgentClose { pane: u64 },
+    /// The up to `count` items just before the one with the id `before`. The
+    /// reply has an [`AgentPage`](crate::AgentPage).
+    AgentOlder { pane: u64, before: String, count: u32 },
+    /// What a step did. The reply has a [`StepDetail`](crate::StepDetail).
+    AgentDetail { pane: u64, item: String },
+    /// Text for the agent, sent with Return.
+    AgentReply { pane: u64, text: String },
+    /// Let it do what it asks for in `ask`. This and the two after it do
+    /// nothing when that is not what it asks any more.
+    AgentApprove { pane: u64, ask: String },
+    AgentDeny { pane: u64, ask: String },
+    /// Take the option at `index`, from 0.
+    AgentChoose { pane: u64, ask: String, index: u32 },
+    /// Start an agent that has stopped again, in the same pane.
+    AgentRestart { pane: u64 },
+    /// Any request that this version does not have.
+    #[serde(other)]
+    Unknown,
+}

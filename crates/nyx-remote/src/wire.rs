@@ -1,6 +1,6 @@
 //! The messages of version 1, each a JSON object whose `t` says what it is.
 //!
-//! A phone sends a [`Request`] with an `id` beside it and gets exactly one
+//! A phone sends a [`Request`](crate::Request) with an `id` beside it and gets exactly one
 //! [`Reply`] with that id. What the Mac sends on its own ([`FromMac`]) has no
 //! id. A request that the Mac does not know gets a reply too, one with an
 //! error, and a phone passes over what it does not know: neither ends the
@@ -9,66 +9,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::agent_news::AgentNews;
 use crate::delta::News;
 use crate::id::{DeviceId, Key};
-use crate::key::TermKey;
 use crate::model::Workspace;
+use crate::request::Request;
 use crate::term::TermStatus;
-
-/// What a phone asks. A new one is a variant here and an arm in `answer` of
-/// `server/dispatch.rs`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "t", rename_all = "snake_case")]
-pub enum Request {
-    /// Who calls. The first request of every connection, which
-    /// [`Session::connect`](crate::Session::connect) sends by itself. The
-    /// reply has a [`Welcome`].
-    Hello { app: String, proto: u8 },
-    /// Keeps the connection open. The session sends it by itself.
-    Ping,
-    /// Send the workspace now and whenever it changes.
-    Watch,
-    /// Open a tab in the window with this id.
-    NewTab { window: u64 },
-    /// Type `text` into the pane of an agent that waits, and press Return.
-    Answer { pane: u64, text: String },
-    /// Unpair this phone. The Mac replies and closes the connection.
-    Forget,
-    /// Send the screen of this pane now and whenever it changes. The reply has
-    /// a [`TermScreen`](crate::TermScreen).
-    TermOpen { pane: u64 },
-    /// Send it no more.
-    TermClose { pane: u64 },
-    /// The up to `count` lines just above line number `before`. The reply has
-    /// a [`TermHistory`](crate::TermHistory).
-    TermHistory { pane: u64, before: u64, count: u32 },
-    /// Text as it was typed.
-    TermType { pane: u64, text: String },
-    /// Press a key.
-    TermKey {
-        pane: u64,
-        key: TermKey,
-        #[serde(default)]
-        ctrl: bool,
-        #[serde(default)]
-        alt: bool,
-        #[serde(default)]
-        shift: bool,
-    },
-    /// Text from elsewhere, which the program in the pane may take as one
-    /// piece.
-    TermPaste { pane: u64, text: String },
-    /// Give the terminal of this pane another size.
-    TermResize { pane: u64, cols: u32, rows: u32 },
-    /// Open a pane to the right of this one, or below it.
-    PaneSplit { pane: u64, right: bool },
-    /// Close this pane. Without `force`, not when something runs in it. The
-    /// reply has a [`CloseAnswer`](crate::CloseAnswer).
-    PaneClose { pane: u64, force: bool },
-    /// Any request that this version does not have.
-    #[serde(other)]
-    Unknown,
-}
 
 /// What came of a request: `result` when it is `ok`, if there is anything to
 /// say, and else `error`.
@@ -125,6 +71,9 @@ impl Welcome {
 pub mod feature {
     /// The terminals: every request that begins with `term_` or `pane_`.
     pub const TERM: &str = "term";
+    /// The conversations of the agents: every request that begins with
+    /// `agent_`.
+    pub const AGENT: &str = "agent";
 }
 
 /// A request as it is sent.
@@ -149,6 +98,12 @@ pub(crate) enum FromMac {
     },
     /// A pane that was open is not any more.
     TermStatus { pane: u64, status: TermStatus },
+    /// What changed in the conversation of a pane that is open.
+    Agent {
+        pane: u64,
+        #[serde(flatten)]
+        news: AgentNews,
+    },
     #[serde(other)]
     Unknown,
 }

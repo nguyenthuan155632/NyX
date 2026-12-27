@@ -22,7 +22,7 @@ struct Fake {
 
 impl Host for Fake {
     fn workspace(&self) -> Result<Workspace, String> {
-        let pane = Pane { id: 7, name: "agent".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: Some(1_800_000_000), question: Some("Go on? 🚀".into()) };
+        let pane = Pane { id: 7, name: "agent".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: Some(1_800_000_000), question: Some("Go on? 🚀".into()), ask: None };
         let title = self.title.lock().unwrap().clone();
         let tab = Tab { id: 3, title, folder: None, branch: None, layout: Layout::Pane { pane: 7 }, panes: vec![pane] };
         Ok(Workspace { windows: vec![Window { id: 1, number: 1, tabs: vec![tab] }] })

@@ -13,11 +13,13 @@ use super::terminal;
 use crate::frame;
 use crate::id::DeviceId;
 use crate::incoming::Incoming;
+use crate::limits::MAX_MESSAGE;
 use crate::noise::{self, Failure};
 use crate::outbox::Outbox;
 use crate::preamble::{Purpose, Status};
 use crate::timed::{self, Timed};
-use crate::wire::{self, FromMac, Numbered, Reply, Request};
+use crate::request::Request;
+use crate::wire::{self, FromMac, Numbered, Reply};
 
 pub(crate) fn serve(visit: &Visit, mut io: Timed, device: DeviceId) -> io::Result<()> {
     let shared = &visit.shared;
@@ -92,6 +94,7 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
         let reply = reply(id, outcome);
         let sent = match &then {
             Then::View { pane, screen } => outbox.open_term(reply, *pane, screen.clone()),
+            Then::Follow { pane, moment } => outbox.open_agent(reply, *pane, moment.clone()),
             _ => outbox.send(reply),
         };
         // A phone that leaves this many replies unread has stopped listening.
@@ -101,6 +104,7 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
         match then {
             Then::Nothing => {}
             Then::View { pane, screen } => terminal::begin(visit, outbox, pane, screen.revision),
+            Then::Follow { pane, .. } => visit.shared.agents.begin(pane, visit.id),
             Then::Watch => {
                 outbox.show_again();
                 let first = visit.shared.peers.watch(visit.id);
@@ -112,6 +116,9 @@ fn listen(visit: &Visit, device: DeviceId, incoming: &mut Incoming, outbox: &Arc
     false
 }
 
+/// What does not fit into a message is not worth the connection.
 fn reply(id: u64, outcome: Result<serde_json::Value, String>) -> Vec<u8> {
-    wire::bytes(&FromMac::Reply(Numbered { id, reply: Reply::from(outcome) }))
+    let bytes = |outcome| wire::bytes(&FromMac::Reply(Numbered { id, reply: Reply::from(outcome) }));
+    let whole = bytes(outcome);
+    if whole.len() <= MAX_MESSAGE { whole } else { bytes(Err("the answer is too long to send".into())) }
 }
