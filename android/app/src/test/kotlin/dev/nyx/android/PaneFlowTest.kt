@@ -1,6 +1,7 @@
 package dev.nyx.android
 
 import android.Manifest
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -8,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.nyx.android.link.fake.FakeLink.Scene
 import dev.nyx.android.notify.OpenRequest
@@ -116,7 +118,9 @@ class PaneFlowTest {
     @Test
     @Config(qualifiers = FOLDABLE)
     fun `a web page is shown beside the tabs of a foldable`() {
-        tap("Checkout")
+        // Its row is under the end of the list, where no tap reaches it.
+        compose.onNodeWithText("Checkout").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
         compose.onNodeWithContentDescription("Picture of Checkout").assertExists()
         sees("Type here")
         picture("foldable-tabs-and-page")
