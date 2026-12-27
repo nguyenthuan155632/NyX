@@ -153,6 +153,8 @@ private fun ColumnScope.Middle(state: FrameState, palette: TermPalette, actions:
         val what = stringResource(if (web) R.string.terminal_is_web else R.string.terminal_is_editor)
         return Fill { NoTerminalPage(palette, what, stringResource(R.string.terminal_on_mac), otherPane, null) }
     }
+    // Asked this way, a new screen does not compose the page again.
+    val empty by remember(state.terminal) { derivedStateOf { state.terminal.screen == null } }
     when (val status = state.status) {
         TermStatus.Closed -> Fill {
             NoTerminalPage(
@@ -165,11 +167,15 @@ private fun ColumnScope.Middle(state: FrameState, palette: TermPalette, actions:
         }
         TermStatus.Opening -> Fill { OpeningPage(palette) }
         TermStatus.Live -> Fill {
-            // Asked this way, a new screen does not compose the page again.
-            val empty by remember(state.terminal) { derivedStateOf { state.terminal.screen == null } }
             if (empty) OpeningPage(palette) else Surface(state, palette, actions, keyboard, live = true)
         }
-        is TermStatus.ReadOnly -> {
+        is TermStatus.ReadOnly -> if (empty) {
+            // Opened after the Mac had gone: there is nothing it was like before.
+            OfflineBanner(stringResource(R.string.home_offline), actions.retry)
+            Fill {
+                NoTerminalPage(palette, stringResource(R.string.terminal_unread), stringResource(R.string.terminal_unread_text), null, null)
+            }
+        } else {
             OfflineBanner(status.since, actions.retry)
             Fill {
                 Box(Modifier.fillMaxSize().background(palette.background)) {

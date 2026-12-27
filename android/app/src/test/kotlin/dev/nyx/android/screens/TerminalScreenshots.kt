@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.link.CloseAnswer
@@ -183,6 +184,14 @@ class TerminalScreenshots(private val theme: String) {
         Settings.System.putString(context.contentResolver, Settings.System.TIME_12_24, "24")
         val at = Calendar.getInstance().apply { set(2026, 0, 5, 14, 32, 0) }.timeInMillis / 1000
         frame("terminal-disconnected-read-only", status = TermStatus.ReadOnly(at))
+    }
+
+    @Test
+    fun openedWithoutTheMac() {
+        frame("terminal-never-read", screen = null, status = TermStatus.ReadOnly(1_800_000_000))
+        compose.onNodeWithText("Nothing to show yet").assertExists()
+        compose.onNodeWithText("This is how it was", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("You can read and copy", substring = true).assertDoesNotExist()
     }
 
     @Test

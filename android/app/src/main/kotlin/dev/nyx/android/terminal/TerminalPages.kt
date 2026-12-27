@@ -121,8 +121,12 @@ fun OfflineBanner(since: Long?, onRetry: () -> Unit) {
         null -> stringResource(R.string.home_offline_unknown)
         else -> stringResource(R.string.home_offline_at, time)
     }
-    Banner(text, Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), onRetry)
+    OfflineBanner(text, onRetry)
 }
+
+@Composable
+fun OfflineBanner(text: String, onRetry: () -> Unit) =
+    Banner(text, Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), onRetry)
 
 @Composable
 fun ReadOnlyNote() {

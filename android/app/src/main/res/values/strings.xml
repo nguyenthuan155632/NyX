@@ -705,6 +705,8 @@
     <string name="terminal_opening">Opening the terminal</string>
     <string name="terminal_other_pane">Go to another pane</string>
     <string name="terminal_no_shell">The shell didn’t start</string>
+    <string name="terminal_unread">Nothing to show yet</string>
+    <string name="terminal_unread_text">It appears here once the Mac is back.</string>
     <string name="terminal_read_only">You can read and copy. Typing comes back with the Mac.</string>
 
     <!-- Speaking instead of typing -->
