@@ -9,8 +9,9 @@ use winit::platform::macos::MonitorHandleExtMacOS;
 
 use super::look::allowed_window;
 use super::*;
-use crate::remote::control::{self, AWAY, MOVED, NEEDS_ACCESS, NEEDS_SIGHT, NO_KEYS, Permit, SEEN_FIRST};
-use crate::remote::hands::{Frame, Step, away, keys::Keyboard, post, steps};
+use crate::remote::control::{self, AWAY, ENDLESS, MOVED, NEEDS_ACCESS, NEEDS_SIGHT, NO_KEYS, Permit, SEEN_FIRST};
+use crate::remote::hands::{Frame, Step, away, keys::Keyboard, post, steps, ward};
+use crate::remote::hands::turn::OVER;
 use crate::remote::host::{SEEING, too_late};
 use crate::remote::look::{NOT_THERE, Reach, SCREEN_OFF};
 
@@ -21,8 +22,8 @@ const LOOKS: Duration = Duration::from_millis(500);
 /// How often it is seen whether a phone may still do what it does at this moment. What
 /// happens on this thread is seen at once.
 const AGAIN: Duration = Duration::from_millis(50);
-/// It is over by then, even if nothing says so.
-const OVER: Duration = Duration::from_secs(10);
+/// So long after a phone did something a click or a key may still be of it.
+const LATE: Duration = Duration::from_millis(300);
 
 /// What a phone does at this moment: a drag takes its time, and so does a long text.
 pub(super) struct Doing {
@@ -32,6 +33,7 @@ pub(super) struct Doing {
     frame: Frame,
     /// It types, and so only where the keys were as it began.
     types: bool,
+    touch: ward::Touch,
     began: Instant,
     act: Permit,
 }
@@ -46,6 +48,12 @@ impl Doing {
             _ => Ok(()),
         }
     }
+}
+
+/// Whether a click or a key that comes `now` may be of a phone, which does something at
+/// this moment or `did` so last.
+fn may_be_of_a_phone(doing: bool, did: Option<Instant>, now: Instant) -> bool {
+    doing || did.is_some_and(|at| now.saturating_duration_since(at) < LATE)
 }
 
 impl App {
@@ -103,7 +111,10 @@ impl App {
             self.ask_for_access();
             return Err(NEEDS_ACCESS.into());
         }
-        let steps = steps(act, frame, post::pointer(), &Keyboard::now())?;
+        let pointer = post::pointer();
+        let steps = steps(act, frame, pointer, &Keyboard::now())?;
+        let touch = ward::Touch::of(&steps, pointer);
+        self.leaves_panels(&touch)?;
         if let Some(wid) = window
             && !self.is_in_front(wid, &steps)
         {
@@ -121,7 +132,7 @@ impl App {
         }
         let types = steps.iter().any(|step| matches!(step, Step::Text(_) | Step::Key { .. }));
         let act = Permit::default();
-        self.remote.doing = Some(Doing { phone, target, frame, types, began: Instant::now(), act: act.clone() });
+        self.remote.doing = Some(Doing { phone, target, frame, types, touch, began: Instant::now(), act: act.clone() });
         Ok(Some(Reach { steps, permits: [permit, act] }))
     }
 
@@ -157,15 +168,36 @@ impl App {
         let doing = self.remote.doing.as_ref()?;
         let goes_on = self.reachable(event_loop, doing.phone, doing.target).and_then(|(frame, window)| {
             let has_keys = window.map(|wid| self.windows.get(&wid).is_some_and(|win| win.focused));
-            doing.goes_on(frame, has_keys)
+            doing.goes_on(frame, has_keys)?;
+            self.leaves_panels(&doing.touch)
         });
-        if let Err(why) = goes_on {
+        // Nothing looks after it from here on, so it ends.
+        let late = now.saturating_duration_since(doing.began) > OVER;
+        if let Err(why) = goes_on.and(if late { Err(ENDLESS) } else { Ok(()) }) {
             doing.act.end(why);
-        }
-        if goes_on.is_err() || now.saturating_duration_since(doing.began) > OVER {
             self.remote.doing = None;
         }
         self.remote.doing.as_ref().map(|_| now + AGAIN)
+    }
+
+    /// Whether `touch` leaves the Phone panels alone that are open.
+    fn leaves_panels(&self, touch: &ward::Touch) -> Result<(), &'static str> {
+        let uses = |(wid, win): (&WindowId, &Win)| {
+            let whole = self.frame_of(*wid).unwrap_or(Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 });
+            // One that is not drawn yet can be anywhere in the window.
+            let panel = win.chrome.as_ref().and_then(|(_, layout)| layout.hits.iter().find(|(_, hit)| *hit == Hit::Phone)).map_or(whole, |(rect, _)| {
+                let points = |px: f32| f64::from(px / win.scale());
+                Frame { x: whole.x + points(rect.x), y: whole.y + points(rect.y), w: points(rect.w), h: points(rect.h) }
+            });
+            touch.uses(&ward::Open { panel, has_keys: win.focused }, |at| native::window_at(at) == listed_number(&win.window))
+        };
+        if self.windows.iter().filter(|(_, win)| win.phone.open).any(uses) { Err(ward::PANEL) } else { Ok(()) }
+    }
+
+    /// Whether what is clicked or typed `now` may come from a phone: what it does is
+    /// looked at before, and the panel may have opened since.
+    pub(super) fn is_by_a_phone(&self, now: Instant) -> bool {
+        may_be_of_a_phone(self.remote.doing.is_some(), self.remote.did, now)
     }
 
     /// Has macOS tell the person where NyX gets the permission: once, as a phone that
@@ -270,11 +302,14 @@ mod tests {
     fn it_goes_on_only_where_it_began() {
         let frame = Frame { x: 0.0, y: 0.0, w: 100.0, h: 50.0 };
         let phone = crate::remote::tests::phone("a1", "").id;
-        let doing = |types| Doing { phone, target: LookTarget::screen(1), frame, types, began: Instant::now(), act: Permit::default() };
+        let doing = |types| Doing { phone, target: LookTarget::screen(1), frame, types, touch: Default::default(), began: Instant::now(), act: Permit::default() };
         let other = Frame { x: 100.0, ..frame };
         assert_eq!((doing(false).goes_on(frame, None), doing(false).goes_on(other, None)), (Ok(()), Err(MOVED)));
         // A window that is dragged by its title is where the hand takes it.
         assert_eq!(doing(false).goes_on(other, Some(true)), Ok(()));
+        let now = Instant::now();
+        assert_eq!((may_be_of_a_phone(true, None, now), may_be_of_a_phone(false, None, now)), (true, false));
+        assert_eq!((may_be_of_a_phone(false, Some(now), now + LATE / 2), may_be_of_a_phone(false, Some(now), now + LATE)), (true, false));
         assert_eq!((doing(true).goes_on(frame, Some(true)), doing(true).goes_on(frame, Some(false))), (Ok(()), Err(NO_KEYS)));
     }
 }

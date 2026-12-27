@@ -38,6 +38,16 @@ pub enum Deed {
 }
 
 impl Deed {
+    /// Whether it gives phones something, or takes one away: only the person at the Mac
+    /// does that, and no phone with the mouse in its hand.
+    pub fn is_for_the_mac(self) -> bool {
+        match self {
+            Deed::TurnOn | Deed::Confirm(_) | Deed::CopyLink | Deed::Show(_) => true,
+            Deed::Pages(on) | Deed::Screen(on) | Deed::Pictures(on) | Deed::Control(on) => on,
+            Deed::TurnOff | Deed::Remove(_) | Deed::Keep | Deed::Hide(_) => false,
+        }
+    }
+
     /// The words on its button.
     pub fn says(self) -> &'static str {
         match self {
@@ -231,6 +241,18 @@ mod tests {
 
     fn phones() -> [Phone; 2] {
         [device("ab12", "Pixel 9"), device("cd34", "Tablet")].map(|d| phone(&d, d.last_seen, 0))
+    }
+
+    #[test]
+    fn what_gives_phones_something_is_for_the_person_at_the_mac() {
+        let id = phones()[0].id;
+        for gives in [Deed::TurnOn, Deed::Confirm(id), Deed::CopyLink, Deed::Show(1), Deed::Pages(true), Deed::Screen(true), Deed::Pictures(true), Deed::Control(true)] {
+            assert!(gives.is_for_the_mac(), "{gives:?}");
+        }
+        // Whatever stops a phone works at any moment.
+        for stops in [Deed::TurnOff, Deed::Remove(id), Deed::Keep, Deed::Hide(1), Deed::Pages(false), Deed::Screen(false), Deed::Pictures(false), Deed::Control(false)] {
+            assert!(!stops.is_for_the_mac(), "{stops:?}");
+        }
     }
 
     #[test]

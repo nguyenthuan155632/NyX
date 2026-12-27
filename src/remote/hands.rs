@@ -7,6 +7,7 @@ pub mod away;
 pub mod keys;
 pub mod post;
 pub mod turn;
+pub mod ward;
 
 use nyx_remote::{LookAct, LookButton, LookMods, LookPlace};
 use unicode_segmentation::UnicodeSegmentation;

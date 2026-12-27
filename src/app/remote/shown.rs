@@ -5,6 +5,7 @@
 use nyx_remote::{DeviceId, pairing_link};
 
 use super::*;
+use crate::remote::hands::ward;
 use crate::remote::panel::{self, Code, Deed, Panel, Sights};
 use crate::remote::qr::Qr;
 use crate::sidebar_menu::Mods;
@@ -21,6 +22,9 @@ impl App {
     pub(in crate::app) fn toggle_phone(&mut self, wid: WindowId) {
         if self.windows.get(&wid).is_some_and(|win| win.phone.open) {
             return self.close_phone(wid);
+        }
+        if self.is_by_a_phone(Instant::now()) {
+            return self.say(ward::NOT_NOW.into());
         }
         // One thing over the panes at a time.
         self.close_finder(wid);
@@ -168,6 +172,10 @@ impl App {
 
     /// Does `deed`, chosen in the panel of window `wid`.
     pub(in crate::app) fn phone_deed(&mut self, wid: WindowId, deed: Deed) {
+        if deed.is_for_the_mac() && self.is_by_a_phone(Instant::now()) {
+            self.remote.said = Some(ward::NOT_NOW.into());
+            return self.show_phones();
+        }
         let asks = match deed {
             Deed::Remove(id) => Some(id),
             _ => None,

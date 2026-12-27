@@ -951,6 +951,9 @@ to be so:
 - **macOS allows it**: NyX needs the Accessibility permission. NyX has macOS ask for it once,
   the first time that a phone does something without it, and never again. After that the phone is told where
   it is. A NyX that you built and installed anew may have to be allowed again.
+- **It is not the Phone panel of NyX.** That pairs phones and says what they may do, which is for the person at the
+  Mac. A click, a drag or a scroll that would land on it is refused, and so are keys while the window that shows it has
+  them, but for `Esc`, which closes it. A phone does not open it either.
 - **The Mac is not locked.** Nothing is done either while its screen saver runs, or while somebody else
   is signed in: a phone would type blindly into the field for a password.
 
@@ -995,6 +998,8 @@ second, or something lies over that place, it is refused.
 | `This phone is not paired any more` | It was removed while this was under way |
 | `The screens of the Mac changed just then: look again` | One was taken away, or put elsewhere, while this was under way |
 | `Another window on the Mac has the keys now, so the rest was not typed` | It was for a window of NyX |
+| `The Phone panel of NyX is for whoever sits at the Mac: close it with Esc, or with a click beside it` | It would use the panel |
+| `This took too long on the Mac, so the rest was not done` | It was not over after ten seconds, as the Mac had too much to do |
 | `This is too much to type at once: send it in parts` | It would take more than 5.5 seconds, such as 400 new lines |
 | `Another phone is doing something on this Mac now: try again in a moment` | That took longer than 2 seconds |
 | `That is too much at once for this Mac` | The phones did 120 things in the last second |

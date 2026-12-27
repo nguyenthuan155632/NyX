@@ -54,6 +54,8 @@ pub(crate) struct Remote {
     signs: control::Signs,
     /// What a phone does at this moment.
     doing: Option<control::Doing>,
+    /// When one did something last.
+    did: Option<Instant>,
     /// When it is seen again who looks, while one may.
     looks_again: Option<Instant>,
     /// Answers that are typed as keys, in a moment.
@@ -364,6 +366,7 @@ impl App {
             }
             Event::Reached(target) => {
                 self.remote.doing = None;
+                self.remote.did = Some(Instant::now());
                 self.looks_different(target);
             }
             Event::StopControl => self.stop_control(),
