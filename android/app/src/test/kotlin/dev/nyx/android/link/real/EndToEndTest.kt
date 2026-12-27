@@ -8,6 +8,9 @@ import dev.nyx.android.link.Feature
 import dev.nyx.android.link.Finding
 import dev.nyx.android.link.GitRefused
 import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.LookAct
+import dev.nyx.android.link.LookNews
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermStatus
@@ -80,12 +83,13 @@ class EndToEndTest {
             val agents = RustAgentLink(link.wire)
             val git = RustGitLink(link.wire)
             val findings = RustFindingsLink(link.wire)
+            val look = RustLookLink(link.wire)
 
             link.pairAt("127.0.0.1:$PORT", mac.code)
             link.state.until { it is LinkState.JustPaired }
             link.acknowledgePaired()
             link.workspace.until { it != null }
-            assertEquals(Feature.entries.toSet() - Feature.Look, link.features.value)
+            assertEquals(Feature.entries.toSet(), link.features.value)
 
             // The terminal.
             val shell = terminals.open(31)
@@ -107,7 +111,7 @@ class EndToEndTest {
 
             // Another pane, and away again.
             shell.split(right = true)
-            val added = link.workspace.until { it.panes().size == 5 }.panes().last { it.id > 100 }.id
+            val added = link.workspace.until { it.panes().size == 6 }.panes().last { it.id > 100 }.id
             assertEquals(CloseAnswer.Closed, terminals.open(added).closePane(force = false))
             assertEquals(CloseAnswer.Running("pnpm dev"), terminals.open(12).closePane(force = false))
 
@@ -147,6 +151,14 @@ class EndToEndTest {
             }
             findings.lines(finding.id).getOrThrow()
             assertEquals(2, findings.agents().size)
+
+            // The page and the notes.
+            val page = look.targets().getOrThrow().first { it.isWeb }
+            look.watch(page.target, 800, 500).until { it is LookNews.Shot }
+            look.act(page.target, LookAct.Scroll(0f, 0.5f)).getOrThrow()
+            assertTrue(look.shot(page.target, 400).getOrThrow().width <= 400)
+            val note = look.notes.until { it.isNotEmpty() }.first()
+            assertTrue(look.notePicture(note.id, 400) is Loaded.Ready)
 
             // The Mac goes and comes back.
             mac.stop()

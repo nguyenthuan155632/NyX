@@ -81,8 +81,9 @@ adb shell cmd package compile -m speed-profile -f dev.nyx.android
 
 `fake_mac` is a stand-in for the Mac: a small workspace with an agent that works and asks
 by itself, terminals that echo what is typed (`help` lists their commands), changed files
-and a review. A commit message with "refuse" in it is refused. With `--bare` it has only
-the workspace. It sends no pictures of a screen: those are in the sample content.
+and a review. A commit message with "refuse" in it is refused. There is a page to look at,
+which changes and can be tapped, scrolled and typed into, its window, and a screen that is
+refused. `note` sends one more note with a picture. With `--bare` it has only the workspace.
 
 ```sh
 ./gradlew :app:buildFakeMac
