@@ -116,6 +116,7 @@
     <string name="home_update_step_back">Come back here and tap Try again. This phone stays paired.</string>
     <string name="done">Done</string>
     <string name="home_unreached_text">NyX keeps trying. Check that the Mac is awake, that NyX is open there, and that Tailscale is connected on both.</string>
+    <string name="home_not_answering">Mac not answering</string>
     <string name="home_offline">Mac offline</string>
     <string name="home_offline_at">Mac offline. This is how it was at %1$s.</string>
     <string name="home_offline_on">Mac offline. This is how it was on %1$s.</string>

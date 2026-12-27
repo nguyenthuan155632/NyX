@@ -4,6 +4,7 @@ import dev.nyx.android.link.LinkReading
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.LinkState.Reason
 import dev.nyx.android.link.MacInfo
+import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.real.ScriptedMac.Companion.LAN_LINK
 import dev.nyx.android.link.real.ScriptedMac.Companion.LINK
@@ -11,6 +12,7 @@ import dev.nyx.android.link.real.ScriptedMac.Companion.NAME
 import dev.nyx.android.link.real.ScriptedMac.Companion.TAILSCALE
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -35,9 +37,12 @@ class RustLinkTest {
     /** Seconds in which the phone slept, and nothing in the app ran. */
     private var slept = 0L
 
+    private val inFront = MutableStateFlow(false)
+
     private fun TestScope.link(): RustLink {
         val link = RustLink(
             mac, store, network, wakes, Phone("Pixel", "0.1.0"), DialRules(local = false), backgroundScope, now = { NOW + slept + currentTime / 1000 },
+            inFront = inFront,
         )
         backgroundScope.launch { link.problems.collect { problems += it } }
         runCurrent()
@@ -184,6 +189,33 @@ class RustLinkTest {
         mac.devices += "device 1"
         pass(10_100)
         assertEquals(LinkState.Connected("Studio"), link.state.value)
+    }
+
+    @Test
+    fun `a Mac that does not answer is told while somebody looks, and nothing is given up`() = runTest {
+        paired()
+        val link = connected()
+        mac.dead = true
+        pass(60_000)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+        inFront.value = true
+        pass(14_100)
+        assertEquals(LinkState.Connected("Studio", answering = false), link.state.value)
+        assertEquals(1, mac.open.size)
+        // Whatever comes is a sign of life.
+        mac.send(Event.Changed(Workspace(emptyList())))
+        runCurrent()
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+        pass(14_000)
+        assertEquals(LinkState.Connected("Studio", answering = false), link.state.value)
+        mac.dead = false
+        pass(14_000)
+        assertEquals(LinkState.Connected("Studio"), link.state.value)
+        assertEquals(1, mac.connects.size)
+        val asked = mac.requests.size
+        inFront.value = false
+        pass(60_000)
+        assertEquals(asked, mac.requests.size)
     }
 
     @Test

@@ -36,6 +36,7 @@ import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.SkeletonBar
 import dev.nyx.android.design.Tone
+import dev.nyx.android.design.UnderBar
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.NyxLink
 import java.util.TimeZone
@@ -58,6 +59,10 @@ internal fun OfflineBanner(lastSeen: Long?, now: Long, onRetry: () -> Unit, modi
     }
     Banner(text, Glyphs.Offline, Tone.Problem, modifier, stringResource(R.string.retry), onRetry)
 }
+
+/** The connection is still there, but nothing comes. What is below may be old. */
+@Composable
+internal fun NotAnswering() = Banner(stringResource(R.string.home_not_answering), Glyphs.Offline, Tone.Working, UnderBar)
 
 private fun Context.formatted(seconds: Long, flags: Int): String =
     DateUtils.formatDateTime(this, seconds * 1000, flags)

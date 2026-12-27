@@ -58,6 +58,7 @@ import dev.nyx.android.findings.FindingsModel
 import dev.nyx.android.findings.FindingsScreen
 import dev.nyx.android.findings.PageActions
 import dev.nyx.android.findings.findingsLeft
+import dev.nyx.android.home.NotAnswering
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.home.wide.DetailSlots
@@ -127,6 +128,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
         waiting = workspace?.waitingPanes().orEmpty().size,
         onSelect = nav::select,
         findings = if (has(Feature.Findings)) findingsLeft(reviews.valueOrNull().orEmpty()) else 0,
+        notice = if ((state as? LinkState.Connected)?.answering == false) ({ NotAnswering() }) else null,
     ) { bottom ->
         NavHost(
             nav,
@@ -300,6 +302,8 @@ fun MainFrame(
     waiting: Int,
     onSelect: (Destination) -> Unit,
     findings: Int = 0,
+    /** Over every page. */
+    notice: (@Composable () -> Unit)? = null,
     content: @Composable (bottom: Dp) -> Unit,
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -313,6 +317,7 @@ fun MainFrame(
                 DestinationRail(selected, waiting, onSelect, findings, width)
             }
             Column(Modifier.weight(1f)) {
+                notice?.invoke()
                 Box(Modifier.weight(1f)) { content(bottom) }
                 if (bar) DestinationBar(selected, waiting, onSelect, findings)
             }

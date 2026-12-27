@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.JsonElement
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The session of [RustLink] for everything that goes on beside it: the terminals, the conversations, the
@@ -38,6 +39,11 @@ internal class Wire(
     private val takers = CopyOnWriteArrayList<Taker>()
     private val _session = MutableStateFlow<Session?>(null)
     val session: StateFlow<Session?> = _session.asStateFlow()
+
+    private val sending = AtomicInteger()
+
+    /** A picture is on its way up. It says by itself how far it is, and what is asked meanwhile may have to wait for it. */
+    val uploading: Boolean get() = sending.get() > 0
 
     /** When the last session ended, in Unix seconds. */
     var lostAt: Long? = null
@@ -86,7 +92,12 @@ internal class Wire(
     /** Sends a picture. [timeoutMs] is for each step of it. */
     suspend fun upload(picture: Upload, timeoutMs: Long, onSent: (Int) -> Unit): Answer<Uploaded> {
         val on = session.value ?: return Answer.Failed(CoreError(CoreError.CLOSED))
-        return core.upload(on.handle, picture, timeoutMs, onSent)
+        sending.incrementAndGet()
+        try {
+            return core.upload(on.handle, picture, timeoutMs, onSent)
+        } finally {
+            sending.decrementAndGet()
+        }
     }
 
     /** The same for a caller that only wants to have it. [what] is what the user wanted, as in "read the diff". */

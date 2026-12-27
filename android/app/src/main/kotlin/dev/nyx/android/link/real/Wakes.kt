@@ -9,6 +9,8 @@ import android.net.NetworkRequest
 import android.os.Bundle
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 
@@ -50,3 +52,26 @@ internal fun wakes(app: Application): Flow<Unit> = callbackFlow {
         app.unregisterActivityLifecycleCallbacks(screens)
     }
 }.conflate()
+
+/** Whether the app is on the screen. It listens from this call on, so that nothing is missed. */
+internal fun inFront(app: Application): StateFlow<Boolean> {
+    val shown = MutableStateFlow(false)
+    app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+        private var started = 0
+
+        override fun onActivityStarted(activity: Activity) {
+            shown.value = ++started > 0
+        }
+
+        override fun onActivityStopped(activity: Activity) {
+            shown.value = --started > 0
+        }
+
+        override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+        override fun onActivityResumed(activity: Activity) = Unit
+        override fun onActivityPaused(activity: Activity) = Unit
+        override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+        override fun onActivityDestroyed(activity: Activity) = Unit
+    })
+    return shown
+}

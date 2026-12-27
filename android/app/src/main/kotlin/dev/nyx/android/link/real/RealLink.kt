@@ -34,5 +34,6 @@ fun realMac(app: Application, phoneName: String, appVersion: String) = RealMac(
         phone = Phone(phoneName, appVersion),
         rules = DialRules(local = BuildConfig.DEBUG),
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1)),
+        inFront = inFront(app),
     ),
 )

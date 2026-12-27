@@ -15,10 +15,13 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -47,6 +50,8 @@ internal class RustLink(
     private val rules: DialRules,
     private val scope: CoroutineScope,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
+    /** Whether somebody looks at the app. */
+    inFront: Flow<Boolean> = flowOf(false),
 ) : NyxLink {
     private var phase: Phase = store.mac()?.let { Phase.Paired(it, seen = true) } ?: Phase.Unpaired
         set(value) {
@@ -104,6 +109,16 @@ internal class RustLink(
             }
         }
         scope.launch { wakes.collect { keeper?.wake() } }
+        scope.launch { inFront.collectLatest { if (it) lookAfter() } }
+    }
+
+    /** What somebody looks at should not be old without a word. */
+    private suspend fun lookAfter() {
+        while (true) {
+            delay(Keeper.CHECK_MS)
+            if (wire.uploading) continue
+            move(if (keeper?.answers() == false) Move.Silent else Move.Answers)
+        }
     }
 
     /** A code alone does not say where the Mac is. This tries where it was the last time. */
@@ -310,6 +325,7 @@ internal class RustLink(
 
         override fun event(event: Event) {
             seen()
+            move(Move.Answers)
             if (event is Event.Changed) _workspace.value = event.workspace.withPlainNames()
             wire.take(event)
         }
@@ -348,7 +364,7 @@ internal class RustLink(
     private fun describe() {
         val pairing = saved ?: return
         val hosts = pairing.addresses.map(::hostOf)
-        val up = (phase as? Phase.Paired)?.way == Way.Up
+        val up = (phase as? Phase.Paired)?.way.let { it == Way.Up || it == Way.Silent }
         _mac.value = MacInfo(
             name = pairing.mac,
             host = hosts.find { !isTailscaleV4(it) && ':' !in it },

@@ -30,6 +30,7 @@ internal sealed interface Phase {
             !seen -> LinkState.JustPaired(mac)
             else -> when (way) {
                 Way.Up -> LinkState.Connected(mac)
+                Way.Silent -> LinkState.Connected(mac, answering = false)
                 Way.OtherVersion -> LinkState.VersionMismatch(mac)
                 Way.Unknown -> LinkState.NotKnown(mac)
                 is Way.Down -> LinkState.Reconnecting(mac, way.lastSeen, way.tailscaleOff, way.tried)
@@ -41,6 +42,9 @@ internal sealed interface Phase {
 /** How it is with the Mac this phone is paired with. */
 internal sealed interface Way {
     data object Up : Way
+
+    /** The session is open, and the Mac did not answer the last question on it. */
+    data object Silent : Way
 
     /** Not [tried] before the first try has ended. */
     data class Down(val lastSeen: Long? = null, val tailscaleOff: Boolean = false, val tried: Boolean = false) : Way
@@ -74,6 +78,11 @@ internal sealed interface Move {
 
     data class Down(val lastSeen: Long? = null, val tailscaleOff: Boolean = false) : Move
 
+    /** Nothing comes from the Mac, or it does again. */
+    data object Silent : Move
+
+    data object Answers : Move
+
     data object OtherVersion : Move
 
     data object Unknown : Move
@@ -98,6 +107,8 @@ internal fun Phase.after(move: Move): Phase = when (move) {
         way == Way.OtherVersion || way == Way.Unknown -> this
         else -> copy(way = Way.Down(move.lastSeen, move.tailscaleOff, tried = true))
     }
+    Move.Silent -> if (this is Phase.Paired && way == Way.Up) copy(way = Way.Silent) else this
+    Move.Answers -> if (this is Phase.Paired && way == Way.Silent) copy(way = Way.Up) else this
     Move.OtherVersion -> if (this is Phase.Paired) copy(way = Way.OtherVersion) else this
     Move.Unknown -> if (this is Phase.Paired) copy(way = Way.Unknown) else this
     Move.Forget -> Phase.Unpaired

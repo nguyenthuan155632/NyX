@@ -78,6 +78,13 @@ internal class Keeper(
         wakes.trySend(Unit)
     }
 
+    /** Asks the Mac for a sign of life. False when there was none, and the session is still there: [SILENCE_S] ends it. */
+    suspend fun answers(): Boolean {
+        val open = handle ?: return true
+        val answer = core.request(open, Request.Ping, PING_MS)
+        return (answer as? Answer.Failed)?.error?.kind != CoreError.TIMED_OUT || handle != open
+    }
+
     suspend fun request(request: Request): Answer<JsonElement>? = handle?.let { core.request(it, request, REQUEST_MS) }
 
     private sealed interface Outcome {
@@ -137,6 +144,9 @@ internal class Keeper(
 
     companion object {
         private const val PING_MS = 4_000L
+
+        /** Between two of [answers], while somebody looks. */
+        const val CHECK_MS = 10_000L
 
         /** How often the wait begins anew. */
         const val EVENT_MS = 30_000L

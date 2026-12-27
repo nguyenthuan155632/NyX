@@ -24,7 +24,8 @@ sealed interface LinkState {
     /** [triesLeft] is how many more codes the Mac takes after a wrong one, when it says so. */
     data class Unreachable(val reason: Reason, val triesLeft: Int? = null) : LinkState
 
-    data class Connected(val macName: String) : LinkState
+    /** While it is not [answering] nothing is given up yet: it may only be slow. */
+    data class Connected(val macName: String, val answering: Boolean = true) : LinkState
 
     /**
      * Paired, but NyX on the Mac and this app do not fit together. When the Mac says so, it has [macVersion] where
