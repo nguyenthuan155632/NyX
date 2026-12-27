@@ -160,21 +160,24 @@ fun QuietButton(
 fun GlyphButton(glyph: Glyph, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) =
     RoundButton(glyph, description, onClick, modifier)
 
+/** Where a [LeadingButton] stands: how wide it is, and how far its sign is from its middle. */
+enum class Leading(val width: Dp, val aside: Dp) { Alone(48.dp, 0.dp), First(40.dp, 4.dp), Second(40.dp, (-6).dp) }
+
 /**
  * A button before the text of a [ReplyField]. Two of them are a pair to the eye, their signs 30 dp apart, so a sign stands
- * to one side of what can be tapped: that is as wide as a finger needs, and none lies over the other. The [first] sign is
+ * to one side of what can be tapped: that is as wide as a finger needs, and none lies over the other. The first sign is
  * as far from the edge of the field as the one that sends.
  */
 @Composable
-fun LeadingButton(glyph: Glyph, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, first: Boolean = true, enabled: Boolean = true) {
+fun LeadingButton(glyph: Glyph, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, place: Leading = Leading.Alone, enabled: Boolean = true) {
     Box(
         modifier
-            .size(40.dp, 48.dp)
+            .size(place.width, 48.dp)
             .clip(RoundedCornerShape(20.dp))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
-    ) { GlyphIcon(glyph, 23.dp, Nyx.colors.muted, Modifier.offset(x = if (first) 4.dp else (-6).dp)) }
+    ) { GlyphIcon(glyph, 23.dp, Nyx.colors.muted, Modifier.offset(x = place.aside)) }
 }
 
 /** An icon to tap on, plain or on a round plate of colour [fill]. */

@@ -30,6 +30,7 @@ import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Instead
+import dev.nyx.android.design.Leading
 import dev.nyx.android.design.LeadingButton
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
@@ -104,6 +105,7 @@ fun ReplyBar(
                                 stringResource(R.string.attach_add),
                                 { typing.putAway(); attach.choose() },
                                 inside.alpha(if (canAdd || !enabled) 1f else 0.4f),
+                                if (offer?.hasButton == true) Leading.First else Leading.Alone,
                                 enabled = canAdd,
                             )
                         }
@@ -113,7 +115,7 @@ fun ReplyBar(
                                 stringResource(R.string.agent_commands),
                                 { offer.begin(); typing.begin() },
                                 inside,
-                                first = attach?.takes != true,
+                                if (attach?.takes == true) Leading.Second else Leading.Alone,
                                 enabled = enabled && !handing,
                             )
                         }
