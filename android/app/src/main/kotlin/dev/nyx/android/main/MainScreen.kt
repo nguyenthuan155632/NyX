@@ -91,6 +91,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             }
             composable<AgentRoute> { entry ->
                 val route = entry.toRoute<AgentRoute>()
+                TellOpenPane(container.notices, route.pane)
                 AgentScreen(
                     agents = container.agents,
                     voice = container.replyVoice,
@@ -107,7 +108,10 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
         // After the graph is set: a notification can lead here before the first frame.
         FollowNotices(container.notices) { request ->
             when (request) {
-                is OpenRequest.Pane -> nav.navigate(TerminalRoute(request.window, request.tab, request.pane)) {
+                is OpenRequest.Agent -> nav.navigate(AgentRoute(request.window, request.tab, request.pane)) {
+                    launchSingleTop = true
+                }
+                is OpenRequest.Terminal -> nav.navigate(TerminalRoute(request.window, request.tab, request.pane)) {
                     launchSingleTop = true
                 }
                 is OpenRequest.Changes -> nav.select(Destination.Changes)

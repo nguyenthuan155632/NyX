@@ -1,6 +1,6 @@
 package dev.nyx.android.notify
 
-import dev.nyx.android.link.Ask
+import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Pane.Kind
 import dev.nyx.android.link.Pane.State
@@ -10,7 +10,7 @@ import dev.nyx.android.settings.NotificationChoices
 // What to notify about. Pure: two snapshots in, the changes to the notifications out.
 
 /** The workspace at one moment, with the details of the questions in it. */
-data class Snapshot(val workspace: Workspace?, val asks: Map<Long, Ask> = emptyMap())
+data class Snapshot(val workspace: Workspace?, val asks: Map<Long, AgentAsk> = emptyMap())
 
 /** One pane that has something to say. There is never more than one notice for a pane. */
 data class Notice(
@@ -24,11 +24,13 @@ data class Notice(
     val says: Says,
     /** Unix seconds. */
     val since: Long?,
+    /** The pane runs an agent, so it opens as a conversation. */
+    val isAgent: Boolean = true,
 )
 
 sealed interface Says {
     /** [ask] is null when only the plain question is known. */
-    data class Asks(val question: String?, val ask: Ask? = null) : Says
+    data class Asks(val question: String?, val ask: AgentAsk? = null) : Says
     data class Finished(val detail: String?) : Says
     data class StoppedWithError(val detail: String?) : Says
     data class CommandEnded(val detail: String?, val failed: Boolean) : Says
@@ -46,7 +48,7 @@ sealed interface NoticeChange {
 }
 
 private data class Placed(val window: Long, val tab: Long, val place: String, val pane: Pane) {
-    fun notice(says: Says) = Notice(window, tab, pane.id, place, pane.name, says, pane.since)
+    fun notice(says: Says) = Notice(window, tab, pane.id, place, pane.name, says, pane.since, pane.kind == Kind.Agent)
 }
 
 private fun Snapshot.panes(): Map<Long, Placed> = workspace?.windows.orEmpty().flatMap { window ->
@@ -92,15 +94,20 @@ private fun waitingChange(
     val said = if (stillWaiting) before?.asks(was) else null
     return when {
         said == says -> null
+        // The ask was answered, or can't be read for a moment, and the pane has yet to say what comes next.
+        said?.ask != null && says.ask == null && said.question == says.question -> null
         // What is shown for the pane is out of date, and the new question is not to be shown.
         !choices.needsAnswer || pane.id == openPane -> if (was != null) NoticeChange.Clear(pane.id) else null
         // The same question with its details filled in is no news.
         else -> NoticeChange.Raise(
             now.notice(says),
-            alert = said == null || (said.question != null && said.question != says.question),
+            alert = said == null || (said.question != null && said.question != says.question) || said.isOtherThan(says),
         )
     }
 }
+
+/** Two asks that are both known in detail, and are not the same one. */
+private fun Says.Asks.isOtherThan(other: Says.Asks) = ask != null && other.ask != null && ask.id != other.ask.id
 
 private fun endedChange(was: Pane?, now: Placed, choices: NotificationChoices, openPane: Long?): NoticeChange? {
     val pane = now.pane
@@ -146,22 +153,26 @@ private fun Snapshot.asks(pane: Pane): Says.Asks {
 fun Snapshot.waitingNotices(): List<Notice> =
     panes().values.filter { it.pane.state == State.Waiting }.map { it.notice(asks(it.pane)) }
 
-/** Tells one question of a pane from the next, also when both have the same words. */
+/** Tells one question of a pane from the next: by the id of the ask, or by its words and its beginning. */
 val Notice.questionKey: String
     get() {
         val asks = says as? Says.Asks
-        val details = when (val ask = asks?.ask) {
-            is Ask.Permission -> ask.command.orEmpty()
-            is Ask.Choice -> ask.options.joinToString("\n") { it.label }
-            null -> ""
-        }
-        return "$since\n${asks?.question}\n$details"
+        return if (asks?.ask != null) "ask ${asks.ask.id}" else "plain $since\n${asks?.question}"
     }
+
+/** False as soon as something else is asked. Details that are missing on one side make no difference. */
+fun Notice.asksTheSameAs(other: Notice): Boolean {
+    val mine = says as? Says.Asks ?: return false
+    val its = other.says as? Says.Asks ?: return false
+    if (pane != other.pane) return false
+    if (mine.ask != null && its.ask != null) return mine.ask.id == its.ask.id
+    return since == other.since && mine.question == its.question
+}
 
 /**
  * The notice an answer may still be sent to: its pane waits, and asks what the user read. An answer from an old
  * notification must never land on a newer question, nor one tap approve what is risky.
  */
 fun Snapshot.answerable(pane: Long, questionKey: String): Notice? = waitingNotices().find {
-    it.pane == pane && it.questionKey == questionKey && ((it.says as Says.Asks).ask as? Ask.Permission)?.risky != true
+    it.pane == pane && it.questionKey == questionKey && ((it.says as Says.Asks).ask as? AgentAsk.Permission)?.risky != true
 }

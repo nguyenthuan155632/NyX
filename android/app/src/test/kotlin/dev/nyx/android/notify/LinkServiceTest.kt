@@ -10,7 +10,9 @@ import androidx.core.app.RemoteInput
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.MainActivity
 import dev.nyx.android.NyxApplication
+import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.Pane
+import dev.nyx.android.link.fake.FakeAgentSession
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLink.Scene
 import org.junit.Assert.assertEquals
@@ -49,7 +51,8 @@ class LinkServiceTest {
         link.show(scene)
         pass()
         service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
-        pass()
+        // The conversation is read, and the details of the question with it.
+        pass(FakeAgentSession.READ_MS + 300)
     }
 
     private fun up(pane: Long = CLAUDE): StatusBarNotification? = manager.activeNotifications.find { it.tag == "pane:$pane" }
@@ -105,6 +108,29 @@ class LinkServiceTest {
         assertNull(up())
         assertNull(container.notices.card.value)
         assertTrue(manager.activeNotifications.none { it.tag == "mac" })
+    }
+
+    @Test
+    fun `an answer from the shade goes on in the open conversation`() {
+        start(Scene.AgentWaiting)
+        val conversation = container.agents.open(CLAUDE)
+        press("Approve")
+        assertNull(conversation.ask.value)
+        assertTrue(conversation.status.value is AgentStatus.Working)
+        assertEquals("Sending “Approve”", up()?.title)
+        conversation.close()
+    }
+
+    @Test
+    fun `before the details are read the plain question takes a typed answer`() {
+        link.show(Scene.AgentWaiting)
+        service = Robolectric.buildService(LinkService::class.java).create().startCommand(0, 1)
+        pass(LinkService.SETTLE_MS + 50)
+        press("Reply", typed = "Only on my branch")
+        assertEquals("Sending “Only on my branch”", up()?.title)
+        pass(FakeLink.CHANGE_MS + 200)
+        assertEquals(Pane.State.Working, claude().state)
+        assertNull(up())
     }
 
     @Test
@@ -225,10 +251,12 @@ class LinkServiceTest {
 
     @Test
     fun `a notification leads to its pane, once`() {
-        val pane = OpenRequest.Pane(1, 2, 3)
-        val intent = NoticeLinks.openIntent(app, pane)
+        val agent = OpenRequest.Agent(1, 2, 3)
+        val intent = NoticeLinks.openIntent(app, agent)
         assertEquals(MainActivity::class.java.name, intent.component?.className)
-        assertEquals(pane, NoticeLinks.openRequest(intent))
+        assertEquals(agent, NoticeLinks.openRequest(intent))
+        val terminal = OpenRequest.Terminal(1, 2, 3)
+        assertEquals(terminal, NoticeLinks.openRequest(NoticeLinks.openIntent(app, terminal)))
         assertEquals(OpenRequest.Changes(3), NoticeLinks.openRequest(NoticeLinks.openIntent(app, OpenRequest.Changes(3))))
         assertNull(NoticeLinks.openRequest(Intent(Intent.ACTION_MAIN)))
         assertNull(NoticeLinks.openRequest(intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)))

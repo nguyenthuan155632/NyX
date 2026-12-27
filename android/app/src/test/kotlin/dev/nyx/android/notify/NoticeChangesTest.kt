@@ -1,6 +1,6 @@
 package dev.nyx.android.notify
 
-import dev.nyx.android.link.Ask
+import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.Layout
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Pane.Kind
@@ -8,7 +8,7 @@ import dev.nyx.android.link.Pane.State
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Window
 import dev.nyx.android.link.Workspace
-import dev.nyx.android.link.fake.SampleAsks
+import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.notify.NoticeChange.Clear
 import dev.nyx.android.notify.NoticeChange.Raise
 import dev.nyx.android.settings.NotificationChoices
@@ -22,6 +22,8 @@ private const val NOW = 1_800_000_000L
 
 class NoticeChangesTest {
     private val all = NotificationChoices(longCommand = true)
+    private val migration = SampleConversation.permission(NOW)
+    private val push = SampleConversation.risky(NOW)
 
     private fun agent(state: State, question: String? = null, detail: String? = null, since: Long = NOW, id: Long = 11) =
         Pane(id, "claude", Kind.Agent, state, detail, since, question)
@@ -29,7 +31,7 @@ class NoticeChangesTest {
     private fun command(state: State, since: Long?, kind: Kind = Kind.Command) =
         Pane(12, "tests", kind, state, "all passed", since)
 
-    private fun at(vararg panes: Pane, asks: Map<Long, Ask> = emptyMap()) = Snapshot(
+    private fun at(vararg panes: Pane, asks: Map<Long, AgentAsk> = emptyMap()) = Snapshot(
         Workspace(
             listOf(Window(1, 1, listOf(Tab(2, "api-server", null, null, Layout.Leaf(11), panes.toList())))),
         ),
@@ -42,6 +44,8 @@ class NoticeChangesTest {
         choices: NotificationChoices = all,
         openPane: Long? = null,
     ) = noticeChanges(before, after, choices, openPane)
+
+    private fun asking(ask: AgentAsk) = at(agent(State.Waiting, ask.question), asks = mapOf(11L to ask))
 
     private val working = at(agent(State.Working))
     private val waiting = at(agent(State.Waiting, "Run it?"))
@@ -68,11 +72,11 @@ class NoticeChangesTest {
 
     @Test
     fun `details of the same question are filled in quietly`() {
-        val detailed = at(agent(State.Waiting, SampleAsks.Push.question), asks = mapOf(11L to SampleAsks.Push))
-        val plain = at(agent(State.Waiting, SampleAsks.Push.question))
+        val detailed = at(agent(State.Waiting, push.question), asks = mapOf(11L to push))
+        val plain = at(agent(State.Waiting, push.question))
         val change = changes(plain, detailed).single() as Raise
         assertEquals(false, change.alert)
-        assertEquals(SampleAsks.Push, (change.notice.says as Says.Asks).ask)
+        assertEquals(push, (change.notice.says as Says.Asks).ask)
     }
 
     @Test
@@ -88,7 +92,7 @@ class NoticeChangesTest {
 
     @Test
     fun `details of another question are not mixed in`() {
-        val stale = at(agent(State.Waiting, "Delete it?"), asks = mapOf(11L to SampleAsks.Migration))
+        val stale = at(agent(State.Waiting, "Delete it?"), asks = mapOf(11L to migration))
         assertEquals(Says.Asks("Delete it?", null), (changes(working, stale).single() as Raise).notice.says)
     }
 
@@ -173,20 +177,46 @@ class NoticeChangesTest {
 
     @Test
     fun `an answer only goes to the question that was read`() {
-        val asked = at(agent(State.Waiting, SampleAsks.Migration.question), asks = mapOf(11L to SampleAsks.Migration))
+        val asked = at(agent(State.Waiting, migration.question), asks = mapOf(11L to migration))
         val key = asked.waitingNotices().single().questionKey
         assertNotNull(asked.answerable(11, key))
         assertNull(working.answerable(11, key))
         assertNull(at(agent(State.Waiting, "Another?")).answerable(11, key))
-        // The same words about another command.
-        val other = SampleAsks.Migration.copy(command = "pnpm db:drop")
-        assertNull(at(agent(State.Waiting, other.question), asks = mapOf(11L to other)).answerable(11, key))
-        assertNull(at(agent(State.Waiting, SampleAsks.Migration.question, since = NOW + 9)).answerable(11, key))
+        // The same words, asked again.
+        assertNull(asking(migration.copy(id = "next")).answerable(11, key))
+        assertNull(at(agent(State.Waiting, migration.question)).answerable(11, key))
+    }
+
+    @Test
+    fun `a question known by its words only is told from the next by its beginning`() {
+        val key = waiting.waitingNotices().single().questionKey
+        assertNotNull(waiting.answerable(11, key))
+        assertNull(at(agent(State.Waiting, "Run it?", since = NOW + 9)).answerable(11, key))
+    }
+
+    @Test
+    fun `the next ask in the same words is news`() {
+        val change = changes(asking(migration), asking(migration.copy(id = "next"))).single() as Raise
+        assertTrue(change.alert)
+    }
+
+    @Test
+    fun `an ask that is gone before its pane changes leaves the notice as it is`() {
+        val answered = at(agent(State.Waiting, migration.question))
+        assertEquals(emptyList<NoticeChange>(), changes(asking(migration), answered))
+        assertEquals(listOf(Clear(11)), changes(answered, working))
+    }
+
+    @Test
+    fun `an agent leads to its conversation, anything else to its terminal`() {
+        assertEquals(OpenRequest.Agent(1, 2, 11), (changes(working, waiting).single() as Raise).notice.target)
+        val ended = changes(at(command(State.Running, NOW)), at(command(State.Failed, NOW + 600))).single() as Raise
+        assertEquals(OpenRequest.Terminal(1, 2, 12), ended.notice.target)
     }
 
     @Test
     fun `a risky command is never answerable from a notification`() {
-        val risky = at(agent(State.Waiting, SampleAsks.Push.question), asks = mapOf(11L to SampleAsks.Push))
+        val risky = at(agent(State.Waiting, push.question), asks = mapOf(11L to push))
         assertNull(risky.answerable(11, risky.waitingNotices().single().questionKey))
     }
 }

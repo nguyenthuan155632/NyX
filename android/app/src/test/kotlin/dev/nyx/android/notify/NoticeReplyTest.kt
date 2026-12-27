@@ -26,7 +26,7 @@ class NoticeReplyTest {
         RemoteInput.addResultsToIntent(inputs, intent, Bundle().apply { putString(NoticeLinks.ReplyKey, " login \n") })
         val typed = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(NoticeLinks.ReplyKey)?.toString()
         assertEquals(
-            NoticeLinks.Press.Answer(11, notice.questionKey, NoticeAction.Answer("login", "login")),
+            NoticeLinks.Press.Answer(11, notice.questionKey, NoticeAction.Answer("login", Gives.Text("login"))),
             NoticeLinks.press(intent, typed),
         )
         assertNull(NoticeLinks.press(intent, "  "))
@@ -34,10 +34,13 @@ class NoticeReplyTest {
 
     @Test
     fun `every button keeps its own answer`() {
-        val yes = NoticeAction.Answer("Approve", "Yes")
-        val no = NoticeAction.Answer("Deny", "No")
-        val intents = listOf(yes, no).map { NoticeLinks.answer(app, notice, it) }
+        val yes = NoticeAction.Answer("Approve", Gives.Approval)
+        val no = NoticeAction.Answer("Deny", Gives.Denial)
+        val first = NoticeAction.Answer("Again", Gives.Choice(0))
+        val second = NoticeAction.Answer("Again", Gives.Choice(1))
+        val all = listOf(yes, no, first, second)
+        val intents = all.map { NoticeLinks.answer(app, notice, it) }
         val read = intents.map { (NoticeLinks.press(shadowOf(it).savedIntent, null) as NoticeLinks.Press.Answer).answer }
-        assertEquals(listOf(yes, no), read)
+        assertEquals(all, read)
     }
 }

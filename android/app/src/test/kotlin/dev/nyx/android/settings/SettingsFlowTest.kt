@@ -18,6 +18,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.MainActivity
 import dev.nyx.android.NyxApplication
 import dev.nyx.android.link.LinkState
+import dev.nyx.android.link.fake.FakeAgentSession
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLink.Scene
 import dev.nyx.android.notify.NoticeLinks
@@ -207,16 +208,37 @@ class SettingsFlowTest {
     }
 
     @Test
-    fun `a tapped notification leads to its pane, and back to the workspace`() {
+    fun `a tapped notification leads to its agent, and back to the workspace`() {
         allow(true)
         show(Scene.AgentWaiting)
-        val intent = NoticeLinks.openIntent(app, OpenRequest.Pane(1, 1, 11))
-        compose.runOnUiThread { app.container.notices.request.value = NoticeLinks.openRequest(intent) }
+        follow(OpenRequest.Agent(1, 1, 11))
+        settle(FakeAgentSession.READ_MS)
+        sees("claude wants to run a command")
+        assertEquals(11L, app.container.notices.openPane.value)
+        // Its terminal is still the same pane.
+        compose.onNodeWithContentDescription("Terminal").performClick()
         settle()
-        sees("claude")
+        sees("The terminal arrives in the next version.")
+        assertEquals(11L, app.container.notices.openPane.value)
+        back()
         assertEquals(11L, app.container.notices.openPane.value)
         back()
         assertNull(app.container.notices.openPane.value)
         sees("One agent is waiting")
+    }
+
+    @Test
+    fun `a tapped notification of a command leads to its terminal`() {
+        allow(true)
+        show(Scene.NothingWaiting)
+        follow(OpenRequest.Terminal(1, 1, 12))
+        sees("dev server")
+        assertEquals(12L, app.container.notices.openPane.value)
+    }
+
+    private fun follow(request: OpenRequest) {
+        val intent = NoticeLinks.openIntent(app, request)
+        compose.runOnUiThread { app.container.notices.request.value = NoticeLinks.openRequest(intent) }
+        settle()
     }
 }

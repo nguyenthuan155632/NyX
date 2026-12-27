@@ -151,7 +151,7 @@ class NoticeBuilder(private val context: Context) {
     private fun group(macName: String) = "mac:$macName"
 }
 
-val Notice.target: OpenRequest get() = OpenRequest.Pane(window, tab, pane)
+val Notice.target: OpenRequest get() = if (isAgent) OpenRequest.Agent(window, tab, pane) else OpenRequest.Terminal(window, tab, pane)
 
 val Notice.channel: String get() = if (says is Says.Asks) Channels.Answer else Channels.Finished
 

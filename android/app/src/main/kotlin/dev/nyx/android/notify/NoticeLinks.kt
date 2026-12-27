@@ -12,7 +12,10 @@ import dev.nyx.android.MainActivity
 sealed interface OpenRequest {
     val pane: Long
 
-    data class Pane(val window: Long, val tab: Long, override val pane: Long) : OpenRequest
+    /** The conversation of the agent in [pane]. */
+    data class Agent(val window: Long, val tab: Long, override val pane: Long) : OpenRequest
+
+    data class Terminal(val window: Long, val tab: Long, override val pane: Long) : OpenRequest
 
     /** The changed files. [pane] is the one whose notice led there. */
     data class Changes(override val pane: Long) : OpenRequest
@@ -28,11 +31,17 @@ object NoticeLinks {
     private const val Pane = "pane"
     private const val Question = "question"
     private const val Label = "label"
-    private const val Text = "text"
+    private const val Kind = "kind"
+    private const val Option = "option"
+
+    private const val Approve = "approve"
+    private const val Deny = "deny"
+    private const val Choose = "choose"
 
     fun openIntent(context: Context, request: OpenRequest): Intent {
         val address = when (request) {
-            is OpenRequest.Pane -> "nyx://open/pane/${request.window}/${request.tab}/${request.pane}"
+            is OpenRequest.Agent -> "nyx://open/agent/${request.window}/${request.tab}/${request.pane}"
+            is OpenRequest.Terminal -> "nyx://open/terminal/${request.window}/${request.tab}/${request.pane}"
             is OpenRequest.Changes -> "nyx://open/changes/${request.pane}"
         }
         return Intent(Intent.ACTION_VIEW, address.toUri(), context, MainActivity::class.java)
@@ -45,9 +54,11 @@ object NoticeLinks {
         // From the list of recent apps the last intent comes again, long after it was meant.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
         val ids = address.pathSegments.drop(1).map { it.toLongOrNull() ?: return null }
+        val place = address.pathSegments.firstOrNull()
         return when {
-            address.pathSegments.firstOrNull() == "pane" && ids.size == 3 -> OpenRequest.Pane(ids[0], ids[1], ids[2])
-            address.pathSegments.firstOrNull() == "changes" && ids.size == 1 -> OpenRequest.Changes(ids[0])
+            place == "agent" && ids.size == 3 -> OpenRequest.Agent(ids[0], ids[1], ids[2])
+            place == "terminal" && ids.size == 3 -> OpenRequest.Terminal(ids[0], ids[1], ids[2])
+            place == "changes" && ids.size == 1 -> OpenRequest.Changes(ids[0])
             else -> null
         }
     }
@@ -66,7 +77,7 @@ object NoticeLinks {
     fun answer(context: Context, notice: Notice, answer: NoticeAction.Answer): PendingIntent = PendingIntent.getBroadcast(
         context,
         0,
-        answerIntent(context, notice, answer.label).putExtra(Label, answer.label).putExtra(Text, answer.text),
+        answerIntent(context, notice, button(answer)).putExtra(Label, answer.label).put(answer.gives),
         UPDATE or PendingIntent.FLAG_IMMUTABLE,
     )
 
@@ -99,6 +110,25 @@ object NoticeLinks {
             .putExtra(Pane, notice.pane)
             .putExtra(Question, notice.questionKey)
 
+    /** Two options may have the same words. */
+    private fun button(answer: NoticeAction.Answer): String =
+        if (answer.gives is Gives.Choice) "${answer.gives.index} ${answer.label}" else answer.label
+
+    private fun Intent.put(gives: Gives): Intent = when (gives) {
+        Gives.Approval -> putExtra(Kind, Approve)
+        Gives.Denial -> putExtra(Kind, Deny)
+        is Gives.Choice -> putExtra(Kind, Choose).putExtra(Option, gives.index)
+        is Gives.Text -> putExtra(Kind, ReplyKey).putExtra(ReplyKey, gives.text)
+    }
+
+    private fun gives(intent: Intent): Gives? = when (intent.getStringExtra(Kind)) {
+        Approve -> Gives.Approval
+        Deny -> Gives.Denial
+        Choose -> intent.getIntExtra(Option, -1).takeIf { it >= 0 }?.let { Gives.Choice(it) }
+        ReplyKey -> intent.getStringExtra(ReplyKey)?.let { Gives.Text(it) }
+        else -> null
+    }
+
     /** What the user pressed on a notification. */
     sealed interface Press {
         data class Answer(val pane: Long, val questionKey: String, val answer: NoticeAction.Answer) : Press
@@ -111,13 +141,13 @@ object NoticeLinks {
         Check -> Press.CheckNow
         Swept -> Press.Dismissed(intent.getLongExtra(Pane, -1))
         Ask -> {
-            val text = typed?.trim() ?: intent.getStringExtra(Text)
+            val gives = typed?.trim()?.let { Gives.Text(it) } ?: gives(intent)
             val question = intent.getStringExtra(Question)
-            if (text.isNullOrEmpty() || question == null) {
+            if (gives == null || gives == Gives.Text("") || question == null) {
                 null
             } else {
-                val label = intent.getStringExtra(Label) ?: text
-                Press.Answer(intent.getLongExtra(Pane, -1), question, NoticeAction.Answer(label, text))
+                val label = intent.getStringExtra(Label) ?: (gives as? Gives.Text)?.text.orEmpty()
+                Press.Answer(intent.getLongExtra(Pane, -1), question, NoticeAction.Answer(label, gives))
             }
         }
         else -> null

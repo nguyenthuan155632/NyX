@@ -5,8 +5,8 @@ import android.app.Notification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.test.core.app.ApplicationProvider
-import dev.nyx.android.link.Ask
-import dev.nyx.android.link.fake.SampleAsks
+import dev.nyx.android.link.AgentAsk
+import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.settings.NotificationChoices
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,11 +25,14 @@ class NoticeBuilderTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val builder = NoticeBuilder(app)
     private val choices = NotificationChoices()
+    private val migration = SampleConversation.permission(1_800_000_000)
+    private val sessions = SampleConversation.choice(1_800_000_000)
+    private val push = SampleConversation.risky(1_800_000_000)
 
     private fun notice(says: Says, name: String = "claude", place: String = "api-server") =
         Notice(1, 2, 11, place, name, says, 1_800_000_000)
 
-    private fun asks(ask: Ask) = Says.Asks(ask.question, ask)
+    private fun asks(ask: AgentAsk) = Says.Asks(ask.question, ask)
 
     private fun build(says: Says, choices: NotificationChoices = this.choices, phase: Phase = Phase.Plain, name: String = "claude") =
         builder.build(notice(says, name), "MacBook Pro", choices, phase)
@@ -42,7 +45,7 @@ class NoticeBuilderTest {
 
     @Test
     fun `a permission question`() {
-        val built = build(asks(SampleAsks.Migration))
+        val built = build(asks(migration))
         assertEquals("claude needs an answer", built.title)
         assertEquals("Run the database migration on staging?", built.text)
         assertEquals("Run the database migration on staging?\npnpm db:migrate --env staging", built.big)
@@ -58,24 +61,24 @@ class NoticeBuilderTest {
 
     @Test
     @Config(qualifiers = "night")
-    fun `the accent of the dark theme`() = assertEquals(0xFFE2906C.toInt(), build(asks(SampleAsks.Migration)).color)
+    fun `the accent of the dark theme`() = assertEquals(0xFFE2906C.toInt(), build(asks(migration)).color)
 
     @Test
     fun `a choice shows two answers and says where the rest is`() {
-        val built = build(asks(SampleAsks.Sessions))
+        val built = build(asks(sessions))
         assertEquals("claude asks you to choose", built.title)
         assertEquals("How should expired sessions behave?\nA third answer is in the app.", built.big)
-        assertEquals(listOf("Refresh", "Sign in", "Open"), built.buttons)
+        assertEquals(listOf("Refresh quietly", "Ask them to sign in", "Open"), built.buttons)
 
-        val five = SampleAsks.Sessions.copy(options = List(5) { Ask.Option("Way $it", "$it") })
+        val five = sessions.copy(options = List(5) { AgentAsk.Option("Way $it") })
         assertTrue(build(asks(five)).big!!.endsWith("Three more answers are in the app."))
-        val two = SampleAsks.Sessions.copy(options = SampleAsks.Sessions.options.take(2))
+        val two = sessions.copy(options = sessions.options.take(2))
         assertEquals(two.question, build(asks(two)).big)
     }
 
     @Test
     fun `a risky command can only be opened`() {
-        val built = build(asks(SampleAsks.Push), name = "codex")
+        val built = build(asks(push), name = "codex")
         assertEquals("codex wants to push", built.title)
         assertEquals("git push --force origin main", built.text)
         assertTrue(built.big!!.endsWith("This can’t be undone, so it can’t be approved from here."))
@@ -94,7 +97,7 @@ class NoticeBuilderTest {
     @Test
     fun `without answers in the shade everything only opens the app`() {
         val open = choices.copy(answerFromNotification = false)
-        for (says in listOf(asks(SampleAsks.Migration), asks(SampleAsks.Sessions), Says.Asks("Which name?"))) {
+        for (says in listOf(asks(migration), asks(sessions), Says.Asks("Which name?"))) {
             assertEquals(listOf("Open"), build(says, open).buttons)
         }
     }
@@ -119,12 +122,12 @@ class NoticeBuilderTest {
 
     @Test
     fun `the lock screen tells that, not what`() {
-        val public = build(asks(SampleAsks.Migration)).publicVersion
+        val public = build(asks(migration)).publicVersion
         assertEquals("An agent needs an answer", public.title)
         assertEquals("Unlock to see the question", public.text)
         assertEquals(listOf("Unlock and open"), public.buttons)
         assertNull(public.place)
-        assertEquals(Notification.VISIBILITY_PRIVATE, build(asks(SampleAsks.Migration)).visibility)
+        assertEquals(Notification.VISIBILITY_PRIVATE, build(asks(migration)).visibility)
 
         val finished = build(Says.Finished("Secret")).publicVersion
         assertEquals("An agent finished", finished.title)
@@ -134,7 +137,7 @@ class NoticeBuilderTest {
 
     @Test
     fun `a locked phone gets nothing else at all`() {
-        val hidden = builder.build(notice(asks(SampleAsks.Migration)), "MacBook Pro", choices, hidden = true)
+        val hidden = builder.build(notice(asks(migration)), "MacBook Pro", choices, hidden = true)
         assertEquals("An agent needs an answer", hidden.title)
         assertEquals("Unlock to see the question", hidden.big)
         assertEquals(listOf("Unlock and open"), hidden.buttons)
@@ -143,18 +146,18 @@ class NoticeBuilderTest {
 
     @Test
     fun `an answer on its way, lost, or impossible`() {
-        val sending = build(asks(SampleAsks.Migration), phase = Phase.Sending("Approve"))
+        val sending = build(asks(migration), phase = Phase.Sending("Approve"))
         assertEquals("Sending “Approve”", sending.title)
         assertEquals("Run the database migration on staging?", sending.text)
         assertTrue(sending.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE))
         assertEquals(emptyList<String>(), sending.buttons)
 
-        val failed = build(asks(SampleAsks.Migration), phase = Phase.Failed(NoticeAction.Answer("Approve", "Yes")))
+        val failed = build(asks(migration), phase = Phase.Failed(NoticeAction.Answer("Approve", Gives.Approval)))
         assertEquals("Your answer didn’t arrive", failed.title)
         assertEquals("claude is still waiting: Run the database migration on staging?", failed.text)
         assertEquals(listOf("Send again", "Open"), failed.buttons)
 
-        val offline = build(asks(SampleAsks.Migration), phase = Phase.Offline)
+        val offline = build(asks(migration), phase = Phase.Offline)
         assertEquals("Mac offline while claude waits", offline.title)
         assertEquals("Open it when your Mac is back. Nothing was approved.", offline.text)
         assertEquals(listOf("Check now", "Open"), offline.buttons)

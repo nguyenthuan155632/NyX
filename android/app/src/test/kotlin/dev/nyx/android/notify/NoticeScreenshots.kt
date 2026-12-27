@@ -8,7 +8,7 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.WorkspaceScreen
-import dev.nyx.android.link.fake.SampleAsks
+import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.link.fake.SampleWorkspace
 import dev.nyx.android.main.Destination
 import dev.nyx.android.main.MainFrame
@@ -32,8 +32,9 @@ class NoticeScreenshots(private val theme: String) {
     @get:Rule
     val compose = createComposeRule()
 
+    private val migration = SampleConversation.permission(NOW - 60)
     private val notice = Notice(
-        1, 1, 11, "api-server", "claude", Says.Asks(SampleAsks.Migration.question, SampleAsks.Migration), NOW - 60,
+        1, 1, 11, "api-server", "claude", Says.Asks(migration.question, migration), NOW - 60,
     )
 
     private fun picture(name: String, content: @Composable () -> Unit) {
@@ -71,7 +72,7 @@ class NoticeScreenshots(private val theme: String) {
 
     @Test
     fun didNotArrive() =
-        card("notifications-error-answer-didn-t-arrive", Phase.Failed(NoticeAction.Answer("Approve", "Yes")))
+        card("notifications-error-answer-didn-t-arrive", Phase.Failed(NoticeAction.Answer("Approve", Gives.Approval)))
 
     @Test
     fun linkLost() = card("notifications-disconnected-link-lost", Phase.Offline)

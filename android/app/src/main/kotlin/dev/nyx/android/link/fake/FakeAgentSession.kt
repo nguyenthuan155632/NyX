@@ -29,6 +29,7 @@ class FakeAgentSession(
     private val first: Scene,
     private val linkState: StateFlow<LinkState>,
     private val onAnswer: (String) -> Unit = {},
+    private val onClosed: () -> Unit = {},
     private val now: () -> Long,
 ) : AgentSession {
     private val scope = scope + SupervisorJob(scope.coroutineContext[Job])
@@ -46,6 +47,9 @@ class FakeAgentSession(
     /** What the agent does next. A new answer replaces it. */
     private var play: Job? = null
     private var nextId = 1
+
+    /** How many have it open. The last one to close it ends the play. */
+    var readers = 0
 
     private val online get() = linkState.value is LinkState.Connected
 
@@ -147,7 +151,11 @@ class FakeAgentSession(
         }
     }
 
-    override fun close() = scope.cancel()
+    override fun close() {
+        if (--readers > 0) return
+        onClosed()
+        scope.cancel()
+    }
 
     private fun goOn(answer: String, activity: String, end: () -> Unit) {
         onAnswer(answer)

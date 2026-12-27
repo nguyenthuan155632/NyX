@@ -6,9 +6,9 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.getSystemService
-import dev.nyx.android.link.AskSource
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.WaitingAsks
 import dev.nyx.android.settings.SettingsStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,7 +27,7 @@ data class Posted(val notice: Notice, val phase: Phase = Phase.Plain)
 class NoticeBoard(
     context: Context,
     private val link: NyxLink,
-    private val asks: AskSource,
+    private val asks: WaitingAsks,
     private val settings: SettingsStore,
 ) {
     private val compat = NotificationManagerCompat.from(context)
@@ -35,7 +35,7 @@ class NoticeBoard(
     private val builder = NoticeBuilder(context)
     private val posted = mutableMapOf<Long, Posted>()
 
-    /** The pane whose terminal is on the screen, set by the screen itself. */
+    /** The pane whose terminal or conversation is on the screen, set by the screen itself. */
     val openPane = MutableStateFlow<Long?>(null)
 
     /** Where a tapped notification leads. The main screen goes there and sets it back to null. */
@@ -137,7 +137,7 @@ class NoticeBoard(
             return link.retry()
         }
         put(Posted(notice, Phase.Sending(answer.label)), alert = false)
-        link.answer(pane, answer.text)
+        send(notice, answer.gives)
         val arrived = withTimeoutOrNull(ARRIVE_MS) {
             combine(link.workspace, asks.asks, link.state) { workspace, details, state ->
                 when {
@@ -150,6 +150,18 @@ class NoticeBoard(
         // Another change may have taken the place of the notice meanwhile, and that one counts.
         if (posted[pane]?.phase !is Phase.Sending) return
         if (arrived == true) clear(pane) else put(Posted(notice, Phase.Failed(answer)), alert = true)
+    }
+
+    /** Through the conversation, by the id of the ask. A question that is only known by its words gets a line of text. */
+    private fun send(notice: Notice, gives: Gives) {
+        val ask = (notice.says as? Says.Asks)?.ask
+        val session = asks.session(notice.pane)
+        when (gives) {
+            is Gives.Text -> link.answer(notice.pane, gives.text)
+            Gives.Approval -> if (ask != null) session?.approve(ask.id)
+            Gives.Denial -> if (ask != null) session?.deny(ask.id)
+            is Gives.Choice -> if (ask != null) session?.choose(ask.id, gives.index)
+        }
     }
 
     /** The question the user answered is no longer the one that is asked. */
@@ -217,7 +229,3 @@ class NoticeBoard(
         const val ARRIVE_MS = 8_000L
     }
 }
-
-/** Without the details, which may still be on their way. */
-private fun Notice.asksTheSameAs(other: Notice): Boolean = pane == other.pane && since == other.since &&
-    (says as? Says.Asks)?.question == (other.says as? Says.Asks)?.question

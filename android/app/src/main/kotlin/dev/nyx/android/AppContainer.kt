@@ -4,11 +4,10 @@ import android.app.Application
 import dev.nyx.android.agent.voice.FakeVoiceSource
 import dev.nyx.android.agent.voice.VoiceSource
 import dev.nyx.android.link.AgentLink
-import dev.nyx.android.link.AskSource
 import dev.nyx.android.link.MacInfoSource
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.WaitingAsks
 import dev.nyx.android.link.fake.FakeAgentLink
-import dev.nyx.android.link.fake.FakeAsks
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeMacInfo
 import dev.nyx.android.notify.LinkServiceControl
@@ -36,7 +35,7 @@ class AppContainer(app: Application) {
     val settings = SettingsStore.of(app, scope)
 
     val macs: MacInfoSource = FakeMacInfo(link, scope)
-    val asks: AskSource = FakeAsks(link, scope)
+    val asks = WaitingAsks(agents, link, scope)
     val voices: VoiceLanguages = PhoneVoiceLanguages(app)
     val notices = NoticeBoard(app, link, asks, settings)
 

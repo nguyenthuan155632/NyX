@@ -1,8 +1,21 @@
 package dev.nyx.android.notify
 
-import dev.nyx.android.link.Ask
+import dev.nyx.android.agent.askTitle
+import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.settings.NotificationChoices
 import dev.nyx.android.words.countWord
+
+/** What an answer says to the agent. */
+sealed interface Gives {
+    data object Approval : Gives
+    data object Denial : Gives
+
+    /** The option at [index], from 0. */
+    data class Choice(val index: Int) : Gives
+
+    /** A typed line, for a question that is known by its words only. */
+    data class Text(val text: String) : Gives
+}
 
 /** A button of a notice. */
 sealed interface NoticeAction {
@@ -12,8 +25,8 @@ sealed interface NoticeAction {
     data class Open(override val label: String = "Open") : NoticeAction
     data object SeeChanges : NoticeAction { override val label = "See changes" }
 
-    /** Sends [text] to the agent. */
-    data class Answer(override val label: String, val text: String) : NoticeAction
+    /** Answers the agent. */
+    data class Answer(override val label: String, val gives: Gives) : NoticeAction
 
     /** Sends an [answer] that did not arrive once more. */
     data class SendAgain(val answer: Answer) : NoticeAction { override val label = "Send again" }
@@ -53,8 +66,8 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean): NoticeText 
     val open = NoticeAction.Open()
     val question = says.question ?: "It needs an answer from you"
     return when (val ask = says.ask) {
-        is Ask.Permission -> {
-            val title = "$name ${ask.wish ?: "needs an answer"}"
+        is AgentAsk.Permission -> {
+            val title = if (ask.risky) askTitle(name, ask) else "$name needs an answer"
             when {
                 ask.risky -> NoticeText(
                     title,
@@ -66,18 +79,18 @@ private fun asking(name: String, says: Says.Asks, answers: Boolean): NoticeText 
                 else -> NoticeText(
                     title,
                     question,
-                    listOf(NoticeAction.Answer("Approve", ask.approve), NoticeAction.Answer("Deny", ask.deny), open),
+                    listOf(NoticeAction.Answer("Approve", Gives.Approval), NoticeAction.Answer("Deny", Gives.Denial), open),
                     ask.command,
                 )
             }
         }
-        is Ask.Choice -> {
+        is AgentAsk.Choice -> {
             // Android shows three buttons at most, and one of them opens the app.
             val offered = if (answers) ask.options.take(2) else emptyList()
             NoticeText(
-                "$name asks you to choose",
+                askTitle(name, ask),
                 question,
-                offered.map { NoticeAction.Answer(it.short, it.answer) } + open,
+                offered.mapIndexed { index, it -> NoticeAction.Answer(it.label, Gives.Choice(index)) } + open,
                 remark = if (answers) moreAnswers(ask.options.size - offered.size) else null,
             )
         }

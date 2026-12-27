@@ -13,13 +13,19 @@ class FakeAgentLink(
     private val link: NyxLink,
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : AgentLink {
-    override fun open(pane: Long): AgentSession = FakeAgentSession(
-        scope = scope,
-        first = link.workspace.value.scene(pane),
-        linkState = link.state,
-        onAnswer = { link.answer(pane, it) },
-        now = now,
-    )
+    private val playing = mutableMapOf<Long, FakeAgentSession>()
+
+    /** Everybody who reads the same agent sees the same play, as they would on a real Mac. */
+    override fun open(pane: Long): AgentSession = playing.getOrPut(pane) {
+        FakeAgentSession(
+            scope = scope,
+            first = link.workspace.value.scene(pane),
+            linkState = link.state,
+            onAnswer = { link.answer(pane, it) },
+            onClosed = { playing.remove(pane) },
+            now = now,
+        )
+    }.also { it.readers++ }
 }
 
 /** The scene that agrees with what the workspace says of the pane. */
