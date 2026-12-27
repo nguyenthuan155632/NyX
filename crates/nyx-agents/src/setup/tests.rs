@@ -105,6 +105,22 @@ fn claude_hooks_of_another_version_are_replaced() {
     assert_eq!(again.matches("agent claude ").count(), CLAUDE_EVENTS.len());
 }
 
+/// NyX heard nothing of subagents before.
+#[test]
+fn hooks_from_before_there_were_subagents_get_those_two_and_none_twice() {
+    let mut old: Value = serde_json::from_str(&changed(claude_install(None)).0).unwrap();
+    let hooks = old["hooks"].as_object_mut().unwrap();
+    hooks.shift_remove("SubagentStart").unwrap();
+    // One of the person's own for the same event stays.
+    hooks.insert("SubagentStop".into(), json!([{ "hooks": [{ "type": "command", "command": "say sub" }] }]));
+    let (text, _) = changed(claude_install(Some(&old.to_string())));
+    for event in CLAUDE_EVENTS {
+        assert_eq!(text.matches(&format!("agent claude {event}'")).count(), 1, "{event}");
+    }
+    assert_eq!((text.matches("agent claude ").count(), text.matches("say sub").count()), (CLAUDE_EVENTS.len(), 1));
+    assert_eq!(claude_install(Some(&text)), Edit::Unchanged);
+}
+
 #[test]
 fn settings_that_are_not_understood_are_left() {
     for odd in ["{", "[]", "7", r#"{"hooks":[]}"#, r#"{"hooks":{"Stop":{}}}"#, "{ // a comment\n}"] {
