@@ -19,7 +19,7 @@ of your own. Every component has a preview in `design/gallery/`, and
 | Terminal | `TerminalColors.of(dark)` | Background, text, cursor, selection and the 16 ANSI colours. Only inside a terminal. |
 | Code | `TerminalColors.of(dark)`, by `diff/CodeLine.kt` | Words in a diff have the colours of the terminal that goes with the theme. |
 | Text | `NyxType` | One style per role. Do not change the size of a style in place. |
-| Space | `Space.s4` to `Space.s48` | Also by role: `side`, `betweenCards`, `insideCard`, `touch` (48 dp, the least a finger needs). |
+| Space | `Space.s4` to `Space.s48` | Also by role: `touch` (48 dp, the least a finger needs). |
 | Corners | `Corners`, `TagShape`, `KeyShape`, `FieldShape`, `CardShape`, `QuestionShape`, `SheetShape` | 8, 12, 16, 20, 24 and 28 dp. |
 | Window | `windowShape()` | Which arrangement to use: `Phone`, `Low`, `Medium`, `TwoPane` or `Large`. Do not compare widths yourself. |
 
@@ -30,7 +30,7 @@ Names that differ from the boards:
 | Board | Code |
 | --- | --- |
 | Tint | `sunken`. In code, `tint` is the soft accent (`accentSoft`). |
-| Text, Quiet text | `text`, `quietText` |
+| Text, Quiet text | `ink`, `muted` |
 | Finished, Working, Problem | `finished`, `working`, `problem`, each with a `Soft` colour for its ground |
 
 Colour is never the only sign: a state has an icon or a word beside its colour.

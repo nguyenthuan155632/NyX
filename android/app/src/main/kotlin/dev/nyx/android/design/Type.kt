@@ -101,31 +101,20 @@ object NyxType {
     val listNote = text(14f, 19f)
     val banner = text(14f, 19f, FontWeight.Medium)
     val bannerAction = text(14f, 19f, FontWeight.SemiBold)
-    val step = text(14.5f, 20f, FontWeight.Medium)
     val status = text(15f, 21f)
     val statusStrong = text(15f, 21f, FontWeight.SemiBold)
     val chip = text(13f, 18f, FontWeight.SemiBold)
     val tag = text(12.5f, 16f, FontWeight.SemiBold)
     val key = text(14.5f, 20f, FontWeight.Medium)
-    val keySign = text(14.5f, 20f, FontWeight.Medium, JetBrainsMono)
 
     val path = text(12.5f, 19f, family = JetBrainsMono)
     val code = text(24f, 32f, FontWeight.SemiBold, JetBrainsMono)
     val count = text(12.5f, 19f, FontWeight.SemiBold, JetBrainsMono)
 
     // The names on the board.
-    val screenTitle = headline
     val sheetTitle = question
-    val agentMessage = message
     val body = note
-    val quiet = listNote
-    val tabLabel = tag
 
-    /** The size a terminal starts with. Pinching takes it from [TERMINAL_MIN] to [TERMINAL_MAX]. */
-    val terminal = path
     /** The letters keep their exact width instead of a whole number of pixels, so lines are as long as designed. */
     val diff = text(13f, 21f, family = JetBrainsMono).copy(textMotion = TextMotion.Animated)
-
-    const val TERMINAL_MIN = 9f
-    const val TERMINAL_MAX = 20f
 }

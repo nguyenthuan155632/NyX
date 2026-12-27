@@ -36,7 +36,6 @@ object AgentType {
     val optionNumber = NyxType.label.copy(fontSize = 15.sp, lineHeight = 21.sp)
 
     val lowQuestion = NyxType.question.copy(fontSize = 23.sp, lineHeight = 27.sp)
-    val spoken = NyxType.question.copy(fontSize = 26.sp, lineHeight = 30.sp)
 }
 
 /** The widest the words of a conversation run. */

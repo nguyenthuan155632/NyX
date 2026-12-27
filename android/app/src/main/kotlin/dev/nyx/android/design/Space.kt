@@ -3,7 +3,7 @@ package dev.nyx.android.design
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 
-/** The steps of the spacing scale, named by their size, and what the common distances are. */
+/** The steps of the spacing scale, named by their size. */
 object Space {
     val s4 = 4.dp
     val s8 = 8.dp
@@ -13,12 +13,6 @@ object Space {
     val s24 = 24.dp
     val s32 = 32.dp
     val s48 = 48.dp
-
-    /** From the edge of the screen to a card. */
-    val side = s16
-    val betweenCards = s12
-    val insideCard = s16
-    val insideCardSide = 18.dp
 
     /** The least height and width of anything that can be tapped, with the room around it. */
     val touch = s48

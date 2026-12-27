@@ -51,8 +51,6 @@ data class NyxColors(
     val scrim: Color,
 ) {
     // The names on the boards.
-    val text: Color get() = ink
-    val quietText: Color get() = muted
     val accentSoft: Color get() = tint
     val onAccentSoft: Color get() = onTint
     val finished: Color get() = good

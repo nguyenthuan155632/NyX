@@ -22,23 +22,13 @@ data class TerminalColors(
         require(ansi.size == 16) { "A terminal has 16 colours, not ${ansi.size}" }
     }
 
-    /** In the dark set for backgrounds only: it has too little contrast for text. */
-    val black: Color get() = ansi[0]
     val red: Color get() = ansi[1]
     val green: Color get() = ansi[2]
     val yellow: Color get() = ansi[3]
     val blue: Color get() = ansi[4]
     val magenta: Color get() = ansi[5]
-    val cyan: Color get() = ansi[6]
     val white: Color get() = ansi[7]
     val brightBlack: Color get() = ansi[8]
-    val brightRed: Color get() = ansi[9]
-    val brightGreen: Color get() = ansi[10]
-    val brightYellow: Color get() = ansi[11]
-    val brightBlue: Color get() = ansi[12]
-    val brightMagenta: Color get() = ansi[13]
-    val brightCyan: Color get() = ansi[14]
-    val brightWhite: Color get() = ansi[15]
 
     companion object {
         val Dark = TerminalColors(
