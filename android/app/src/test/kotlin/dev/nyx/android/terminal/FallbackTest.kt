@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.link.TermRun
 import dev.nyx.android.settings.TerminalFont
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +48,27 @@ class FallbackTest {
     fun `what no font has is a sign like it, and a dot at last`() {
         assertEquals(Drawn("*", 0), fallback("*").of("✻"))
         assertEquals(Drawn("·", 0), fallback("·").of("\uE0B0"))
+    }
+
+    @Test
+    fun `icons come from their own font, even when another has something there`() {
+        val fonts = Fallback(2, icons = 1) { face, text -> text in listOf("a\uF418", "\uF418\uDB80\uDE4Bb")[face] }
+        assertEquals(Drawn("\uF418", 1), fonts.of("\uF418"))
+        assertEquals(Drawn("\uDB80\uDE4B", 1), fonts.of("\uDB80\uDE4B"))
+        assertEquals(Drawn("a", 0), fonts.of("a"))
+        assertEquals("the last to be asked for a letter", Drawn("b", 1), fonts.of("b"))
+    }
+
+    @Test
+    fun `the font of the icons has those that prompts use`() {
+        val term = TermFont(ApplicationProvider.getApplicationContext(), TerminalFont.JetBrainsMono, 12f, Density(2f))
+        for (sign in listOf("\uE0A0", "\uE0C0", "\uE62B", "\uE7A8", "\uF015", "\uF07B", "\uF418", "\uEA68", "\uDB80\uDE4B")) {
+            val drawn = term.drawn(sign)
+            assertEquals(sign, drawn.text)
+            assertTrue(sign.codePointAt(0).toString(16), term.isIcon(drawn))
+        }
+        assertFalse(term.isIcon(term.drawn("a")))
+        assertFalse("nobody has it", term.isIcon(term.drawn("\uF8FE")))
     }
 
     @Test

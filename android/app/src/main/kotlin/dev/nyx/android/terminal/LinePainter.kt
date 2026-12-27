@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import dev.nyx.android.link.TermCursor
 import dev.nyx.android.link.TermRun
+import kotlin.math.roundToInt
 
 /** Draws lines of cells. It is made once for a font size and a palette. */
 class LinePainter(private val font: TermFont, private val palette: TermPalette) {
@@ -15,12 +16,26 @@ class LinePainter(private val font: TermFont, private val palette: TermPalette) 
 
     /** One line with its top edge at [y]. [selected] are the columns of it that are selected. */
     fun drawLine(canvas: Canvas, pieces: List<Piece>, y: Float, selected: IntRange?) {
-        for (piece in pieces) {
-            val color = piece.run.background() ?: continue
-            fillCells(canvas, piece.col, piece.end, y, color)
-        }
+        drawGrounds(canvas, pieces, y)
         if (selected != null) fillCells(canvas, selected.first, selected.last + 1, y, palette.selection)
         for (piece in pieces) drawPiece(canvas, piece, y, piece.run.textColor())
+    }
+
+    /** Neighbours of the same colour are one area. */
+    private fun drawGrounds(canvas: Canvas, pieces: List<Piece>, y: Float) {
+        var from = 0
+        var to = 0
+        var ground: Color? = null
+        for (piece in pieces) {
+            val color = piece.run.background()
+            if (color != ground || piece.col != to) {
+                ground?.let { fillCells(canvas, from, to, y, it) }
+                from = piece.col
+                ground = color
+            }
+            to = piece.end
+        }
+        ground?.let { fillCells(canvas, from, to, y, it) }
     }
 
     fun drawCursor(canvas: Canvas, cursor: TermCursor, pieces: List<Piece>, y: Float) {
@@ -53,7 +68,8 @@ class LinePainter(private val font: TermFont, private val palette: TermPalette) 
         } else if (piece.text.isNotBlank()) {
             if (piece.single) {
                 val drawn = font.drawn(piece.text)
-                drawFitted(canvas, drawn.text, piece.cells, x, y, font.paint(piece.run, color, drawn.face))
+                if (font.isIcon(drawn)) font.drawIcon(canvas, drawn.text, piece.cells, x, y, color)
+                else drawFitted(canvas, drawn.text, piece.cells, x, y, font.paint(piece.run, color, drawn.face))
             } else {
                 canvas.drawText(piece.text, x, y + font.baseline, font.paint(piece.run, color))
             }
@@ -80,9 +96,10 @@ class LinePainter(private val font: TermFont, private val palette: TermPalette) 
         canvas.drawRect(grid.x(piece.col), y, grid.x(piece.end), y + font.thin, fill)
     }
 
+    /** On whole pixels, where the [shapes] of the cells beside them begin. */
     private fun fillCells(canvas: Canvas, from: Int, to: Int, y: Float, color: Color) {
         fill.color = color.toArgb()
-        canvas.drawRect(grid.x(from), y, grid.x(to), y + grid.cellHeight, fill)
+        canvas.drawRect(grid.x(from).roundToInt().toFloat(), y, grid.x(to).roundToInt().toFloat(), y + grid.cellHeight, fill)
     }
 
     private fun TermRun.background(): Color? = if (inverse) palette.foreground(fg) else palette.fill(bg)

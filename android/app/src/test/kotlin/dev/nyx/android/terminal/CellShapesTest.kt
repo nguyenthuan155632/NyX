@@ -20,6 +20,20 @@ class CellShapesTest {
     }
 
     @Test
+    fun `all frames and blocks, and the ends of the parts of a prompt, are drawn`() {
+        val missing = (('\u2500'..'\u259F') + ('\uE0B0'..'\uE0BF')).filter { cellShape(it.toString()) == null }
+        assertEquals(emptyList<Char>(), missing)
+    }
+
+    @Test
+    fun `an arrow fills its cell to the edges`() {
+        val corners = listOf(CellShape.Corner(0f, 0f), CellShape.Corner(1f, 0.5f), CellShape.Corner(0f, 1f))
+        assertEquals(CellShape.Outline(listOf(corners), filled = true), cellShape("\uE0B0"))
+        assertEquals(CellShape.HalfDisc(right = false, filled = true), cellShape("\uE0B6"))
+        assertEquals(CellShape.Dashes(count = 3, weight = 2, upright = true), cellShape("┇"))
+    }
+
+    @Test
     fun `letters come from the font`() {
         assertNull(cellShape("a"))
         assertNull(cellShape("✓"))

@@ -125,6 +125,8 @@ A pane that keeps the size it has on the Mac can be wider than the phone. `TextW
 - `Readable` is the size of the settings, and `Fit` as small as all columns need, but never below 7 sp. Upright a pane
   starts with the first, sideways with the second. `WidthButton`, or two taps with two fingers, goes between them.
 - A pinch gives the pane a size of its own. What was chosen is remembered for each pane.
+- Frames, blocks and the ends of the coloured parts of a prompt are drawn to fill their cells, not taken from a font. Icons
+  come from Symbols Nerd Font Mono and are fitted into their cells. A dot stands only for what nothing can draw.
 - Where lines go on, that edge fades out, and a thin bar shows the place while they move. The view stays with the cursor
   until a finger moves it, and goes back to it with the next key.
 

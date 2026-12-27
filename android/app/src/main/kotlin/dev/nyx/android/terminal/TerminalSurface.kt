@@ -38,6 +38,7 @@ import dev.nyx.android.R
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.settings.TerminalFont
 import dev.nyx.android.settings.TerminalText
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 
@@ -122,16 +123,18 @@ fun TerminalSurface(
             val view = state.viewport ?: return@Canvas
             if (view.grid != font.grid) return@Canvas
             val selection = state.selection
-            translate(left = -view.pan) { drawIntoCanvas { canvas ->
+            // On whole pixels, so that colours and frames meet without a seam wherever the text has been moved to.
+            fun top(line: Long) = view.y(line).roundToInt().toFloat()
+            translate(left = -view.pan.roundToInt().toFloat()) { drawIntoCanvas { canvas ->
                 for (number in view.visible) {
                     val pieces = state.pieces(number)
                     val selected = selection?.columns(number, pieces.usedCells())
-                    painter.drawLine(canvas.nativeCanvas, pieces, view.y(number), selected)
+                    painter.drawLine(canvas.nativeCanvas, pieces, top(number), selected)
                 }
                 val cursor = state.screen?.cursor ?: return@drawIntoCanvas
                 if (showCursor && cursor.visible && lit) {
                     val line = view.top + cursor.row
-                    painter.drawCursor(canvas.nativeCanvas, cursor, state.pieces(line), view.y(line))
+                    painter.drawCursor(canvas.nativeCanvas, cursor, state.pieces(line), top(line))
                 }
             } }
             drawEdges(view.pan, state.beyond, palette.background)

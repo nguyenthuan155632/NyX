@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.IntSize
 import dev.nyx.android.link.TermLine
 import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TerminalSession
+import kotlin.math.ceil
 import kotlinx.coroutines.flow.filterNotNull
 
 /** What the surface of one pane shows: its screen, how far it is scrolled, and what is selected. */
@@ -134,7 +135,13 @@ class TerminalState(private val session: TerminalSession?, screen: TermScreen? =
         val left = cursor.col * grid.cellWidth
         // What stands at the very edge fades out there, so a few columns after the cursor come along.
         val right = left + (1 + AFTER_CURSOR) * grid.cellWidth + 2 * grid.sidePadding - size.width
-        if (cursor.visible) pan = pan.coerceIn(right.coerceAtMost(left), left).coerceIn(0f, maxPan())
+        if (!cursor.visible) return
+        // Back from the end of a long line, all that fits before the cursor comes into view again, and not only the
+        // cursor at the very edge with half a letter beside it.
+        if (pan < right || pan > left - AFTER_CURSOR * grid.cellWidth) {
+            pan = (ceil(right / grid.cellWidth - 0.01f) * grid.cellWidth).coerceAtMost(left)
+        }
+        pan = pan.coerceIn(0f, maxPan())
     }
 
     fun line(number: Long): TermLine? {

@@ -5,9 +5,15 @@ data class Drawn(val text: String, val face: Int)
 
 /**
  * Finds a font for every character, so that no cell shows an empty box. [has] says whether a face, of [faces] in
- * the order they are to be tried, can draw a text. [signs] is the face with the most signs.
+ * the order they are to be tried, can draw a text. [signs] is the face with the most signs, and [icons] the one with
+ * the icons that programs draw with code points for private use. No other font agrees on what those are.
  */
-class Fallback(private val faces: Int, private val signs: Int = 0, private val has: (face: Int, text: String) -> Boolean) {
+class Fallback(
+    private val faces: Int,
+    private val signs: Int = 0,
+    private val icons: Int? = null,
+    private val has: (face: Int, text: String) -> Boolean,
+) {
     private val known = HashMap<String, Drawn>()
 
     fun of(text: String): Drawn = known.getOrPut(text) { find(text) }
@@ -15,6 +21,7 @@ class Fallback(private val faces: Int, private val signs: Int = 0, private val h
     private fun find(text: String): Drawn {
         // How a symbol is to look, as a letter or as a picture, is not a sign of its own.
         val plain = text.filterNot { it == '\uFE0E' || it == '\uFE0F' }
+        if (icons != null && plain.isPrivate() && has(icons, plain)) return Drawn(plain, icons)
         val sign = plain.singleOrNull()
         val alike = sign?.let(Alike::get)
         // Of the keys of a player a phone has only coloured pictures, which do not belong between letters.
@@ -28,6 +35,11 @@ class Fallback(private val faces: Int, private val signs: Int = 0, private val h
 
     private fun drawAlike(text: String): Drawn? =
         (listOf(signs) + (0 until faces)).firstOrNull { has(it, text) }?.let { Drawn(text, it) }
+
+    private fun String.isPrivate(): Boolean {
+        val point = if (isEmpty()) return false else codePointAt(0)
+        return point in 0xE000..0xF8FF || point >= 0xF0000
+    }
 
     companion object {
         /** Stands for a character that no font has. */

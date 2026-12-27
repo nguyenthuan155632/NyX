@@ -105,6 +105,42 @@ object SampleTerminal {
         TermLine(listOf(TermRun("true colour", fg = TermColor.Rgb(0xE07A5F), bg = TermColor.Rgb(0x203040)))),
     )
 
+    /** Prompts of coloured parts with ends of their own, icons, and all kinds of frames. Not in the designs. */
+    val prompts: List<TermLine> = run {
+        val blue = TermColor.Rgb(0x3465A4)
+        val green = TermColor.Rgb(0x4E9A06)
+        val grey = TermColor.Rgb(0x555753)
+        val light = TermColor.Rgb(0xEEEEEC)
+        fun part(text: String, color: TermColor) = TermRun(text, light, color, bold = true)
+        fun end(sign: String, color: TermColor, next: TermColor = TermColor.Default) = TermRun(sign, color, next)
+        listOf(
+            TermLine(
+                listOf(
+                    part(" NyX ", grey), end("\uE0B0", grey, blue), part(" …/nyx ", blue), end("\uE0B0", blue, green),
+                    part(" \uE0A0 main ", green), end("\uE0B0", green),
+                ),
+            ),
+            term("❯ git status"),
+            TermLine(
+                listOf(
+                    end("\uE0B6", grey), part("NyX", grey), end("\uE0B4", grey), TermRun(" "),
+                    end("\uE0B6", blue), part("\uF07B …/nyx", blue), end("\uE0B4", blue), TermRun(" "),
+                    end("\uE0B2", green), part(" \uF418 main ", green), end("\uE0B0", green),
+                ),
+            ),
+            TermLine(
+                listOf(
+                    end("\uE0BA", grey), part(" a ", grey), end("\uE0BC", grey), end("\uE0BE", blue), part(" b ", blue),
+                    end("\uE0B8", blue), TermRun(" one \uE0B1 two \uE0B3 three \uE0B5 four \uE0B7 \uE0B9 \uE0BB"),
+                ),
+            ),
+            TermLine(listOf(TermRun("\uF015 home \uF120 shell \uE7A8 rust \uE62B vim \uDB80\uDE4B files \uF0E7 \uF00C \uF00D"))),
+            term("┌┄┄┬──┐ ╒══╤══╕ ┏━━┯━━┓ ╱╲╳ ░▒▓█"),
+            term("┆  │  ╎ │  │  │ ┃  │  ┃ ╲╱╳ ▖▗▘▝"),
+            term("└╌╌┴┈┈┘ ╘══╧══╛ ┗━━┷━━┛ ╼━╾ ▁▂▃▄▅▆▇█"),
+        )
+    }
+
     /** The end of an agent's screen on a wide pane of the Mac, with signs that few fonts have. */
     fun wide(cols: Int = 180): TermScreen {
         val rule = "─".repeat(cols)

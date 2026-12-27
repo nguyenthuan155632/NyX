@@ -47,6 +47,19 @@ class SidewaysTest {
     }
 
     @Test
+    fun `after a long line the start of the next is in view, not half a letter of it`() {
+        val terminal = terminal(cursor = 99)
+        terminal.show(sample.copy(cursor = TermCursor(row = 0, col = 2)))
+        assertEquals(0f, terminal.pan)
+        terminal.show(sample.copy(cursor = TermCursor(row = 0, col = 99)))
+        terminal.show(sample.copy(cursor = TermCursor(row = 0, col = 45)))
+        assertEquals("as much before the cursor as fits", 120f, terminal.pan)
+        terminal.grid = Grid(7.3f, 20f, 10f, 10f)
+        terminal.toBottom()
+        assertEquals("a whole number of columns", 0f, (terminal.pan / 7.3f + 0.001f) % 1f, 0.01f)
+    }
+
+    @Test
     fun `the cursor comes into view again when the text or the keyboard changes the room`() {
         val terminal = terminal(cursor = 60)
         assertEquals("with four columns after it", 270f, terminal.pan)

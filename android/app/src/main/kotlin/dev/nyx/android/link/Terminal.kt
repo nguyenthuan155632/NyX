@@ -2,7 +2,6 @@ package dev.nyx.android.link
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 
 /** What a pane shows. The colours are resolved by the app, which has its own set for each theme. */
 @Serializable
@@ -24,16 +23,7 @@ data class TermScreen(
 
 /** [wrapped] means the line goes on in the next one, without a line break between them. */
 @Serializable
-data class TermLine(val runs: List<TermRun> = emptyList(), val wrapped: Boolean = false) {
-    /** Made once: what is known of a line is looked up by the line, for each in view and in every frame. */
-    @Transient
-    private var hash = 0
-
-    override fun hashCode(): Int {
-        if (hash == 0) hash = 31 * runs.hashCode() + wrapped.hashCode()
-        return hash
-    }
-}
+data class TermLine(val runs: List<TermRun> = emptyList(), val wrapped: Boolean = false)
 
 /** Neighbouring cells that look the same. Each character of a [wide] run takes two cells. */
 @Serializable

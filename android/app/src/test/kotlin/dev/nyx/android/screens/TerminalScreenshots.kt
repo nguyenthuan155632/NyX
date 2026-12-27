@@ -189,6 +189,12 @@ class TerminalScreenshots(private val theme: String) {
     fun styles() = frame("terminal-styles", screen = SampleTerminal.screen(SampleTerminal.styles), settings = Chosen(terminal = TerminalText(14f, TerminalColours.FollowTheme)))
 
     @Test
+    fun prompts() = frame("terminal-prompts", screen = SampleTerminal.screen(SampleTerminal.prompts, "❯ "), settings = likeTheApp)
+
+    @Test
+    fun promptsLarge() = frame("terminal-prompts-large", screen = SampleTerminal.screen(SampleTerminal.prompts, "❯ "), settings = Chosen(terminal = TerminalText(17f, TerminalColours.FollowTheme)))
+
+    @Test
     fun agent() = frame("terminal-agent", screen = SampleTerminal.screen(SampleTerminal.agentPane, null), settings = likeTheApp, pane = 11)
 
     @Test
