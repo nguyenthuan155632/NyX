@@ -1,13 +1,13 @@
 //! The request of `nyx agent`, which the hooks of Claude Code and Codex run:
 //! what the agent in a pane did, and whether the person has answered what it
-//! asks. What it says is checked here, as it comes: anything can write to the
+//! asks. The status line of Codex sends one too, with the session it shows. What it says is checked here, as it comes: anything can write to the
 //! socket. `docs/agents.md` has the whole of it.
 
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-use nyx_agents::{Agent, HookEvent, Kind, hook};
-use serde_json::Value;
+use nyx_agents::{Agent, HookEvent, Kind, Shown, hook};
+use serde_json::{Value, json};
 
 use super::{MAX_PANE_REF, MAX_REQUEST, parse_pane_ref};
 use crate::pilot::kinds::{AgentKind, ancestors, kind_of_process};
@@ -23,15 +23,20 @@ pub enum Body {
     Event(Box<HookEvent>),
     /// Has the question with this id an answer?
     Result(String),
+    /// Its status line shows this session.
+    Shown(Shown),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ask {
-    /// The app and the pane it is for, as `NYX_PANE` of the sender says. That
-    /// only finds the way: anybody can say it.
+    /// The app and the pane it is for, as `NYX_PANE` of the sender says, or of
+    /// the Codex it is of. That only finds the way: anybody can say it.
     pub pid: u32,
     pub pane: u64,
     pub agent: Agent,
+    /// The Codex in the terminal that shows the session, where the sender was
+    /// started by another one: the server in the background.
+    pub shows: Option<i32>,
     pub body: Body,
     pub from: From,
 }
@@ -41,8 +46,14 @@ pub struct Ask {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct From {
     /// The sender, what started it, and so on, each with the agent it is.
-    pub line: Vec<(i32, Option<(AgentKind, Process)>)>,
+    pub line: Line,
+    /// The same of the Codex that shows the session, when the sender was started
+    /// by a Codex without a terminal. Empty for every other sender, which can only
+    /// speak for the pane it runs in.
+    pub shows: Line,
 }
+
+type Line = Vec<(i32, Option<(AgentKind, Process)>)>;
 
 /// The agent a hook was run by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,25 +83,37 @@ impl Process {
 }
 
 impl From {
-    pub(super) fn of(stream: &UnixStream) -> Self {
-        let line = super::pilot::sender(stream).into_iter().flat_map(ancestors);
-        Self { line: line.map(|pid| (pid, kind_of_process(pid).and_then(|kind| Some((kind, Process::of(pid)?))))).collect() }
+    pub(super) fn of(stream: &UnixStream, shows: Option<i32>) -> Self {
+        let line = line(super::pilot::sender(stream));
+        let agent = line.iter().find_map(|(_, agent)| *agent);
+        let served = agent.is_some_and(|(kind, process)| kind == AgentKind::Codex && nyx_pty::process_terminal(process.pid).is_none());
+        Self { line, shows: self::line(shows.filter(|_| served)) }
     }
 
     /// Which agent of the pane whose shell is `shell` sent it. `None` when it
-    /// was not started there.
+    /// was not started there, and is not for a Codex there either.
     pub fn runs(&self, shell: u32) -> Option<Runs> {
-        let end = self.line.iter().position(|(pid, _)| u32::try_from(*pid) == Ok(shell))?;
-        // The shell can be the agent itself, where the pane was started with it.
-        let line = &self.line[..=end];
-        let Some(first) = line.iter().position(|(_, agent)| agent.is_some()) else {
-            return Some(Runs::Agent(None));
-        };
-        // One right above it only starts it: the script of a package does.
-        let above = line[first..].iter().skip_while(|(_, agent)| agent.is_some());
-        let nested = above.into_iter().any(|(_, agent)| agent.is_some());
-        Some(if nested { Runs::Nested } else { Runs::Agent(line[first].1.map(|(_, process)| process)) })
+        let codex = || runs(&self.shows, shell).filter(|runs| matches!(runs, Runs::Agent(Some(_))) && matches!(self.shows[0].1, Some((AgentKind::Codex, _))));
+        codex().or_else(|| runs(&self.line, shell))
     }
+}
+
+fn line(pid: Option<i32>) -> Line {
+    let line = pid.into_iter().flat_map(ancestors);
+    line.map(|pid| (pid, kind_of_process(pid).and_then(|kind| Some((kind, Process::of(pid)?))))).collect()
+}
+
+fn runs(line: &[(i32, Option<(AgentKind, Process)>)], shell: u32) -> Option<Runs> {
+    let end = line.iter().position(|(pid, _)| u32::try_from(*pid) == Ok(shell))?;
+    // The shell can be the agent itself, where the pane was started with it.
+    let line = &line[..=end];
+    let Some(first) = line.iter().position(|(_, agent)| agent.is_some()) else {
+        return Some(Runs::Agent(None));
+    };
+    // One right above it only starts it: the script of a package does.
+    let above = line[first..].iter().skip_while(|(_, agent)| agent.is_some());
+    let nested = above.into_iter().any(|(_, agent)| agent.is_some());
+    Some(if nested { Runs::Nested } else { Runs::Agent(line[first].1.map(|(_, process)| process)) })
 }
 
 impl Ask {
@@ -99,6 +122,7 @@ impl Ask {
         match &self.body {
             Body::Event(event) => event.agent == Agent::Claude && matches!(event.kind, Kind::PermissionAsked { .. }),
             Body::Result(_) => true,
+            Body::Shown(_) => false,
         }
     }
 }
@@ -150,18 +174,38 @@ pub(crate) fn small(path: &std::path::Path) -> Option<String> {
 }
 
 /// The request that hands `input`, what a hook of `agent` was given, to the
-/// pane (a `NYX_PANE` value). `None` when it is no such input, or too long also
-/// without what is not needed.
-pub fn encode(pane: &str, agent: Agent, input: &str, sent: Duration) -> Option<Vec<u8>> {
+/// pane (a `NYX_PANE` value). `shows` is the process of the Codex there, see
+/// [`Ask::shows`]. `None` when it is no such input, or too long also without what
+/// is not needed.
+pub fn encode(pane: &str, agent: Agent, shows: Option<i32>, input: &str, sent: Duration) -> Option<Vec<u8>> {
     parse_pane_ref(pane)?;
     let body = hook::slim(input, small).ok()?;
-    let request = format!("{HEADER}{pane} {} sent={}\n{body}", agent.program(), sent.as_millis()).into_bytes();
+    let shows = shows.map(|pid| format!(" shows={pid}")).unwrap_or_default();
+    let request = format!("{HEADER}{pane} {}{shows} sent={}\n{body}", agent.program(), sent.as_millis()).into_bytes();
     (request.len() <= MAX_REQUEST).then_some(request)
 }
 
 /// The request that asks what became of question `id`.
 pub fn encode_result(pane: &str, agent: Agent, id: &str) -> Vec<u8> {
-    format!("{HEADER}{pane} {}\n{}", agent.program(), serde_json::json!({ "result": id })).into_bytes()
+    format!("{HEADER}{pane} {}\n{}", agent.program(), json!({ "result": id })).into_bytes()
+}
+
+/// The request that says which session the Codex of process `pid` in `pane` shows.
+pub fn encode_shown(pane: &str, pid: i32, shown: &Shown) -> Option<Vec<u8>> {
+    parse_pane_ref(pane)?;
+    let body = json!({ "shown": { "session": shown.session_id, "transcript": shown.transcript_path, "cwd": shown.cwd, "works": shown.works } });
+    Some(format!("{HEADER}{pane} {} shows={pid}\n{body}", Agent::Codex.program()).into_bytes())
+}
+
+fn shown(body: &Value) -> Option<Shown> {
+    let shown = body.get("shown")?;
+    let text = |key: &str| shown.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
+    Some(Shown {
+        session_id: text("session").filter(|id| is_id(id))?.into(),
+        transcript_path: text("transcript").map(Into::into),
+        cwd: text("cwd").map(Into::into),
+        works: shown.get("works").and_then(Value::as_bool),
+    })
 }
 
 /// Such a request, header included. Who sent it is not in it.
@@ -172,16 +216,23 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Ask, String> {
     let pane = words.next().filter(|pane| pane.len() <= MAX_PANE_REF);
     let (pid, pane) = pane.and_then(parse_pane_ref).ok_or("bad pane")?;
     let agent = words.next().and_then(Agent::from_program).ok_or("no such agent")?;
-    // When it was sent changes nothing: it happened, however late it is heard.
-    if words.any(|word| !word.strip_prefix("sent=").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))) {
-        return Err("bad request line".into());
+    let mut shows = None;
+    for word in words {
+        let (name, number) = word.split_once('=').filter(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).ok_or("bad request line")?;
+        match name {
+            // When it was sent changes nothing: it happened, however late it is heard.
+            "sent" => {}
+            "shows" if agent == Agent::Codex => shows = Some(number.parse().map_err(|_| "bad process")?),
+            _ => return Err("bad request line".into()),
+        }
     }
     let body: Value = serde_json::from_slice(&bytes[newline + 1..]).map_err(|_| "the body is not JSON")?;
     let body = match body.get("result").and_then(Value::as_str) {
         Some(id) if body.get("hook_event_name").is_none() => Body::Result(Some(id).filter(|id| is_id(id)).ok_or("bad id")?.into()),
+        None if body.get("shown").is_some() => Body::Shown(shown(&body).filter(|_| agent == Agent::Codex).ok_or("bad session")?),
         _ => Body::Event(Box::new(hook::of_value(agent, &body).map_err(|why| why.to_string())?)),
     };
-    Ok(Ask { pid, pane, agent, body, from: From::default() })
+    Ok(Ask { pid, pane, agent, shows, body, from: From::default() })
 }
 
 #[cfg(test)]
@@ -200,7 +251,7 @@ mod tests {
 
     #[test]
     fn what_a_hook_was_given_arrives() {
-        let bytes = encode("12:3", Agent::Claude, ASKS, Duration::from_millis(77)).unwrap();
+        let bytes = encode("12:3", Agent::Claude, None, ASKS, Duration::from_millis(77)).unwrap();
         assert!(bytes.starts_with(b"nyx 1 agent 12:3 claude sent=77\n{"));
         let ask = decoded(&bytes);
         assert_eq!((ask.pid, ask.pane, ask.agent), (12, 3, Agent::Claude));
@@ -208,7 +259,7 @@ mod tests {
         let Body::Event(event) = ask.body else { panic!("no event") };
         assert_eq!(*event, hook::parse(Agent::Claude, ASKS).unwrap());
         // Codex shows its question once the hook is over, so nobody waits.
-        assert!(!decoded(&encode("12:3", Agent::Codex, ASKS, Duration::ZERO).unwrap()).waits());
+        assert!(!decoded(&encode("12:3", Agent::Codex, None, ASKS, Duration::ZERO).unwrap()).waits());
 
         let ask = decoded(&encode_result("12:3", Agent::Claude, "toolu_01ABC"));
         assert!(ask.waits());
@@ -218,10 +269,10 @@ mod tests {
     #[test]
     fn what_is_no_event_or_too_long_is_not_sent() {
         let with = |field: &str, text: &str| serde_json::json!({ "hook_event_name": "Stop", field: text }).to_string();
-        assert_eq!(encode("12:3", Agent::Claude, "nonsense", Duration::ZERO), None);
-        assert_eq!(encode("junk", Agent::Claude, ASKS, Duration::ZERO), None);
-        assert_eq!(encode("12:3", Agent::Claude, &with("last_assistant_message", &"x".repeat(MAX_REQUEST)), Duration::ZERO), None);
-        assert!(encode("12:3", Agent::Claude, &with("tool_response", &"x".repeat(MAX_REQUEST)), Duration::ZERO).is_some(), "what a tool gave back is left out");
+        assert_eq!(encode("12:3", Agent::Claude, None, "nonsense", Duration::ZERO), None);
+        assert_eq!(encode("junk", Agent::Claude, None, ASKS, Duration::ZERO), None);
+        assert_eq!(encode("12:3", Agent::Claude, None, &with("last_assistant_message", &"x".repeat(MAX_REQUEST)), Duration::ZERO), None);
+        assert!(encode("12:3", Agent::Claude, None, &with("tool_response", &"x".repeat(MAX_REQUEST)), Duration::ZERO).is_some(), "what a tool gave back is left out");
     }
 
     #[test]
@@ -234,6 +285,11 @@ mod tests {
             "nyx 1 agent 1:2 gemini\n{\"hook_event_name\":\"Stop\"}",
             "nyx 1 agent 1:2 claude sent=x\n{\"hook_event_name\":\"Stop\"}",
             "nyx 1 agent 1:2 claude later\n{\"hook_event_name\":\"Stop\"}",
+            "nyx 1 agent 1:2 claude shows=7\n{\"hook_event_name\":\"Stop\"}",
+            "nyx 1 agent 1:2 codex shows=\n{\"hook_event_name\":\"Stop\"}",
+            "nyx 1 agent 1:2 codex shows=99999999999\n{\"hook_event_name\":\"Stop\"}",
+            "nyx 1 agent 1:2 codex\n{\"shown\":{}}",
+            "nyx 1 agent 1:2 claude\n{\"shown\":{\"session\":\"s\"}}",
             "nyx 1 agent 1:2 claude\n",
             "nyx 1 agent 1:2 claude\n[]",
             "nyx 1 agent 1:2 claude\n{}",
@@ -258,7 +314,7 @@ mod tests {
     #[test]
     fn the_system_says_who_sent_it() {
         let (here, _there) = UnixStream::pair().unwrap();
-        let from = From::of(&here);
+        let from = From::of(&here, None);
         let own = std::process::id();
         assert_eq!(from.line.first().map(|(pid, _)| *pid as u32), Some(own));
         assert!(from.line.len() > 1, "and what started that");
@@ -270,7 +326,7 @@ mod tests {
     #[test]
     fn an_agent_that_an_agent_runs_is_not_the_one_of_the_pane() {
         let agent = |pid, kind| (pid, Some((kind, Process { pid, started: (1, 0) })));
-        let runs = |line: &[_], shell| From { line: line.to_vec() }.runs(shell);
+        let runs = |line: &[_], shell| From { line: line.to_vec(), shows: Vec::new() }.runs(shell);
         let (claude, codex) = (AgentKind::Claude, AgentKind::Codex);
         let is = |pid| Some(Runs::Agent(Some(Process { pid, started: (1, 0) })));
         // The hook, a shell for it, the agent, the shell of the pane, NyX.
@@ -283,5 +339,35 @@ mod tests {
         // The pane has no shell of its own.
         assert_eq!(runs(&[(9, None), agent(5, claude), (2, None)], 5), is(5));
         assert_eq!(runs(&[(9, None), (5, None)], 4), None);
+    }
+
+    #[test]
+    fn what_the_status_line_of_codex_shows_arrives() {
+        for shown in [
+            Shown { session_id: "s".into(), transcript_path: Some("/t/s.jsonl".into()), cwd: Some("/w".into()), works: Some(true) },
+            Shown { session_id: "s".into(), ..Shown::default() },
+        ] {
+            let ask = decoded(&encode_shown("12:3", 77, &shown).unwrap());
+            assert!(!ask.waits());
+            assert_eq!((ask.pid, ask.pane, ask.shows, ask.body), (12, 3, Some(77), Body::Shown(shown)));
+        }
+        assert_eq!(decoded(&encode("12:3", Agent::Codex, Some(77), ASKS, Duration::ZERO).unwrap()).shows, Some(77));
+    }
+
+    #[test]
+    fn the_server_of_codex_speaks_for_the_codex_in_the_pane() {
+        let codex = |pid| (pid, Some((AgentKind::Codex, Process { pid, started: (1, 0) })));
+        let claude = |pid| (pid, Some((AgentKind::Claude, Process { pid, started: (1, 0) })));
+        let is = |pid| Some(Runs::Agent(Some(Process { pid, started: (1, 0) })));
+        // The hook, and the server that ran it. The pane has the shell 5.
+        let from = |shows: &[_]| From { line: vec![(9, None), codex(8)], shows: shows.to_vec() }.runs(5);
+        assert_eq!(from(&[codex(7), (5, None), (2, None)]), is(7));
+        assert_eq!(from(&[codex(7), codex(6), (5, None)]), is(7), "through the script of the package");
+        assert_eq!(from(&[codex(7), (4, None)]), None, "it is in another pane");
+        assert_eq!(from(&[codex(7), (6, None), claude(3), (5, None)]), None, "another agent runs it");
+        assert_eq!((from(&[(7, None), (5, None)]), from(&[claude(7), (5, None)]), from(&[])), (None, None, None), "it is no Codex");
+        // Nobody else can: this is a program without a Codex above it.
+        let (here, _there) = UnixStream::pair().unwrap();
+        assert_eq!(From::of(&here, Some(std::process::id() as i32)).shows, []);
     }
 }

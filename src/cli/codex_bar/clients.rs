@@ -7,7 +7,9 @@
 //! its terminal. While that leaves a doubt, no pane is named.
 //!
 //! There is one of these programs for each session, so they keep a file for each
-//! Codex that says which session has it.
+//! Codex that says which session has it. Beside it is one that says so only when
+//! it is certain: the hooks of a session go by that (`showing`), as what they tell
+//! must not get into another pane.
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -19,6 +21,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use nyx_pty as process;
 
+use crate::history::civil;
 use crate::instance;
 
 /// What the process of a Codex is called, in a terminal or in the background.
@@ -40,9 +43,32 @@ pub struct Client {
     started: (u64, u64),
     /// `NYX_PANE` and `NYX_SOCKET`; none in another terminal than NyX.
     pane: Option<(String, PathBuf)>,
+    /// The folder of Codex, when that is not the usual one.
+    home: Option<PathBuf>,
 }
 
 impl Client {
+    fn of(pid: libc::pid_t) -> Option<Self> {
+        let [pane, socket, home] = process::process_env(pid, ["NYX_PANE", "NYX_SOCKET", "CODEX_HOME"]).unwrap_or_default();
+        let pane = pane.as_deref().and_then(OsStr::to_str).map(String::from).zip(socket.map(PathBuf::from));
+        Some(Client { pid, started: process::process_started(pid)?, pane, home: home.filter(|home| !home.is_empty()).map(PathBuf::from) })
+    }
+
+    pub fn pid(&self) -> i32 {
+        self.pid
+    }
+
+    /// Its pane and the socket of the NyX that has it.
+    pub fn pane(&self) -> Option<(&str, &Path)> {
+        self.pane.as_ref().map(|(pane, socket)| (pane.as_str(), socket.as_path()))
+    }
+
+    /// The file that session `id` is written to. There is none before the first prompt.
+    pub fn rollout(&self, id: &str) -> Option<PathBuf> {
+        let home = self.home.clone().or_else(|| Some(dirs::home_dir()?.join(".codex")))?;
+        rollout(&home.join("sessions"), id)
+    }
+
     /// Sets the segment `key` of its pane; an empty text clears it.
     pub fn set(&self, key: &str, text: &str) {
         if let Some((pane, socket)) = &self.pane
@@ -59,6 +85,20 @@ impl Client {
     fn began(&self) -> Duration {
         Duration::new(self.started.0, self.started.1 as u32 * 1000)
     }
+}
+
+/// It is in the folder of the day the session was made, by the clock of the Mac:
+/// that is this day in UTC, or one beside it.
+fn rollout(sessions: &Path, id: &str) -> Option<PathBuf> {
+    const DAY: u64 = 24 * 60 * 60;
+    let day = i64::try_from(made(id)?.as_secs() / DAY).ok()?;
+    let end = format!("-{id}.jsonl");
+    [day, day + 1, day - 1].into_iter().find_map(|day| {
+        let (year, month, day) = civil(day);
+        let folder = sessions.join(format!("{year:04}/{month:02}/{day:02}"));
+        let names = fs::read_dir(folder).ok()?.flatten().filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()));
+        names.map(|entry| entry.path()).find(|path| path.file_name().and_then(OsStr::to_str).is_some_and(|name| name.starts_with("rollout-") && name.ends_with(&end)))
+    })
 }
 
 /// What is known of a Codex to choose one by.
@@ -134,39 +174,94 @@ fn typed<'a>(wanted: &Wanted, here: &[&'a Known]) -> Option<&'a Known> {
 
 /// Whether these are the arguments of a Codex that a person looks at.
 fn interactive(args: &[String]) -> bool {
-    const OTHERS: [&str; 8] = ["exec", "e", "review", "app-server", "exec-server", "mcp", "mcp-server", "login"];
-    !args.iter().skip(1).any(|arg| OTHERS.contains(&arg.as_str()))
+    const OTHERS: [&str; 4] = ["exec", "e", "review", "login"];
+    !serves(args) && !args.iter().skip(1).any(|arg| OTHERS.contains(&arg.as_str()))
+}
+
+/// Whether they are those of one that runs the sessions of others.
+fn serves(args: &[String]) -> bool {
+    const SERVERS: [&str; 4] = ["app-server", "exec-server", "mcp", "mcp-server"];
+    args.iter().skip(1).any(|arg| SERVERS.contains(&arg.as_str()))
+}
+
+/// The ending of a file that says which session a Codex has for certain.
+const SURE: &str = "sure";
+
+/// The session that `file` names, as long as the program that wrote it runs.
+fn said(file: &Path) -> Option<String> {
+    let text = fs::read_to_string(file).ok()?;
+    let (id, by) = text.trim().split_once(' ')?;
+    process::process_started(by.parse().ok()?).map(|_| id.to_string())
 }
 
 /// The files that say which session has which Codex.
 struct Claims(PathBuf);
 
 impl Claims {
+    fn usual() -> Self {
+        Claims(dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("nyx/codex-panes"))
+    }
+
     fn file(&self, client: &Client) -> PathBuf {
         self.0.join(format!("{}-{}", client.pid, client.started.0))
     }
 
     /// The session that has `client`, as long as the program that said so runs.
     fn holder(&self, client: &Client) -> Option<String> {
-        let text = fs::read_to_string(self.file(client)).ok()?;
-        let (id, by) = text.trim().split_once(' ')?;
-        process::process_started(by.parse().ok()?).map(|_| id.to_string())
+        said(&self.file(client))
     }
 
-    fn take(&self, id: &str, client: &Client) {
+    /// The file that is there while it is certain that the session has `client`. It
+    /// stays when the session is not asked for any more, until another one has it.
+    fn sure(&self, client: &Client) -> PathBuf {
+        self.file(client).with_extension(SURE)
+    }
+
+    fn take(&self, id: &str, client: &Client, sure: bool) {
         let file = self.file(client);
+        self.write(id, &file);
+        if sure {
+            self.write(id, &self.sure(client));
+        } else {
+            let _ = fs::remove_file(self.sure(client));
+        }
+    }
+
+    fn write(&self, id: &str, file: &Path) {
         let new = file.with_extension(std::process::id().to_string());
         let _ = fs::create_dir_all(&self.0);
         let written = fs::File::create(&new).and_then(|mut out| writeln!(out, "{id} {}", std::process::id()));
-        let _ = written.and_then(|()| fs::rename(&new, &file)).inspect_err(|_| {
+        let _ = written.and_then(|()| fs::rename(&new, file)).inspect_err(|_| {
             let _ = fs::remove_file(&new);
         });
     }
 
+    /// `id` is not on the screen, as far as is known.
     fn release(&self, id: &str, client: &Client) {
         if self.holder(client).is_some_and(|holder| holder == id) {
             let _ = fs::remove_file(self.file(client));
         }
+    }
+
+    /// `client` does not have `id`, or no longer runs.
+    fn give_up(&self, id: &str, client: &Client) {
+        self.release(id, client);
+        if said(&self.sure(client)).is_some_and(|sure| sure == id) {
+            let _ = fs::remove_file(self.sure(client));
+        }
+    }
+
+    /// The Codex that certainly has session `id`.
+    fn showing(&self, id: &str) -> Option<Client> {
+        fs::read_dir(&self.0).ok()?.flatten().map(|entry| entry.path()).filter(|path| path.extension() == Some(SURE.as_ref())).find_map(|path| {
+            said(&path).filter(|sure| sure == id)?;
+            let (pid, _) = path.file_stem()?.to_str()?.split_once('-')?;
+            let client = Client::of(pid.parse().ok()?)?;
+            // It is no later process with that number, and no other session came
+            // since: an older one of these programs says that only in its own file.
+            let still = self.sure(&client) == path && client.runs() && self.holder(&client).is_none_or(|holder| holder == id);
+            still.then_some(client)
+        })
     }
 
     /// Removes the files of what no longer runs, which nobody did when this
@@ -198,8 +293,7 @@ pub struct Finder {
 
 impl Default for Finder {
     fn default() -> Self {
-        let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir);
-        let claims = Claims(dir.join("nyx/codex-panes"));
+        let claims = Claims::usual();
         claims.sweep();
         Finder { claims, seen: BTreeMap::new() }
     }
@@ -220,7 +314,7 @@ impl Finder {
             // Another session is there now.
             Some(Some(holder)) if holder != id => seen.client = None,
             // It was given up while the session was not on the screen.
-            Some(None) => self.claims.take(id, seen.client.as_ref().unwrap()),
+            Some(None) => self.claims.take(id, seen.client.as_ref().unwrap(), seen.sure),
             _ => {}
         }
         let doubt = seen.client.is_some() && !seen.sure && started;
@@ -242,10 +336,15 @@ impl Finder {
         seen.sure = sure;
         let left = seen.client.replace(client.clone()).filter(|old| *old != client);
         if let Some(left) = &left {
-            self.claims.release(id, left);
+            self.claims.give_up(id, left);
         }
-        self.claims.take(id, &client);
+        self.claims.take(id, &client, sure);
         (left, Some(client))
+    }
+
+    /// Whether it is certain where session `id` is.
+    pub fn is_sure(&self, id: &str) -> bool {
+        self.seen.get(id).is_some_and(|seen| seen.sure && seen.client.is_some())
     }
 
     /// The sessions whose Codex has ended since. To be asked for now and then.
@@ -256,6 +355,7 @@ impl Finder {
             let Some(client) = &seen.client else { return !idle };
             if !client.runs() {
                 let _ = fs::remove_file(self.claims.file(client));
+                let _ = fs::remove_file(self.claims.sure(client));
                 ended.push((id.clone(), client.clone()));
                 return false;
             }
@@ -274,7 +374,7 @@ impl Finder {
         let seen = std::mem::take(&mut self.seen);
         let held = seen.into_iter().filter_map(|(id, seen)| Some((id, seen.client?)));
         let held = held.filter(|(id, client)| self.claims.holder(client).is_none_or(|holder| holder == *id));
-        held.inspect(|(id, client)| self.claims.release(id, client)).map(|(_, client)| client).collect()
+        held.inspect(|(id, client)| self.claims.give_up(id, client)).map(|(_, client)| client).collect()
     }
 }
 
@@ -286,14 +386,31 @@ fn since_1970(time: SystemTime) -> Duration {
 /// in the background is a child of the Codex that started it, so what is above
 /// the first Codex says nothing.
 fn parent(all: &[Known]) -> Option<Client> {
+    let pid = above()?;
+    all.iter().find(|known| known.client.pid == pid).map(|known| known.client.clone())
+}
+
+/// The first Codex above this program.
+fn above() -> Option<libc::pid_t> {
     let mut pid = std::process::id() as libc::pid_t;
     for _ in 0..8 {
         pid = process::process_parent(pid).filter(|pid| *pid > 1)?;
         if process::process_name(pid).as_deref() == Some(PROGRAM) {
-            return all.iter().find(|known| known.client.pid == pid).map(|known| known.client.clone());
+            return Some(pid);
         }
     }
     None
+}
+
+/// The Codex in a terminal that has session `id`, for a hook of that session: the
+/// one that runs the hook, or the one that certainly shows the session. `None` when
+/// nobody can tell.
+pub fn showing(id: &str) -> Option<Client> {
+    let runs = above().filter(|&pid| process::process_terminal(pid).is_some() && process::process_args(pid).is_some_and(|args| !serves(&args)));
+    match runs {
+        Some(pid) => Client::of(pid),
+        None => Claims::usual().showing(id),
+    }
 }
 
 impl Claims {
@@ -316,9 +433,7 @@ impl Claims {
             .into_iter()
             .filter_map(|(pid, terminal)| {
                 let args = process::process_args(pid).filter(|args| interactive(args))?;
-                let [pane, socket] = process::process_env(pid, ["NYX_PANE", "NYX_SOCKET"]).unwrap_or_default();
-                let pane = pane.as_deref().and_then(OsStr::to_str).map(String::from).zip(socket.map(PathBuf::from));
-                let client = Client { pid, started: process::process_started(pid)?, pane };
+                let client = Client::of(pid)?;
                 let taken = self.holder(&client).is_some_and(|holder| holder != id);
                 Some(Known { client, args, cwd: process::process_cwd(pid), typed: terminals.get(&terminal).copied().unwrap_or_default(), taken })
             })
@@ -340,7 +455,7 @@ mod tests {
     /// A Codex in `/work` that started at `began`, with `typed` in its terminal.
     fn known(pid: i32, began: f64, typed: f64) -> Known {
         let began = secs(began);
-        let client = Client { pid, started: (began.as_secs(), began.subsec_micros().into()), pane: Some((format!("7:{pid}"), "/s".into())) };
+        let client = Client { pid, started: (began.as_secs(), began.subsec_micros().into()), pane: Some((format!("7:{pid}"), "/s".into())), home: None };
         Known { client, args: vec!["codex".into()], cwd: Some("/work".into()), typed: secs(typed), taken: false }
     }
 
@@ -409,26 +524,104 @@ mod tests {
         assert!(!interactive(&args("codex app-server --listen unix://")) && !interactive(&args("codex -m x exec hello")));
     }
 
+    /// Files of its own for a test, and this process for a Codex.
+    fn claims(name: &str) -> (Claims, Client) {
+        let dir = std::env::temp_dir().join(format!("nyx-codex-panes-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        (Claims(dir), Client::of(std::process::id() as libc::pid_t).unwrap())
+    }
+
     #[test]
     fn a_codex_belongs_to_one_session() {
-        let dir = std::env::temp_dir().join(format!("nyx-codex-panes-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        let claims = Claims(dir.clone());
-        let pid = std::process::id() as libc::pid_t;
-        let client = Client { pid, started: process::process_started(pid).unwrap(), pane: None };
+        let (claims, client) = claims("one");
         assert_eq!(claims.holder(&client), None);
-        claims.take("a", &client);
+        claims.take("a", &client, true);
         assert_eq!(claims.holder(&client).as_deref(), Some("a"));
-        claims.take("b", &client);
-        claims.release("a", &client);
+        claims.take("b", &client, true);
+        claims.give_up("a", &client);
         assert_eq!(claims.holder(&client).as_deref(), Some("b"), "not a's to give up");
+        assert_eq!(claims.showing("b"), Some(client.clone()));
         claims.sweep();
-        claims.release("b", &client);
+        claims.give_up("b", &client);
         assert_eq!(claims.holder(&client), None);
         // One whose program was killed, of a Codex that has ended.
-        fs::write(dir.join("99999999-1"), "c 99999999\n").unwrap();
+        fs::write(claims.0.join("99999999-1"), "c 99999999\n").unwrap();
+        fs::write(claims.0.join("99999999-1.sure"), "c 99999999\n").unwrap();
         claims.sweep();
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
-        fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(fs::read_dir(&claims.0).unwrap().count(), 0);
+        fs::remove_dir_all(&claims.0).unwrap();
+    }
+
+    #[test]
+    fn a_hook_finds_only_the_codex_that_certainly_has_its_session() {
+        let (claims, client) = claims("sure");
+        assert_eq!(claims.showing("a"), None, "nothing is known yet");
+        claims.take("a", &client, false);
+        assert_eq!(claims.showing("a"), None, "it is only likely");
+        claims.take("a", &client, true);
+        assert_eq!((claims.showing("a"), claims.showing("b")), (Some(client.clone()), None));
+        // Something covers the status line, as a question may: it is there still.
+        claims.release("a", &client);
+        assert_eq!((claims.holder(&client), claims.showing("a")), (None, Some(client.clone())));
+        // Another session came to its screen, and said so in the way of an older version.
+        claims.write("b", &claims.file(&client));
+        assert_eq!((claims.showing("a"), claims.showing("b")), (None, None));
+        claims.take("b", &client, true);
+        assert_eq!((claims.showing("a"), claims.showing("b")), (None, Some(client.clone())));
+        // What is there is of an earlier process with this number.
+        let earlier = Client { started: (1, 0), ..client };
+        claims.give_up("b", &Client { started: client.started, ..earlier.clone() });
+        claims.take("b", &earlier, true);
+        assert_eq!(claims.showing("b"), None);
+        fs::remove_dir_all(&claims.0).unwrap();
+    }
+
+    #[test]
+    fn two_sessions_in_one_folder_each_have_their_own_codex() {
+        let (claims, one) = claims("two");
+        // Any other process that runs does for the second one.
+        let two = Client::of(process::process_parent(one.pid).unwrap()).unwrap();
+        claims.take("a", &one, true);
+        claims.take("b", &two, true);
+        assert_eq!((claims.showing("a"), claims.showing("b"), claims.showing("c")), (Some(one.clone()), Some(two.clone()), None));
+        // It turns out that `b` is in the first, as `/resume` was used there.
+        claims.give_up("b", &two);
+        claims.take("b", &one, true);
+        assert_eq!((claims.showing("a"), claims.showing("b")), (None, Some(one)));
+        fs::remove_dir_all(&claims.0).unwrap();
+    }
+
+    #[test]
+    fn the_file_of_a_session_is_found_by_the_day_it_was_made() {
+        let home = std::env::temp_dir().join(format!("nyx-codex-home-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        let client = Client { home: Some(home.clone()), ..known(1, 1.0, 1.0).client };
+        assert_eq!(client.rollout(ID), None);
+        // West of Greenwich it was the day before.
+        for day in ["1969/12/31", "1970/01/01", "1970/01/02"] {
+            let path = home.join(format!("sessions/{day}/rollout-1970-01-01T00-16-40-{ID}.jsonl"));
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path.with_file_name("rollout-1970-01-01T00-16-40-0000000f-4240-7000-8000-000000000002.jsonl"), "").unwrap();
+            assert_eq!(client.rollout(ID), None);
+            fs::write(&path, "").unwrap();
+            assert_eq!(client.rollout(ID), Some(path.clone()));
+            fs::remove_file(path).unwrap();
+        }
+        assert_eq!(client.rollout("x"), None);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn a_server_is_no_codex_of_a_terminal() {
+        let args = |line: &str| line.split(' ').map(String::from).collect::<Vec<_>>();
+        assert!(serves(&args("codex app-server --listen unix://")) && serves(&args("codex mcp-server")));
+        assert!(!serves(&args("codex")) && !serves(&args("codex exec hello")));
+    }
+
+    impl Client {
+        /// A stand-in for the tests of other modules.
+        pub fn stand_in(pane: Option<(&str, &Path)>) -> Self {
+            Client { pid: 77, started: (1, 0), pane: pane.map(|(pane, socket)| (pane.into(), socket.into())), home: None }
+        }
     }
 }

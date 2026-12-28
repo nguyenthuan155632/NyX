@@ -36,6 +36,8 @@ const SENT: usize = 16;
 pub struct Posted {
     pub agent: Agent,
     pub transcript: Option<PathBuf>,
+    /// It has no transcript because nothing was said yet: the conversation is empty.
+    pub new: bool,
     pub status: AgentStatus,
     pub ask: Option<AgentAsk>,
     /// What it runs with, but for what only its transcript says.
@@ -49,7 +51,7 @@ pub struct Posted {
 
 impl Posted {
     fn told(&self) -> (AgentStatus, Option<AgentAsk>) {
-        if self.kept || self.transcript.is_none() {
+        if self.kept || self.transcript.is_none() && !self.new {
             return (AgentStatus::Unavailable, self.ask.clone().filter(|_| !self.kept));
         }
         (self.status.clone(), self.ask.clone())

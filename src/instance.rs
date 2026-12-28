@@ -78,7 +78,10 @@
 //!   `{"result":"<id>"}`, which asks for the answer to a question. The body of
 //!   the answer is empty, `pending <id>`, `gone`, or `decision`, a newline and
 //!   what the hook has to print (see `agent`). As for `pilot`, the process that
-//!   sent it has to run in that pane.
+//!   sent it has to run in that pane. With `shows=<pid>` before `sent`, a process
+//!   that the server of Codex in the background started speaks for the Codex `pid`,
+//!   which has to run in that pane. So does its status line, with
+//!   `{"shown":{"session":"<id>",…}}`: which session is on the screen there.
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
 //! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.
@@ -587,6 +590,12 @@ pub struct Listener {
 }
 
 impl Listener {
+    /// One of a test, which is not that of NyX.
+    #[cfg(test)]
+    pub fn of(listener: UnixListener, path: PathBuf) -> Self {
+        Self { listener, server: Server { path } }
+    }
+
     pub fn path(&self) -> &Path {
         &self.server.path
     }
@@ -671,7 +680,7 @@ fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
         ask.from = pilot::sender(stream);
     }
     if let Request::Agent(ask) = &mut request {
-        ask.from = agent::From::of(stream);
+        ask.from = agent::From::of(stream, ask.shows);
     }
     Ok(request)
 }

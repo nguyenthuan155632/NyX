@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nyx_agents::answer::{self, Typed, codex_keys, is_current, is_pending};
 use nyx_agents::state::Ask;
-use nyx_agents::{Agent, AgentState, Decision, HookEvent, Info, Kind, Status};
+use nyx_agents::{Agent, AgentState, Decision, HookEvent, Info, Kind, Shown, Status};
 
 pub use sight::Sight;
 
@@ -77,6 +77,8 @@ pub struct Known {
     /// When it asked something last.
     asked: Option<Instant>,
     transcript: Option<(String, PathBuf)>,
+    /// The session that its status line showed while nothing of it was written.
+    unwritten: Option<String>,
     /// It said something, or something was seen that says how it is.
     heard: bool,
     /// Its program ended.
@@ -102,7 +104,7 @@ pub enum How {
 
 impl Known {
     fn new(agent: Agent, process: Option<Process>, now: u64) -> Self {
-        Self { state: AgentState::new(agent, now), process, waits: Vec::new(), decided: None, asked: None, transcript: None, heard: false, over: false }
+        Self { state: AgentState::new(agent, now), process, waits: Vec::new(), decided: None, asked: None, transcript: None, unwritten: None, heard: false, over: false }
     }
 
     /// Its process ended. When that is not known, the pane has to tell.
@@ -115,6 +117,13 @@ impl Known {
         let session = self.state.session.as_ref()?;
         let usual = || self.transcript.as_ref().filter(|(id, _)| *id == session.session_id).map(|(_, path)| path.clone());
         session.transcript_path.clone().or_else(usual)
+    }
+
+    /// Nothing was said yet: it has a session, waits for the first prompt, and
+    /// writes its transcript only from then on, as Codex does.
+    pub fn is_new(&self) -> bool {
+        let session = self.state.session.as_ref().map(|session| &session.session_id);
+        session.is_some() && session == self.unwritten.as_ref() && self.state.status == Status::Idle && self.transcript().is_none()
     }
 
     /// It did not end.
@@ -168,19 +177,41 @@ impl Agents {
         }
     }
 
-    /// Takes in what a hook in `pane` said. `phones` says whether one could
-    /// answer. What the hook is told, and whether anything is different now.
-    pub fn hear(&mut self, pane: u64, event: &HookEvent, process: Option<Process>, phones: bool, now: u64, at: Instant) -> (Told, bool) {
+    /// The agent in `pane` that `process` is, and whether it is a new one.
+    fn speaks(&mut self, pane: u64, agent: Agent, process: Option<Process>, now: u64) -> (&mut Known, bool) {
         // Another process is another agent. One that could not be told is the
         // one that is known.
-        let other = |known: &Known| known.over || known.state.agent != event.agent || process.is_some() && known.process.is_some() && known.process != process;
+        let other = |known: &Known| known.over || known.state.agent != agent || process.is_some() && known.process.is_some() && known.process != process;
         if self.panes.get(&pane).is_some_and(other) {
             self.panes.remove(&pane);
         }
         let new = !self.panes.contains_key(&pane);
-        let known = self.panes.entry(pane).or_insert_with(|| Known::new(event.agent, process, now));
+        let known = self.panes.entry(pane).or_insert_with(|| Known::new(agent, process, now));
         known.process = known.process.or(process);
         known.heard = true;
+        (known, new)
+    }
+
+    /// Takes in which session the status line of Codex shows in `pane`, where it is
+    /// `process`. Whether anything is different now.
+    pub fn shown(&mut self, pane: u64, shown: &Shown, process: Option<Process>, now: u64) -> bool {
+        if process.is_some_and(|process| !process.runs()) {
+            // It was sent just before that ended.
+            return false;
+        }
+        let (known, new) = self.speaks(pane, Agent::Codex, process, now);
+        let was_new = known.is_new();
+        known.unwritten = shown.transcript_path.is_none().then(|| shown.session_id.clone());
+        let changed = known.state.shown(shown, now).any();
+        known.waits.retain(|(id, _)| is_pending(&known.state, id));
+        changed || new || known.is_new() != was_new
+    }
+
+    /// Takes in what a hook in `pane` said. `phones` says whether one could
+    /// answer. What the hook is told, and whether anything is different now.
+    pub fn hear(&mut self, pane: u64, event: &HookEvent, process: Option<Process>, phones: bool, now: u64, at: Instant) -> (Told, bool) {
+        let kept = self.kept.contains(&pane);
+        let (known, new) = self.speaks(pane, event.agent, process, now);
         let had = known.state.asks().count();
         let changed = known.state.apply(event, now).any();
         known.waits.retain(|(id, _)| is_pending(&known.state, id));
@@ -189,7 +220,7 @@ impl Agents {
             && let Some(ask) = known.state.asks().last().filter(|_| known.state.asks().count() > had)
         {
             known.asked = Some(at);
-            if event.agent == Agent::Claude && !ask.needs_terminal && phones && !self.kept.contains(&pane) {
+            if event.agent == Agent::Claude && !ask.needs_terminal && phones && !kept {
                 known.waits.push((ask.id.clone(), at));
                 told = Told::Pending(ask.id.clone());
             }
@@ -367,5 +398,7 @@ impl Agents {
     }
 }
 
+#[cfg(test)]
+mod live;
 #[cfg(test)]
 pub(crate) mod tests;

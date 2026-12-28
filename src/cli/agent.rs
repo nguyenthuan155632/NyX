@@ -3,6 +3,12 @@
 //! from a phone it waits for the answer. It prints nothing but that, and ends
 //! well whatever happens: to an agent, a hook that fails or says something else
 //! can block what it does.
+//!
+//! The hooks of Codex run in a server that all its sessions share, and that was
+//! started from any pane, or from one of a NyX that is gone. So `NYX_PANE` says
+//! nothing there, and the pane is that of the Codex which shows the session, as its
+//! status line found it out (`codex_bar::clients`). What a hook tells before that is
+//! known is dropped: the status line tells the same of the session once it knows.
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -10,6 +16,7 @@ use std::time::{Duration, Instant};
 
 use nyx_agents::Agent;
 
+use super::codex_bar::clients::{Client, showing};
 use super::*;
 use crate::instance::agent::{Told, encode, encode_result};
 
@@ -30,7 +37,7 @@ word. Outside NyX it does nothing. It always exits with 0.
 /// Most that is read of what a hook is given.
 const MAX_INPUT: u64 = 4 * 1024 * 1024;
 /// How long the app may take to hear an event, and to answer one that is waited for.
-const HEARS: Duration = Duration::from_millis(1000);
+pub(super) const HEARS: Duration = Duration::from_millis(1000);
 const ANSWERS: Duration = Duration::from_secs(3);
 /// How often it is asked for the answer of the person.
 const EVERY: Duration = Duration::from_millis(300);
@@ -52,13 +59,15 @@ pub(super) fn parse(args: &[&OsString]) -> Result<Cli, String> {
 
 /// Always gives 0.
 pub fn run(agent: Agent, env: impl Fn(&str) -> Option<OsString>) -> i32 {
+    if agent == Agent::Codex {
+        tell_of_codex(&input(), showing);
+        return 0;
+    }
     // Without a pane there is nobody to tell: what the hook is given is not even read.
     if let (Some(pane), Some(socket)) = (env("NYX_PANE"), env("NYX_SOCKET"))
         && let Some(pane) = pane.to_str()
     {
-        let mut input = Vec::new();
-        let _ = std::io::stdin().take(MAX_INPUT).read_to_end(&mut input);
-        if let Some(json) = tell(agent, pane, Path::new(&socket), &String::from_utf8_lossy(&input)) {
+        if let Some(json) = tell(agent, pane, Path::new(&socket), &input()) {
             let mut out = std::io::stdout();
             let _ = writeln!(out, "{json}").and_then(|()| out.flush());
         }
@@ -66,10 +75,34 @@ pub fn run(agent: Agent, env: impl Fn(&str) -> Option<OsString>) -> i32 {
     0
 }
 
+/// What the hook was given.
+fn input() -> String {
+    let mut input = Vec::new();
+    let _ = std::io::stdin().take(MAX_INPUT).read_to_end(&mut input);
+    String::from_utf8_lossy(&input).into_owned()
+}
+
+/// Hands `input` of a hook of Codex to the pane that `showing` finds for its session,
+/// and to none when it finds none.
+fn tell_of_codex(input: &str, showing: impl FnOnce(&str) -> Option<Client>) {
+    let Ok(event) = nyx_agents::hook::parse(Agent::Codex, input) else { return };
+    // That comes a minute after Codex is gone, or while it shows another session. NyX
+    // sees by itself when it ends.
+    if event.session_id.is_empty() || matches!(event.kind, nyx_agents::Kind::SessionEnded { .. }) {
+        return;
+    }
+    let Some(client) = showing(&event.session_id) else { return };
+    if let Some((pane, socket)) = client.pane()
+        && let Some(request) = encode(pane, Agent::Codex, Some(client.pid()), input, instance::uptime())
+    {
+        exchange(socket, &request, HEARS);
+    }
+}
+
 /// Hands `input` over. What the hook has to print, once that is known.
 fn tell(agent: Agent, pane: &str, socket: &Path, input: &str) -> Option<String> {
     let began = Instant::now();
-    let request = encode(pane, agent, input, instance::uptime())?;
+    let request = encode(pane, agent, None, input, instance::uptime())?;
     let asks = agent == Agent::Claude && nyx_agents::hook::parse(agent, input).is_ok_and(|event| matches!(event.kind, nyx_agents::Kind::PermissionAsked { .. }));
     let mut told = Told::parse(&exchange(socket, &request, if asks { ANSWERS } else { HEARS })?);
     let mut missed = 0;
@@ -92,7 +125,7 @@ fn tell(agent: Agent, pane: &str, socket: &Path, input: &str) -> Option<String> 
 
 /// Sends `request` and reads the answer, within `limit`. `None` for an error too:
 /// nothing can be done about it here.
-fn exchange(socket: &Path, request: &[u8], limit: Duration) -> Option<String> {
+pub(super) fn exchange(socket: &Path, request: &[u8], limit: Duration) -> Option<String> {
     let until = Instant::now() + limit;
     let mut stream = UnixStream::connect(socket).ok()?;
     stream.set_write_timeout(Some(limit)).ok()?;
@@ -186,6 +219,39 @@ mod tests {
         assert_eq!(tell(Agent::Claude, "1:2", &socket, ASKS), None);
         assert!(began.elapsed() < Duration::from_secs(3), "after {TRIES} tries");
         asked.join().unwrap();
+    }
+
+    const CODEX_ASKS: &str = include_str!("../../crates/nyx-agents/tests/fixtures/hooks/codex/permission_request.json");
+
+    #[test]
+    fn a_hook_of_codex_goes_to_the_pane_that_shows_its_session() {
+        let (socket, asked) = app("codex", &["ok\n"]);
+        let mut session = String::new();
+        tell_of_codex(CODEX_ASKS, |id| {
+            session = id.into();
+            Some(Client::stand_in(Some(("41:7", &socket))))
+        });
+        let event = nyx_agents::hook::parse(Agent::Codex, CODEX_ASKS).unwrap();
+        assert!(!session.is_empty() && session == event.session_id);
+        assert!(asked.join().unwrap()[0].starts_with("nyx 1 agent 41:7 codex shows=77 sent="));
+    }
+
+    #[test]
+    fn a_hook_of_codex_that_belongs_to_no_pane_is_dropped() {
+        let socket = PathBuf::from(format!("/tmp/nyx-agent-{}-none.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket);
+        let listener = UnixListener::bind(&socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        // Nobody knows the session, whatever `NYX_PANE` is there; or it is in another terminal.
+        tell_of_codex(CODEX_ASKS, |_| None);
+        tell_of_codex(CODEX_ASKS, |_| Some(Client::stand_in(None)));
+        // The end is late, and what says no session is nobody's.
+        let ends = CODEX_ASKS.replace("PermissionRequest", "SessionEnd");
+        for input in [&*ends, r#"{"hook_event_name":"Stop"}"#, "nonsense"] {
+            tell_of_codex(input, |_| Some(Client::stand_in(Some(("41:7", &socket)))));
+        }
+        assert!(listener.accept().is_err(), "nothing was sent");
+        std::fs::remove_file(socket).unwrap();
     }
 
     #[test]

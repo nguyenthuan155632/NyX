@@ -83,3 +83,26 @@ fn codex_is_answered() {
     assert_eq!(answer("{").0.unwrap()["error"]["code"], -32700);
     assert_eq!(answer(r#"{"method":"notifications/initialized"}"#), (None, None));
 }
+
+#[test]
+fn nyx_is_told_that_it_works_only_when_that_changed() {
+    let client = Client::stand_in(None);
+    let told = |shown: &Shown, at| Told { client: client.clone(), shown: shown.clone(), at };
+    let shown = Shown { session_id: "s".into(), works: Some(false), ..Shown::default() };
+    assert_eq!(news(None, &shown), Some(shown.clone()));
+    assert_eq!(news(Some(&told(&shown, Instant::now())), &shown), None);
+    // Again after a while, but not whether it works: a hook knows that better.
+    let long_ago = Instant::now().checked_sub(AGAIN).unwrap();
+    assert_eq!(news(Some(&told(&shown, long_ago)), &shown), Some(Shown { works: None, ..shown.clone() }));
+    let works = Shown { works: Some(true), ..shown.clone() };
+    assert_eq!(news(Some(&told(&shown, Instant::now())), &works), Some(works));
+    let written = Shown { transcript_path: Some("/t".into()), ..shown.clone() };
+    assert_eq!(news(Some(&told(&shown, Instant::now())), &written), Some(Shown { works: None, ..written }));
+}
+
+#[test]
+fn whether_it_works() {
+    let works = |word: &str| works(&json!({"thread": {"agent": {"state": word}}}));
+    assert_eq!(["starting", "ready", "working", "thinking", "waiting", "new"].map(works), [None, Some(false), Some(true), Some(true), None, None]);
+    assert_eq!(super::works(&Value::Null), None);
+}

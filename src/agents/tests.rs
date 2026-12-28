@@ -256,6 +256,39 @@ fn what_a_program_writes_counts_once_an_agent_is_seen() {
     assert!(told::note(pane.agents.of(7).unwrap(), false).is_some());
 }
 
+fn shown(session: &str, transcript: Option<&str>, works: Option<bool>) -> Shown {
+    Shown { session_id: session.into(), transcript_path: transcript.map(Into::into), cwd: None, works }
+}
+
+#[test]
+fn codex_is_an_agent_from_the_moment_its_status_line_shows() {
+    let mut pane = Pane::new();
+    assert!(pane.agents.shown(7, &shown("s", None, Some(false)), Some(own()), 1_000));
+    let known = |pane: &Pane| {
+        let known = pane.agents.of(7).unwrap();
+        (known.is_told(), known.is_new(), known.transcript())
+    };
+    assert_eq!((known(&pane), pane.status()), ((true, true, None), &Status::Idle));
+    assert!(!pane.agents.shown(7, &shown("s", None, None), Some(own()), 2_000), "nothing new");
+    // Its first prompt was typed.
+    assert!(pane.agents.shown(7, &shown("s", Some("/t/s.jsonl"), Some(true)), Some(own()), 3_000));
+    assert_eq!((known(&pane), pane.status()), ((true, false, Some("/t/s.jsonl".into())), &Status::Working { activity: None }));
+    // `/new`: that has nothing yet, again.
+    assert!(pane.agents.shown(7, &shown("t", None, Some(false)), Some(own()), 4_000));
+    assert_eq!((known(&pane), pane.status()), ((true, true, None), &Status::Idle));
+    // What was sent before it ended does not bring it back.
+    let mut pane = Pane::new();
+    assert!(!pane.agents.shown(7, &shown("s", None, None), Some(gone()), 1_000));
+    assert!(pane.agents.of(7).is_none());
+}
+
+#[test]
+fn a_codex_that_works_and_has_no_transcript_is_not_told_as_new() {
+    let mut pane = Pane::new();
+    pane.agents.shown(7, &shown("s", None, Some(true)), Some(own()), 1_000);
+    assert!(!pane.agents.of(7).unwrap().is_new(), "it cannot be read, and that is said");
+}
+
 #[test]
 fn a_status_line_says_what_the_hooks_do_not() {
     let mut agents = Agents::default();

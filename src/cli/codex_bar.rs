@@ -11,8 +11,13 @@
 //! background that was started long ago from another pane. The pane is therefore
 //! that of the Codex which shows the session, see `clients`, and not one that
 //! the environment of this program names.
+//!
+//! When that is certain it also tells NyX which session the agent in the pane has,
+//! where it is written, and whether it works: this program knows that from the
+//! moment Codex is open, its hooks only from the first prompt on. The hooks go by
+//! what is found out here (`showing`), as they run in the same server.
 
-mod clients;
+pub(super) mod clients;
 mod footer;
 
 use std::collections::BTreeMap;
@@ -20,9 +25,12 @@ use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use nyx_agents::Shown;
 use serde_json::{Value, json};
 
-use clients::Finder;
+use super::agent::HEARS;
+use crate::instance;
+use clients::{Client, Finder};
 
 pub const COMMAND: &str = "codex-statusline";
 pub const USAGE: &str = "usage: nyx codex-statusline, which Codex runs (see nyx setup codex)";
@@ -119,6 +127,15 @@ fn answer(line: &str) -> (Option<Value>, Option<Value>) {
 struct Bar {
     finder: Finder,
     sent: BTreeMap<String, (String, Instant)>,
+    told: BTreeMap<String, Told>,
+}
+
+/// What NyX was told of a session as that of an agent.
+#[derive(Clone, PartialEq)]
+struct Told {
+    client: Client,
+    shown: Shown,
+    at: Instant,
 }
 
 impl Bar {
@@ -130,6 +147,7 @@ impl Bar {
         if let Some(left) = left {
             left.set(KEY, "");
             self.sent.remove(id);
+            self.told.remove(id);
         }
         let Some(client) = client else { return };
         let text = footer::segment(state);
@@ -137,13 +155,34 @@ impl Bar {
             client.set(KEY, &text);
             self.sent.insert(id.into(), (text, Instant::now()));
         }
+        if self.finder.is_sure(id) {
+            self.tell(id, cwd, works(state), client);
+        }
+    }
+
+    /// Tells NyX that `client` has session `id`.
+    fn tell(&mut self, id: &str, cwd: &str, works: Option<bool>, client: Client) {
+        let told = self.told.get(id).filter(|told| told.client == client);
+        let known = told.and_then(|told| told.shown.transcript_path.clone());
+        let shown = Shown { session_id: id.into(), transcript_path: known.or_else(|| client.rollout(id)), cwd: Some(cwd.into()).filter(|_| !cwd.is_empty()), works: works.or(told.and_then(|told| told.shown.works)) };
+        let Some(news) = news(told, &shown) else { return };
+        if let Some((pane, socket)) = client.pane()
+            && let Some(request) = instance::agent::encode_shown(pane, client.pid(), &news)
+        {
+            // The answer says nothing, but NyX has to see who sent it, and that can be
+            // told only while the sender waits.
+            super::agent::exchange(socket, &request, HEARS);
+        }
+        self.told.insert(id.into(), Told { client, shown, at: Instant::now() });
     }
 
     /// Clears the segments of what is no longer on a screen.
     fn tick(&mut self) {
         for (id, client) in self.finder.ended() {
+            // It has NyX look whether the agent there has ended, too.
             client.set(KEY, "");
             self.sent.remove(&id);
+            self.told.remove(&id);
         }
     }
 
@@ -152,6 +191,24 @@ impl Bar {
             client.set(KEY, "");
         }
     }
+}
+
+/// Whether a turn runs. `starting` says nothing of that, and `waiting` not whether
+/// it is for the person.
+fn works(state: &Value) -> Option<bool> {
+    match state["thread"]["agent"]["state"].as_str()? {
+        "working" | "thinking" => Some(true),
+        "ready" => Some(false),
+        _ => None,
+    }
+}
+
+/// What of `shown` is to be sent. Whether it works is, only when that is another than
+/// before: a hook may have said since that the turn ended.
+fn news(told: Option<&Told>, shown: &Shown) -> Option<Shown> {
+    let Some(told) = told else { return Some(shown.clone()) };
+    let works = shown.works.filter(|_| shown.works != told.shown.works);
+    (told.shown != *shown || told.at.elapsed() >= AGAIN).then(|| Shown { works, ..shown.clone() })
 }
 
 #[cfg(test)]

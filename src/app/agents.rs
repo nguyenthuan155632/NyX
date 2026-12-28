@@ -21,6 +21,7 @@ impl App {
         let (told, changed) = match &ask.body {
             Body::Event(event) => self.agents.hear(ask.pane, event, process, self.phones_can_answer(), now, at),
             Body::Result(id) => self.agents.result(ask.pane, id, now, at),
+            Body::Shown(shown) => (Told::Gone, self.agents.shown(ask.pane, shown, process, now)),
         };
         // Also when nothing of it changed: what it did is in its transcript now.
         if changed || matches!(ask.body, Body::Event(_)) {
@@ -49,6 +50,7 @@ impl App {
         Some(Posted {
             agent: known.state.agent,
             transcript: known.transcript(),
+            new: known.is_new(),
             status: told::status(&known.state),
             ask: told::ask(&known.state, branch, palettes::tilde),
             info: self.agent_info(id)?,
@@ -75,6 +77,12 @@ impl App {
     /// Segment `key` of the status bar is set in pane `id`, which does not have it
     /// yet: an agent tells its status line so.
     pub(super) fn agent_shows(&mut self, id: u64, key: &str, text: &str) {
+        // The status line of Codex takes its segment away when that has ended.
+        if text.is_empty() {
+            for ended in self.agents.sweep(millis()) {
+                self.agent_changed(ended, true);
+            }
+        }
         let short = |app: &Self| app.agent_info(id).and_then(told::info_short);
         let had = short(self);
         if self.agents.shows(id, key, text) {

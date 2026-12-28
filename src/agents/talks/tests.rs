@@ -38,7 +38,7 @@ impl Desk {
     }
 
     fn posted(&self) -> Posted {
-        Posted { agent: Agent::Claude, transcript: Some(self.path.clone()), status: AgentStatus::Ready, ask: None, info: AgentInfo::default(), subs: Vec::new(), began: None, kept: false }
+        Posted { agent: Agent::Claude, transcript: Some(self.path.clone()), new: false, status: AgentStatus::Ready, ask: None, info: AgentInfo::default(), subs: Vec::new(), began: None, kept: false }
     }
 
     fn add(&self, text: &str) {
@@ -168,6 +168,21 @@ fn an_agent_whose_transcript_is_not_known_has_no_conversation() {
     desk.talks.post(7, Some(Posted { transcript: None, ask: Some(ask()), ..desk.posted() }));
     let view = desk.talks.view(7).unwrap();
     assert_eq!((view.status, view.ask), (AgentStatus::Unavailable, Some(ask())), "and what it asks can be answered");
+}
+
+/// Codex writes nothing before the first prompt.
+#[test]
+fn an_agent_that_was_told_nothing_yet_has_an_empty_conversation() {
+    let desk = Desk::new("new");
+    desk.talks.post(7, Some(Posted { transcript: None, new: true, ..desk.posted() }));
+    assert_eq!(desk.talks.view(7).unwrap(), AgentView { status: AgentStatus::Ready, info: desk.talks.view(7).unwrap().info, ..AgentView::default() });
+    desk.nothing_comes();
+    desk.talks.post(7, Some(desk.posted()));
+    let change = desk.next();
+    assert_eq!((change.reset, change.status, texts(&change.upserts)), (true, None, vec!["one"]));
+    // Kept, it says as little as any other.
+    desk.talks.post(7, Some(Posted { transcript: None, new: true, kept: true, ..desk.posted() }));
+    assert_eq!(desk.next().status, Some(AgentStatus::Unavailable));
 }
 
 #[test]
