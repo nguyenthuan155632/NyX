@@ -33,11 +33,13 @@ scripts/bundle.sh --install    # builds NyX.app and copies it to /Applications</
 <pre><code>/Applications/NyX.app/Contents/MacOS/nyx setup path   # put `nyx` on your PATH
 nyx setup                                             # Claude Code and Codex in the status bar
 nyx ~/work/project                                    # open a directory from any shell</code></pre>
+<p>Codex runs the hooks of NyX only once you trust them: start it again after <code>nyx setup</code> and type <code>/hooks</code>. All steps, with the phone, updating and removing, are in <a href="../../README.md#set-up-nyx">Set up NyX</a>.</p>
 <p>Some features use what is on your Mac already, and are not there without it:</p>
 <table>
 <tr><th>Feature</th><th>Needs</th></tr>
 <tr><td>Pull requests in the Git panel</td><td>GitHub's <code>gh</code>, signed in</td></tr>
 <tr><td>Chrome pages</td><td>Google Chrome, Chromium or Edge</td></tr>
+<tr><td>A phone as a remote</td><td>Tailscale, on the Mac and on the phone</td></tr>
 <tr><td>Voice typing</td><td>An ElevenLabs key with the Speech to Text permission</td></tr>
 </table>
 

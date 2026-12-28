@@ -280,8 +280,8 @@ VERBOSE = true</code></pre>
 <table>
 <tr><th>Target</th><th>What it installs</th><th>Where</th><th>By default</th></tr>
 <tr><td><code>scripts</code></td><td><code>nyx-segment.sh</code>, <code>statusline-nyx.sh</code></td><td><code>~/.config/nyx/scripts</code></td><td>yes</td></tr>
-<tr><td><code>claude</code></td><td>A status line and a <code>SessionEnd</code> hook; also the scripts</td><td><code>settings.json</code> in <code>$CLAUDE_CONFIG_DIR</code> or <code>~/.claude</code></td><td>yes</td></tr>
-<tr><td><code>codex</code></td><td><code>SessionStart</code>, <code>Stop</code> and <code>SessionEnd</code> hooks; also the scripts</td><td><code>config.toml</code> in <code>$CODEX_HOME</code> or <code>~/.codex</code></td><td>yes</td></tr>
+<tr><td><code>claude</code></td><td>A status line, a <code>SessionEnd</code> hook that clears it, and the hooks that tell NyX what the agent does; also the scripts</td><td><code>settings.json</code> in <code>$CLAUDE_CONFIG_DIR</code> or <code>~/.claude</code></td><td>yes</td></tr>
+<tr><td><code>codex</code></td><td>The MCP server <code>nyx</code> as the status line, and the hooks that tell NyX what the agent does</td><td><code>config.toml</code> in <code>$CODEX_HOME</code> or <code>~/.codex</code></td><td>yes</td></tr>
 <tr><td><code>zsh</code></td><td>Prompt marks (OSC 133)</td><td><code>.zshrc</code> in <code>$ZDOTDIR</code> or your home</td><td>no</td></tr>
 <tr><td><code>path</code></td><td>A link to this <code>nyx</code> binary</td><td><code>~/.local/bin/nyx</code></td><td>no</td></tr>
 </table>
