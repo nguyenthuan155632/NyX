@@ -3,6 +3,7 @@ package dev.nyx.android
 import android.Manifest
 import android.app.NotificationManager
 import android.provider.Settings
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -56,6 +57,8 @@ class AppFlowTest {
     private fun settle(millis: Long = 500) {
         ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
         repeat(3) {
+            // What a link changed: Compose hands that on by itself only in the first test of the process.
+            Snapshot.sendApplyNotifications()
             compose.mainClock.advanceTimeBy(400)
             ShadowLooper.idleMainLooper(50, TimeUnit.MILLISECONDS)
         }

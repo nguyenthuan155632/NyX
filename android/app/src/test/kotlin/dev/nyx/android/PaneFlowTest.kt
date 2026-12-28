@@ -1,6 +1,7 @@
 package dev.nyx.android
 
 import android.Manifest
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -52,6 +53,8 @@ class PaneFlowTest {
         repeat(4) {
             // The pictures are drawn and decoded beside the main thread.
             Thread.sleep(60)
+            // What a link changed: Compose hands that on by itself only in the first test of the process.
+            Snapshot.sendApplyNotifications()
             compose.mainClock.advanceTimeBy(400)
             ShadowLooper.idleMainLooper(250, TimeUnit.MILLISECONDS)
         }
