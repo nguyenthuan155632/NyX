@@ -394,6 +394,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | `term` | [The terminals](#the-terminals) |
 | `term_pictures` | [The pictures in them](#the-pictures-in-a-terminal) |
 | `agent` | [The conversations of the agents](#the-conversations-of-the-agents) |
+| `agent_like` | [Another agent like one that is there](#another-agent-like-it) |
 | `git` | [The repositories](#the-repositories) |
 | `git_discard` | [Discarding changes](#discarding-changes) there |
 | `findings` | [The reviews](#the-reviews) |
@@ -602,6 +603,7 @@ has it but part by part, and takes answers for it. The names are those of
 | `{"t":"agent_deny","id":8,"pane":7,"ask":"a1"}` | Does not let it | |
 | `{"t":"agent_choose","id":9,"pane":7,"ask":"a1","index":1}` | Takes an option, counted from 0 | |
 | `{"t":"agent_restart","id":10,"pane":7}` | Starts an agent that has stopped again | |
+| `{"t":"agent_like","id":15,"pane":7}` | With the feature `agent_like`: starts [another agent like it](#another-agent-like-it) in a new tab | `{"pane":12}`: the pane it starts in |
 
 The answers name the ask that they are for. When the agent does not ask that any more,
 as somebody answered at the Mac, nothing is done and the reply is an error. It is the
@@ -697,6 +699,31 @@ rules](#what-changed-in-it):
   transcript, as one that did not start, and with "only 8 subagents can be open at once".
 - Nothing can be said to a subagent: `agent_reply` is for the agent of the pane.
 - Codex has none.
+
+### Another agent like it
+
+`agent_like` opens a tab in the window of the pane, in the folder where its agent works, and starts
+the same program there with the same settings. It is a new conversation: nothing of the other one
+goes with it, and that one is left as it is.
+
+- NyX types the command into the shell of the new tab, so it stands there to be read:
+
+  ```
+  claude --model 'claude-opus-5-6[1m]' --permission-mode bypassPermissions --effort xhigh
+  codex -m gpt-6.2-sol
+  ```
+
+- **What is not known is left out**, and is then as the program has it by itself. The model is given
+  by its id, which the hooks and the transcript say; when only its name is known, as after a change of
+  the model until the agent goes on, it is left out. So is a mode or an effort that is not among
+  those of [`info`](#what-it-runs-with). Of Codex only the model is taken over, not its mode or effort.
+- **The reply comes once the tab is open**, before the agent runs. The pane is a `shell` in the
+  workspace until the agent has started, most often after a second or two, and `agent_open` is refused for as
+  long. Text for it is refused until the command was typed. Whether the agent then started
+  is seen by its pane becoming an `agent`.
+- **It is refused** when the pane is closed ("this pane is closed"), has no agent that runs ("there is
+  no agent in this pane"), or is kept on the Mac, when the folder is not known or is gone, and when no
+  tab could be opened ("no tab could be opened: …").
 
 ### Commands
 
@@ -1286,6 +1313,10 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   outside. `App::agent_changed` ([`src/app/agents.rs`](../src/app/agents.rs)) is called for
   every change; the rest is in [Agents in a pane](agents.md#in-nyx).
 
+- **Another agent** ([`src/app/remote/like.rs`](../src/app/remote/like.rs)) is a tab as any other. Its
+  command waits until the shell reads a line, which that says by asking for pasted text to be marked, or
+  for 5 seconds where it never does. While the files of the shell run another program nothing is
+  typed, and after 30 seconds it is given up, which the status bar says.
 - **The repositories** ([`src/remote/repos.rs`](../src/remote/repos.rs)) are read with git on
   the threads of the server, which ask the windows only for the folders of the tabs. The id of one
   is made of its top folder, and is looked for among the open ones each time: no id leads
@@ -1330,6 +1361,7 @@ In NyX:
 | Change what a phone sees of the pictures in a terminal | [`src/remote/inlaid.rs`](../src/remote/inlaid.rs), and `placed` in [`crates/nyx-images`](../crates/nyx-images/src/engine/placed.rs) for where they are | No pixel is read under the lock of the terminal, nor on the thread of the windows. A name stands for the same pixels for ever | `cargo test -p nyx --bin nyx inlaid`, and [`tests/remote_live/inlaid.rs`](../tests/remote_live/inlaid.rs) by hand |
 | Change what a phone can do in a terminal | [`src/app/remote/terminals.rs`](../src/app/remote/terminals.rs) | Nothing opens a sheet on the Mac: what would be lost is the answer | `tests/remote_live.rs` |
 | Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first, and nothing in a pane that is kept (`Agents::takes`). What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
+| Start another agent like one that is there | [`src/start.rs`](../crates/nyx-agents/src/start.rs) of `nyx-agents` for the command, [`src/remote/starting.rs`](../src/remote/starting.rs) for when it is refused or typed, [`src/app/remote/like.rs`](../src/app/remote/like.rs) for the tab | What is not known is left out, never guessed | `cargo test -p nyx-agents start`, and `cargo test --bin nyx -- remote::starting` |
 | Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
 | Change what a phone does with a review | [`src/remote/reviews.rs`](../src/remote/reviews.rs) for what it reads, [`src/app/remote/findings.rs`](../src/app/remote/findings.rs) for what it says | Only what the person can say in the Git panel. A request goes to an agent through `deliver`, never to a shell | `cargo test --locked -p nyx --bin nyx remote::reviews`, and the same by hand |
 | Change what a phone can look at | [`src/app/remote/look.rs`](../src/app/remote/look.rs) for what there is and who may, [`src/remote/look.rs`](../src/remote/look.rs) for the picture | `page_of` and `all_seen` first: nothing private, and no pane that is kept. The thread of the windows waits for no picture, and a refusal names the switch | `cargo test --locked -p nyx --bin nyx look`, and [`tests/remote_live/look.rs`](../tests/remote_live/look.rs) by hand |

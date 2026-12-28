@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use nyx_agents::Agent;
+use nyx_agents::{Agent, Info};
 use nyx_agents::transcript::Sent;
 use nyx_agents::state::Sub;
 use nyx_remote::{AgentAsk, AgentChange, AgentGone, AgentInfo, AgentPage, AgentStatus, AgentView, Picture, StepDetail, SubState};
@@ -196,6 +196,14 @@ impl Talks {
         let view = self.with_talk(pane, &posted, |talk| if posted.is(talk.convo.as_ref()) { talk.view() } else { posted.nothing_yet() });
         self.wake.notify_all();
         Ok(self.still(pane, view).unwrap_or_else(|| Posted { kept: true, ..posted }.nothing_yet()))
+    }
+
+    /// What the agent in `pane` runs with, as far as its transcript says it.
+    pub fn runs_with(&self, pane: u64) -> Option<Info> {
+        let posted = self.posted(pane).filter(|posted| posted.transcript.is_some() && !posted.kept)?;
+        let info = self.with_talk(pane, &posted, |talk| talk.convo.as_ref().filter(|_| posted.is(talk.convo.as_ref())).map(|convo| convo.info().clone()));
+        self.wake.notify_all();
+        info
     }
 
     /// The same for the subagent that the step `item` started.

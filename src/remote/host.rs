@@ -38,6 +38,9 @@ pub enum Event {
     /// Which agent is in a pane, and where it works.
     AgentAt { pane: u64, reply: SyncSender<Result<At, String>> },
     AgentReply { pane: u64, text: String, asked: Instant, reply: Reply },
+    /// Another one like it in a new tab, whose pane is the answer. `read`: what its
+    /// transcript says it runs with.
+    AgentLike { pane: u64, read: Option<nyx_agents::Info>, asked: Instant, reply: SyncSender<Result<u64, String>> },
     /// Whether phones may send pictures and files.
     Pictures(SyncSender<bool>),
     /// Pictures and files for the agent in a pane, with what the person says of them.
@@ -241,7 +244,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
+        &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -351,6 +354,13 @@ impl Host for Link {
     /// How it was started is not known here.
     fn agent_restart(&self, _pane: u64) -> Result<(), String> {
         Err("NyX cannot start an agent again: start it in the terminal".into())
+    }
+
+    fn agent_like(&self, pane: u64) -> Result<u64, String> {
+        // This can take a moment, which is not the app's.
+        let read = self.talks.runs_with(pane);
+        let asked = Instant::now();
+        self.ask(instance::ANSWER_WAIT, |reply| Event::AgentLike { pane, read, asked, reply })?
     }
 
     fn git_repos(&self) -> Result<Vec<Repo>, String> {
@@ -518,6 +528,7 @@ mod tests {
                 Event::NewTab { window, reply, .. } => drop(reply.try_send(Err(format!("no window {window}")))),
                 Event::Answer { pane, text, reply, .. } => drop(reply.try_send(if (pane, &*text) == (3, "yes") { Ok(()) } else { Err("no".into()) })),
                 Event::Input { pane, input, reply, .. } => drop(reply.try_send(if (pane, input) == (3, TermInput::Type("ls".into())) { Ok(()) } else { Err("no".into()) })),
+                Event::AgentLike { pane, reply, .. } => drop(reply.try_send(if pane == 3 { Ok(12) } else { Err(NOBODY.into()) })),
                 Event::Split { pane, right, reply, .. } => drop(reply.try_send(if (pane, right) == (3, true) { Ok(()) } else { Err("no".into()) })),
                 Event::Close { force, reply, .. } => drop(reply.try_send(Ok(if force { CloseAnswer::Closed } else { CloseAnswer::Running { command: None } }))),
                 _ => {}
@@ -527,6 +538,7 @@ mod tests {
         assert_eq!(link.term_input(3, TermInput::Type("ls".into())), Ok(()));
         assert_eq!((link.pane_split(3, true), link.pane_split(3, false)), (Ok(()), Err("no".into())));
         assert_eq!((link.pane_close(3, true), link.pane_close(3, false)), (Ok(CloseAnswer::Closed), Ok(CloseAnswer::Running { command: None })));
+        assert_eq!((link.agent_like(3), link.agent_like(4)), (Ok(12), Err(NOBODY.into())));
         assert_eq!(link.term_screen(3), Err(TermGone::Closed), "no pane was named");
         assert!(link.term_history(3, 9, 9).is_err() && link.term_resize(3, 80, 24).is_err());
         assert_eq!(link.workspace(), Ok(Workspace::default()));

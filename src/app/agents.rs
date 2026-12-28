@@ -60,11 +60,16 @@ impl App {
 
     /// What the agent in pane `id` runs with.
     pub(super) fn agent_info(&self, id: u64) -> Option<AgentInfo> {
+        let branch = self.panes.get(&id).and_then(|pane| pane.git.branch.as_deref());
+        Some(told::info(self.agent_runs_with(id)?, branch, palettes::tilde))
+    }
+
+    /// The same as the agent says it, but for what only its transcript has.
+    pub(super) fn agent_runs_with(&self, id: u64) -> Option<Info> {
         let state = &self.agents.of(id)?.state;
-        let pane = self.panes.get(&id);
         // It may have shown its status line before anything was known of it.
-        let line = pane.and_then(|pane| pane.segments.text(state.agent.program())).map(Info::of_status_line).unwrap_or_default();
-        Some(told::info(state.info.clone().over(line), pane.and_then(|pane| pane.git.branch.as_deref()), palettes::tilde))
+        let line = self.panes.get(&id).and_then(|pane| pane.segments.text(state.agent.program())).map(Info::of_status_line).unwrap_or_default();
+        Some(state.info.clone().over(line))
     }
 
     /// Segment `key` of the status bar is set in pane `id`, which does not have it

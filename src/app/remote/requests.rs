@@ -93,10 +93,10 @@ impl App {
         move || drop(proxy.send_event(UserEvent::Remote(Event::Went)))
     }
 
-    /// Whether a text or pictures are on their way to the agent in pane `id`:
+    /// Whether a text, pictures or its command are on their way to the agent in pane `id`:
     /// what comes between would become a part of them, and be sent with them.
     pub(super) fn is_on_its_way(&self, id: u64) -> bool {
-        self.remote.typing.iter().any(|typing| typing.to.pane == id) || self.is_handing(id)
+        self.remote.typing.iter().any(|typing| typing.to.pane == id) || self.is_handing(id) || self.is_starting(id)
     }
 
     /// Pane `id`, when a program there reads what is typed.
@@ -125,7 +125,7 @@ impl App {
     }
 
     /// Types `text` and Return for a shell, or for what it runs, in one piece.
-    fn type_line(&mut self, id: u64, text: &Payload) -> Result<(), String> {
+    pub(super) fn type_line(&mut self, id: u64, text: &Payload) -> Result<(), String> {
         let pane = self.panes.get(&id).ok_or("this pane is closed")?;
         let mut bytes = Vec::new();
         if !text.is_empty() {

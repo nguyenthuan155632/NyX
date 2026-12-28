@@ -21,6 +21,7 @@ pub mod reviews;
 pub mod route;
 pub mod screen;
 pub mod shape;
+pub mod starting;
 pub mod tailscale;
 pub mod uploads;
 

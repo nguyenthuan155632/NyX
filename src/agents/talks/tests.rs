@@ -195,6 +195,18 @@ fn what_an_agent_runs_with_is_told_once_a_second_at_most() {
     assert_eq!((change.info, change.reset), (Some(None), true));
 }
 
+#[test]
+fn another_like_it_is_started_with_what_the_transcript_says() {
+    let desk = Desk::new("like");
+    desk.add("{\"type\":\"assistant\",\"uuid\":\"x\",\"effort\":\"high\",\"message\":{\"model\":\"claude-opus-5-6\",\"content\":[]}}\n");
+    assert_eq!(desk.talks.runs_with(7), None, "nothing is known of that pane");
+    desk.talks.post(7, Some(desk.posted()));
+    let read = desk.talks.runs_with(7).unwrap();
+    assert_eq!(nyx_agents::start::like(Agent::Claude, &read), "claude --model claude-opus-5-6 --effort high");
+    desk.talks.post(7, Some(Posted { kept: true, ..desk.posted() }));
+    assert_eq!(desk.talks.runs_with(7), None);
+}
+
 /// The subagents of the session in the fixtures, and who has what open.
 fn with_subs(name: &str) -> (Desk, Session) {
     let session = Session::new(name);
