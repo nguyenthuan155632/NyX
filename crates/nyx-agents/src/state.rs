@@ -18,6 +18,7 @@ mod risky;
 mod subs;
 
 pub use ask::{Ask, AskKind, Choice};
+pub use fallback::Shown;
 pub use risky::risky;
 pub use subs::Sub;
 use subs::Subs;

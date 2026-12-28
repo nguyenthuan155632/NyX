@@ -111,3 +111,42 @@ fn codex_says_its_status_in_its_terminal() {
     assert!(state.apply_osc7501("state=idle:app=codex", 4_000).status);
     assert_eq!(state.status, Status::Idle);
 }
+
+fn shown(session: &str, works: Option<bool>) -> Shown {
+    Shown { session_id: session.into(), transcript_path: None, cwd: Some("/work".into()), works }
+}
+
+#[test]
+fn the_status_line_of_codex_says_which_session_there_is_before_a_hook_does() {
+    let mut state = AgentState::new(Agent::Codex, 0);
+    assert!(state.shown(&shown("s", Some(false)), 10).session);
+    assert_eq!((&state.status, state.info.cwd.as_deref()), (&Status::Idle, Some("/work".as_ref())));
+    assert_eq!(state.session, Some(SessionRef { session_id: "s".into(), transcript_path: None }));
+    assert!(!state.shown(&shown("s", None), 20).any());
+    assert!(state.shown(&shown("s", Some(true)), 30).status);
+    assert_eq!(state.status, BUSY);
+    // Its transcript is written by now, and is not forgotten when it is not told again.
+    let written = Shown { transcript_path: Some("/t/s.jsonl".into()), ..shown("s", None) };
+    assert_eq!(state.shown(&written, 40), Changed { session: true, ..Changed::default() });
+    assert!(!state.shown(&shown("s", None), 50).any());
+    assert!(state.shown(&shown("s", Some(false)), 60).status);
+    assert_eq!(state.status, Status::Idle);
+}
+
+#[test]
+fn the_status_line_takes_nothing_from_what_the_hooks_said() {
+    let mut state = AgentState::new(Agent::Codex, 0);
+    say(&mut state, &event("PermissionRequest", json!({ "tool_name": "Bash", "tool_input": { "command": "make" } })), 1_000);
+    // It works, says the status line, which does not know that it asks.
+    assert!(!state.shown(&Shown { cwd: None, ..shown("s", Some(true)) }, 5_000).any());
+    assert!(state.ask.is_some());
+    say(&mut state, &event("Stop", json!({ "last_assistant_message": "made" })), 6_000);
+    // On its way since before the turn ended.
+    assert!(!state.shown(&shown("s", Some(true)), 6_000 + HOOK_LEAD).any());
+    assert!(!state.shown(&shown("s", Some(false)), 7_000).any(), "a turn that ended is not one that was stopped");
+    assert_eq!((&state.status, state.last_message.as_deref()), (&Status::Finished, Some("made")));
+    // `/new`: right after a hook too, as that was of the session before.
+    assert!(state.shown(&shown("t", Some(true)), 7_001).session);
+    assert_eq!((&state.status, &state.last_message), (&BUSY, &None));
+    assert_eq!(state.session, Some(SessionRef { session_id: "t".into(), transcript_path: None }));
+}

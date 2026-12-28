@@ -28,7 +28,7 @@ pub mod transcript;
 pub use answer::{Decision, Refused, is_current};
 pub use hook::{Agent, HookEvent, Kind};
 pub use info::Info;
-pub use state::{AgentState, Ask, AskKind, Changed, Choice, SessionRef, Status};
+pub use state::{AgentState, Ask, AskKind, Changed, Choice, SessionRef, Shown, Status};
 
 /// A time, in milliseconds since 1970.
 pub type Millis = u64;
