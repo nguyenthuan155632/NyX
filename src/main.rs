@@ -754,6 +754,7 @@ fn main() {
         Ok(cli::Cli::Segment { key, text }) => {
             std::process::exit(cli::segment(&key, &text, |name| std::env::var_os(name)))
         }
+        Ok(cli::Cli::CodexBar) => std::process::exit(cli::codex_bar::run()),
         Ok(cli::Cli::Edit { path, line, col, wrap, reviewed }) => std::process::exit(cli::edit(path, line, col, wrap, reviewed)),
         Ok(cli::Cli::Preview(file)) => std::process::exit(cli::preview(&file)),
         Ok(cli::Cli::View(file)) => std::process::exit(cli::view(file)),

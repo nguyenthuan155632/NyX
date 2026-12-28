@@ -1,0 +1,85 @@
+use super::*;
+
+/// What Codex 0.180 sends, with invented values.
+const STATE: &str = include_str!("../../../scripts/fixtures/codex-statusline-state.json");
+
+fn state() -> Value {
+    serde_json::from_str(STATE).unwrap()
+}
+
+fn plain(tree: &Value) -> String {
+    match tree {
+        Value::String(text) => text.clone(),
+        _ => tree["children"].as_array().unwrap().iter().map(plain).collect(),
+    }
+}
+
+fn footer(state: &Value) -> String {
+    plain(&footer::tree(state, Some("/Users/sam".as_ref())))
+}
+
+#[test]
+fn a_session_after_a_turn() {
+    assert_eq!(footer::segment(&state()), "GPT-6.2 Sol · low fast · ctx 14% · $0.32 · 5h 6% · 7d 21%");
+    assert_eq!(footer(&state()), "GPT-6.2 Sol low fast · ~/work/shop · Fix the cart");
+}
+
+#[test]
+fn before_the_first_turn_there_is_no_use_to_show() {
+    let mut state = state();
+    state["thread"]["usage"] = json!({"context": {}});
+    state["thread"]["name"] = Value::Null;
+    assert_eq!(footer::segment(&state), "GPT-6.2 Sol · low fast · 5h 6% · 7d 21%");
+    assert_eq!(footer(&state), "GPT-6.2 Sol low fast · ~/work/shop");
+    state["account"]["rate_limits"] = json!([]);
+    assert_eq!(footer::segment(&state), "GPT-6.2 Sol · low fast");
+}
+
+#[test]
+fn a_value_of_another_type_leaves_out_only_itself() {
+    let mut odd = state();
+    odd["thread"]["model"]["service_tier"] = json!("default");
+    odd["thread"]["usage"]["context"]["used_tokens"] = json!("many");
+    odd["thread"]["usage"]["cost"] = json!(7);
+    odd["account"]["rate_limits"][0]["primary_limit"] = Value::Null;
+    odd["account"]["rate_limits"][0]["secondary_limit"]["window_minutes"] = json!(90);
+    assert_eq!(footer::segment(&odd), "GPT-6.2 Sol · low · ctx 11% · 90m 21%");
+    assert_eq!(footer::segment(&Value::Null), "");
+    assert_eq!(footer(&Value::Null), "");
+}
+
+#[test]
+fn small_costs_and_limits_of_other_models() {
+    let mut state = state();
+    state["thread"]["usage"]["cost"]["total_cost_usd"] = json!(0.001);
+    let other = json!({"limit_id": "other", "limit_name": null, "primary_limit": {"used_percent": 99.0, "window_minutes": 60}, "secondary_limit": null});
+    state["account"]["rate_limits"].as_array_mut().unwrap().insert(0, other);
+    assert_eq!(footer::segment(&state), "GPT-6.2 Sol · low fast · ctx 14% · <$0.01 · 5h 6% · 7d 21%");
+}
+
+#[test]
+fn the_footer_has_the_items_that_were_chosen() {
+    let mut state = state();
+    state["config"]["statusline_items"] = json!(["model", "git-branch", "context-remaining", "five-hour-limit", "estimated-thread-cost", "run-state"]);
+    assert_eq!(footer(&state), "GPT-6.2 Sol · 89% context left · 5h 6% · $0.32 · ready");
+}
+
+#[test]
+fn codex_is_answered() {
+    let ask = |method: &str, params: Value| answer(&json!({"jsonrpc": "2.0", "id": 3, "method": method, "params": params}).to_string());
+    let (reply, _) = ask("initialize", json!({}));
+    assert_eq!(reply.unwrap()["result"]["serverInfo"]["name"], "nyx");
+    let tool = ask("tools/list", Value::Null).0.unwrap()["result"]["tools"][0].clone();
+    assert_eq!(tool["name"], TOOL);
+    let entry = tool["_meta"]["openai/ui"]["entrypoints"][0].clone();
+    assert_eq!(entry["type"], "statusline");
+    let (reply, shown) = ask("resources/read", json!({"uri": entry["resourceUri"], "_meta": {(super::STATE): state()}}));
+    let content = reply.unwrap()["result"]["contents"][0].clone();
+    assert_eq!(content["mimeType"], "application/json");
+    assert_eq!(plain(&serde_json::from_str(content["text"].as_str().unwrap()).unwrap()), "GPT-6.2 Sol low fast · ~/work/shop · Fix the cart".replace('~', "/Users/sam"));
+    assert_eq!(shown, Some(state()));
+    assert_eq!(ask("resources/read", json!({"uri": "ui://else"})).0.unwrap()["error"]["code"], -32602);
+    assert_eq!(ask("server/discover", json!({})).0.unwrap()["error"]["code"], -32601);
+    assert_eq!(answer("{").0.unwrap()["error"]["code"], -32700);
+    assert_eq!(answer(r#"{"method":"notifications/initialized"}"#), (None, None));
+}

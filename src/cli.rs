@@ -22,6 +22,7 @@ use crate::webflow;
 use crate::webflowrun;
 
 pub mod agent;
+pub mod codex_bar;
 pub mod pilot;
 pub mod remote;
 
@@ -331,6 +332,8 @@ pub enum Cli {
     WebPane,
     /// Set or clear a status segment of the pane this runs in.
     Segment { key: String, text: OsString },
+    /// Internal: the status line of Codex, which Codex runs.
+    CodexBar,
     /// List the running app's tabs.
     Tabs,
     /// Select a tab of the running app.
@@ -396,6 +399,12 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     }
     if first.as_os_str() == "segment" {
         return parse_segment(&args[1..]);
+    }
+    if first.as_os_str() == codex_bar::COMMAND {
+        return match &args[1..] {
+            [] => Ok(Cli::CodexBar),
+            _ => Err(codex_bar::USAGE.into()),
+        };
     }
     if first.as_os_str() == "edit" {
         return parse_edit(&args[1..], |p| p.exists());
