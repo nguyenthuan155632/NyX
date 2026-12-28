@@ -77,6 +77,7 @@ fun AgentScreen(
     onLook: (() -> Unit)? = null,
     onLookBeside: (() -> Unit)? = onLook,
     attaching: Attaching? = null,
+    newSession: NewSession? = null,
     onSub: (AgentItem.Step) -> Unit = {},
     /** The agent opened a menu in its terminal. The page leaves for it unless it shows both. */
     onMenu: (leaves: Boolean) -> Unit = {},
@@ -146,6 +147,7 @@ fun AgentScreen(
             insteadOfTerminal = insteadOfTerminal,
             pictures = open.pictures,
             attaching = attaching,
+            newSession = newSession,
             commands = open.commands,
         )
     }

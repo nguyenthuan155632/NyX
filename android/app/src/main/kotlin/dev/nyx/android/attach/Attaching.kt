@@ -82,16 +82,20 @@ fun rememberAttachField(attaching: Attaching?): AttachField? =
 
 /** The sheet that asks for pictures and files. It has to be there as long as the page, for what comes back from another app. */
 @Composable
-fun AttachFieldSheet(field: AttachField?) {
+fun AttachFieldSheet(field: AttachField?, session: SessionRow? = null) {
     if (field == null) return
     val all by field.outgoing.pictures.all.collectAsStateWithLifecycle()
+    val room = MOST_PICTURES - all.count { !field.outgoing.isWithEcho(it.id) }
     AttachSheet(
-        (MOST_PICTURES - all.count { !field.outgoing.isWithEcho(it.id) }).coerceAtLeast(1),
+        room.coerceAtLeast(1),
         field.files,
         field::add,
         { field.choosing = false },
         field.choosing,
         onFiles = if (field.takesFiles) field::addFiles else null,
+        session = session,
+        // The sheet may be there for the session alone.
+        takes = session == null || field.takes && room > 0,
     )
     LaunchedEffect(field) { field.stands = true }
 }

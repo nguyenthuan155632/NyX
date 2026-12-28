@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
+import dev.nyx.android.agent.NewSessions
 import dev.nyx.android.attach.Incoming
 import dev.nyx.android.attach.Outbox
 import dev.nyx.android.attach.PictureFiles
@@ -70,7 +71,7 @@ class AppContainer(app: Application) {
 
     private val samples by lazy {
         val album = FakeAlbum()
-        val agents = FakeAgentLink(scope, link, album)
+        val agents = FakeAgentLink(scope, link, album, edit = { link.sample.value?.change(it) })
         val terminals = FakeTerminalLink(scope, link, edit = { link.sample.value?.change(it) })
         val uploads = FakeUploadLink(link, album, agents, terminals)
         Samples(
@@ -130,6 +131,9 @@ class AppContainer(app: Application) {
     fun hint(sentence: String) {
         _hints.trySend(sentence)
     }
+
+    /** The agents that are being started from the page of another. */
+    val newSessions = NewSessions(scope, words, link, { agents }, ::hint)
 
     init {
         val started = System.currentTimeMillis()

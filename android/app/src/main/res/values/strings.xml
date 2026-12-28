@@ -1005,11 +1005,24 @@
     <string name="notice_about">%1$s %2$s</string>
     <string name="notice_public_note">Your Mac sent something</string>
 
+    <!-- Another agent like the one that is open, in a new tab -->
+    <string name="new_session">New session</string>
+    <!-- What it copies: "Opus 5.6 · high effort · bypass permissions · in nyx" -->
+    <string name="new_session_effort">%1$s effort</string>
+    <string name="new_session_mode">%1$s mode</string>
+    <string name="new_session_in">in %1$s</string>
+    <string name="new_session_like">Like this one, in a new tab</string>
+    <string name="new_session_starting">Starting a new session…</string>
+    <string name="new_session_started">The new session is open in its own tab.</string>
+    <string name="new_session_tab_only">The new tab is open on the Mac. No agent has shown up in it yet.</string>
+
     <!-- Pictures for the Mac -->
     <string name="attach_add">Add from the phone</string>
     <string name="attach_send">Send from the phone</string>
     <string name="attach_title">Add a picture</string>
     <string name="attach_title_any">Add a picture or file</string>
+    <!-- When the same sheet offers a new session too -->
+    <string name="attach_title_more">Add</string>
     <string name="attach_library">Photo library</string>
     <string name="attach_file">File</string>
     <string name="attach_camera">Camera</string>
@@ -1139,6 +1152,7 @@
     <string name="do_send_the_reply">send the reply</string>
     <string name="do_split_the_pane">split the pane</string>
     <string name="do_stage">stage</string>
+    <string name="do_start_a_new_session">start a new session</string>
     <string name="do_start_the_agent_again">start the agent again</string>
     <string name="do_take_a_picture">take a picture</string>
     <string name="do_unstage">unstage</string>

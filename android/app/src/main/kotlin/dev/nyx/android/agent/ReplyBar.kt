@@ -36,6 +36,7 @@ import dev.nyx.android.attach.NoteActions
 import dev.nyx.android.attach.Outgoing
 import dev.nyx.android.attach.TakesPictures
 import dev.nyx.android.attach.noteOf
+import dev.nyx.android.design.Banner
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyphs
@@ -47,6 +48,7 @@ import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.ReplyField
 import dev.nyx.android.design.ReplyLabels
 import dev.nyx.android.design.Space
+import dev.nyx.android.design.Tone
 import dev.nyx.android.design.Typing
 import dev.nyx.android.link.MOST_PICTURES
 
@@ -67,6 +69,7 @@ fun ReplyBar(
     onSend: () -> Unit,
     onAnswers: (() -> Unit)?,
     attach: AttachField? = null,
+    newSession: NewSession? = null,
     noteActions: NoteActions? = null,
     offer: CommandOffer? = null,
     /** Between the conversation and the field. */
@@ -79,7 +82,8 @@ fun ReplyBar(
     val pictures = every.filterNot { attach?.outgoing?.isWithEcho(it.id) == true }
     val stage = attach?.outgoing?.stage ?: Outgoing.Stage.Writing
     val note = attach?.outgoing?.let { noteOf(it.stage, it.problem, every, it.tooMany, it.left, it.gone) }
-    val canAdd = enabled && pictures.size < MOST_PICTURES
+    val hasAdd = attach != null && (attach.takes || newSession != null)
+    val canAdd = enabled && (pictures.size < MOST_PICTURES || newSession != null)
     Column(
         Modifier.fillMaxWidth().fadesUp(Nyx.colors.background).aboveSystem(bottom),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -93,7 +97,13 @@ fun ReplyBar(
         if (over != null) SideEffect { last = over }
         AnimatedVisibility(there, enter = fadeIn(tween(FADE_MS)), exit = fadeOut(tween(FADE_MS))) { (over ?: last)?.invoke(side.padding(top = first, bottom = Space.s8)) }
         val top = if (there.currentState || there.targetState) 0.dp else first
-        if (note != null && noteActions != null) AttachNote(note, noteActions, side.padding(top = top, bottom = Space.s8))
+        val starting = newSession?.starting == true
+        // One at a time. This one is over in some seconds.
+        if (starting) {
+            Banner(stringResource(R.string.new_session_starting), Glyphs.Clock, Tone.Accent, side.padding(top = top, bottom = Space.s8))
+        } else if (note != null && noteActions != null) {
+            AttachNote(note, noteActions, side.padding(top = top, bottom = Space.s8))
+        }
         TakesPictures(attach?.takeIf { it.takes && enabled }?.onPicture) {
             ReplyField(
                 text,
@@ -104,7 +114,7 @@ fun ReplyBar(
                 Modifier
                     // A little wider than the words of the conversation.
                     .widthIn(max = ReadingWidth + 24.dp)
-                    .padding(start = Space.s12, end = Space.s12, top = if (note == null) top else 0.dp, bottom = Space.s12)
+                    .padding(start = Space.s12, end = Space.s12, top = if (note == null && !starting) top else 0.dp, bottom = Space.s12)
                     .alpha(if (enabled) 1f else 0.5f),
                 onSpeak,
                 enabled,
@@ -113,13 +123,13 @@ fun ReplyBar(
                 // A part of a name is never sent: the agent would run what it takes it for.
                 instead = offer?.next?.let { Instead(stringResource(R.string.agent_command_take_this, it.name)) { offer.take(it) } },
                 floats = enabled,
-                start = if (attach?.takes == true || offer?.hasButton == true) {
+                start = if (hasAdd || offer?.hasButton == true) {
                     { inside ->
-                        if (attach?.takes == true) {
+                        if (hasAdd) {
                             LeadingButton(
                                 Glyphs.Plus,
-                                stringResource(R.string.attach_add),
-                                { typing.putAway(); attach.choose() },
+                                stringResource(if (newSession == null) R.string.attach_add else R.string.attach_title_more),
+                                { typing.putAway(); attach?.choose() },
                                 inside.alpha(if (canAdd || !enabled) 1f else 0.4f),
                                 if (offer?.hasButton == true) Leading.First else Leading.Alone,
                                 enabled = canAdd,
@@ -131,7 +141,7 @@ fun ReplyBar(
                                 stringResource(R.string.agent_commands),
                                 { offer.begin(); typing.begin() },
                                 inside,
-                                if (attach?.takes == true) Leading.Second else Leading.Alone,
+                                if (hasAdd) Leading.Second else Leading.Alone,
                                 enabled = enabled,
                             )
                         }

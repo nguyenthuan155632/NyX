@@ -27,8 +27,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
@@ -50,6 +55,9 @@ class Picking(
     val files: (() -> Unit)? = null,
 )
 
+/** Starts a new session of the agent. [note] says what it is like. One without [start] is under way. */
+class SessionRow(val note: String, val start: (() -> Unit)?)
+
 /**
  * Asks where the pictures come from, for up to [room] of them. [onPicked] is called when there are some, and [onFiles],
  * without which only pictures are offered, with files that go as they are.
@@ -62,30 +70,55 @@ fun AttachSheet(
     onDismiss: () -> Unit,
     open: Boolean,
     onFiles: ((List<Uri>) -> Unit)? = null,
+    session: SessionRow? = null,
+    /** Whether there are pictures to be asked for. */
+    takes: Boolean = true,
 ) {
     val picking = rememberPicking(open, room, files, onPicked, onFiles)
-    if (open) PickingSheet(picking, onDismiss)
+    if (open) PickingSheet(picking.takeIf { takes }, onDismiss, session)
+}
+
+/** With a [session], that is a group of its own below the ways to a picture. */
+@Composable
+fun PickingSheet(picking: Picking?, onDismiss: () -> Unit, session: SessionRow? = null) = NyxSheet(onDismiss, stringResource(titleOf(picking, session))) { close ->
+    if (picking != null) PickingRows(picking, close)
+    if (session != null) {
+        ListCard {
+            ListRow(
+                stringResource(R.string.new_session),
+                // Still the same button for a screen reader, which says that it can't be tapped now.
+                if (session.start == null) Modifier.semantics(mergeDescendants = true) { role = Role.Button; disabled() } else Modifier,
+                note = session.note,
+                glyph = Glyphs.Chat,
+                onClick = session.start?.let { start -> { close(start) } },
+            )
+        }
+    }
+}
+
+private fun titleOf(picking: Picking?, session: SessionRow?): Int = when {
+    session != null -> R.string.attach_title_more
+    picking?.files == null -> R.string.attach_title
+    else -> R.string.attach_title_any
 }
 
 @Composable
-fun PickingSheet(picking: Picking, onDismiss: () -> Unit) = NyxSheet(onDismiss, stringResource(if (picking.files == null) R.string.attach_title else R.string.attach_title_any)) { close ->
-    ListCard {
-        ListRow(stringResource(R.string.attach_library), glyph = Glyphs.Picture, onClick = { close(picking.library) })
+private fun PickingRows(picking: Picking, close: (then: () -> Unit) -> Unit) = ListCard {
+    ListRow(stringResource(R.string.attach_library), glyph = Glyphs.Picture, onClick = { close(picking.library) })
+    RowDivider(afterGlyph = true)
+    ListRow(
+        stringResource(R.string.attach_camera),
+        note = if (picking.cameraAllowed) null else stringResource(R.string.attach_camera_denied),
+        glyph = Glyphs.Camera,
+        onClick = { close(picking.camera) },
+    )
+    if (picking.files != null) {
         RowDivider(afterGlyph = true)
-        ListRow(
-            stringResource(R.string.attach_camera),
-            note = if (picking.cameraAllowed) null else stringResource(R.string.attach_camera_denied),
-            glyph = Glyphs.Camera,
-            onClick = { close(picking.camera) },
-        )
-        if (picking.files != null) {
-            RowDivider(afterGlyph = true)
-            ListRow(stringResource(R.string.attach_file), glyph = Glyphs.File, onClick = { close(picking.files) })
-        }
-        if (picking.paste != null) {
-            RowDivider(afterGlyph = true)
-            ListRow(stringResource(R.string.attach_paste), glyph = Glyphs.Paste, onClick = { close(picking.paste) })
-        }
+        ListRow(stringResource(R.string.attach_file), glyph = Glyphs.File, onClick = { close(picking.files) })
+    }
+    if (picking.paste != null) {
+        RowDivider(afterGlyph = true)
+        ListRow(stringResource(R.string.attach_paste), glyph = Glyphs.Paste, onClick = { close(picking.paste) })
     }
 }
 

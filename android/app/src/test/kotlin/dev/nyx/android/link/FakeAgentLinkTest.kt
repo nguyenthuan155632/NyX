@@ -94,6 +94,24 @@ class FakeAgentLinkTest {
     }
 
     @Test
+    fun `an agent like another starts in a tab of its own`() = runTest {
+        val link = FakeLink(backgroundScope) { 1_800_000_000L }
+        link.show(FakeLink.Scene.NothingWaiting)
+        val agents = FakeAgentLink(backgroundScope, link, edit = link::change)
+        assertTrue(Feature.NewSessions in link.features.value.orEmpty())
+        val new = agents.startLike(CLAUDE)!!
+        val tab = link.workspace.value!!.windows[0].tabs.last()
+        assertEquals(listOf(new), tab.panes.map { it.id })
+        assertEquals("~/code/api-server", tab.folder)
+        assertEquals(Pane.Kind.Shell, link.workspace.value.pane(new)?.kind)
+        wait(FakeAgentLink.START_MS)
+        assertEquals(Pane.Kind.Agent, link.workspace.value.pane(new)?.kind)
+        assertEquals("claude", link.workspace.value.pane(new)?.name)
+        link.show(FakeLink.Scene.Reconnecting)
+        assertNull(agents.startLike(CLAUDE))
+    }
+
+    @Test
     fun `a closed conversation is quiet`() = play(FakeLink.Scene.AgentWaiting) { _, session ->
         session.reply("Wait")
         wait(0)

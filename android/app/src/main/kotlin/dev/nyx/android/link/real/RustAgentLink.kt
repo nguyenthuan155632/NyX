@@ -16,6 +16,7 @@ import dev.nyx.android.link.SubAgent
 import dev.nyx.android.link.Unsent
 import dev.nyx.android.link.pane
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -87,6 +88,12 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
     override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int, sub: String?): Loaded<PictureData> =
         wire.picture(Request.AgentPicture(pane, item, picture, maxSide, sub))
+
+    override suspend fun startLike(pane: Long): Long? = wire.scope.async {
+        wire.read<Started>(wire.words.text(R.string.do_start_a_new_session), Request.AgentLike(pane))
+            .onFailure { wire.tell(wire.words.told(it)) }
+            .getOrNull()?.pane
+    }.await()
 
     /** One of those who read a conversation. */
     private class View(private val talk: Talk) : AgentSession by talk {
@@ -354,6 +361,9 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
 
         override fun close() = leave()
     }
+
+    @Serializable
+    private class Started(val pane: Long)
 
     @Serializable
     private class Commands(val commands: List<AgentCommand>)

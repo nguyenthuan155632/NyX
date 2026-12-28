@@ -90,9 +90,10 @@ fun Page(
     pictures: Pictures = DrawnPictures,
     attaching: Attaching? = null,
     commands: CommandBook? = null,
+    newSession: NewSession? = null,
     terminal: (@Composable () -> Unit)? = null,
 ) = CompositionLocalProvider(LocalVoice provides speech.voice()) {
-    MainFrame(null, 0, {}) { bottom -> AgentPage(view, bottom, calls.actions, terminal = terminal, pictures = pictures, attaching = attaching, commands = commands) }
+    MainFrame(null, 0, {}) { bottom -> AgentPage(view, bottom, calls.actions, terminal = terminal, pictures = pictures, attaching = attaching, commands = commands, newSession = newSession) }
 }
 
 /** Stands where the terminal goes, which is not built here. */
@@ -102,10 +103,10 @@ fun TerminalStandIn() = Box(Modifier.fillMaxSize().background(TerminalColors.Dar
 }
 
 /** The way of what is sent, which [uploads] takes. */
-fun attaching(uploads: ScriptedUploads = ScriptedUploads()): Attaching {
+fun attaching(uploads: ScriptedUploads = ScriptedUploads(), takes: Boolean = true): Attaching {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val scope = CoroutineScope(Dispatchers.Main.immediate)
     val files = PictureFiles(app)
     val outgoing = Outgoing(11, scope, phoneWords(), Attachments(scope, phoneWords(), { uploads }, flowOf(true)), { uploads }, flowOf(false))
-    return Attaching(outgoing, Outbox(scope, phoneWords(), FakeLink(scope), { uploads }, Preparer(app, files, { PictureSize.Large }), files), takes = true)
+    return Attaching(outgoing, Outbox(scope, phoneWords(), FakeLink(scope), { uploads }, Preparer(app, files, { PictureSize.Large }), files), takes)
 }

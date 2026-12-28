@@ -10,10 +10,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.ViewRootForTest
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
@@ -48,6 +50,7 @@ import dev.nyx.android.attach.Attaching
 import dev.nyx.android.attach.Source
 import dev.nyx.android.attach.Unfit
 import dev.nyx.android.link.AgentCommand
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.AgentItem.Step
@@ -63,6 +66,7 @@ import dev.nyx.android.screens.PHONE
 import dev.nyx.android.screens.settle
 import dev.nyx.android.screens.show
 import dev.nyx.android.voice.ScriptedSpeech
+import dev.nyx.android.words.phoneWords
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -93,7 +97,7 @@ class AgentPageTest {
 
     private fun open(view: AgentView, millis: Long = 1_000) {
         shown = view
-        compose.show(dark = false) { Page(shown, speech, calls, commands = commands, attaching = attaching) }
+        compose.show(dark = false) { Page(shown, speech, calls, commands = commands, attaching = attaching, newSession = newSession) }
         pause(millis)
     }
 
@@ -704,6 +708,84 @@ class AgentPageTest {
     }
 
     private val prompts get() = compose.onAllNodesWithText("Go on")
+
+    private var newSession by mutableStateOf<NewSession?>(null)
+    private val info = AgentInfo("Fable 5.2", "high", mode = "bypass permissions", cwd = "~/work/nyx")
+
+    private fun offersSession() {
+        newSession = NewSession(starting = false) { calls.made += "new session" }
+    }
+
+    @Test
+    fun `a new session starts with one tap, also while the agent works`() {
+        attaching = attaching()
+        offersSession()
+        open(view(AgentStatus.Working(), long, info = info))
+        tapOn("Add")
+        compose.settle()
+        sees("Photo library")
+        val row = compose.onNodeWithText("New session")
+        row.assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+        row.assertTextEquals("New session", sessionLike(info, null, phoneWords()))
+        // A second tap finds the sheet on its way out.
+        compose.mainClock.autoAdvance = false
+        row.performClick()
+        row.performClick()
+        compose.settle()
+        compose.mainClock.autoAdvance = true
+        assertEquals(listOf("new session"), calls.made)
+        misses("Photo library")
+    }
+
+    @Test
+    fun `one that is starting says so, and no other can be started`() {
+        attaching = attaching()
+        offersSession()
+        open(view(AgentStatus.Finished, long, info = info))
+        compose.runOnUiThread { newSession = NewSession(starting = true) { calls.made += "new session" } }
+        compose.settle()
+        sees("Starting a new session…")
+        tapOn("Add")
+        compose.settle()
+        compose.onNodeWithText("New session").assertTextEquals("New session", "Starting a new session…").assertIsNotEnabled().assertHasNoClickAction()
+        assertEquals(emptyList<String>(), calls.made)
+    }
+
+    @Test
+    fun `while the agent asks, the field that takes the place of the answers has it too`() {
+        attaching = attaching()
+        offersSession()
+        open(permission)
+        tap("Reply with something else")
+        tapOn("Add")
+        compose.settle()
+        tap("New session")
+        compose.settle()
+        assertEquals(listOf("new session"), calls.made)
+    }
+
+    @Test
+    fun `a Mac that takes no pictures can still start a session`() {
+        attaching = attaching(takes = false)
+        offersSession()
+        open(view(AgentStatus.Finished, long))
+        tapOn("Add")
+        compose.settle()
+        sees("New session")
+        sees("In api-server")
+        misses("Photo library")
+    }
+
+    @Test
+    fun `a Mac that cannot start one offers only pictures`() {
+        attaching = attaching()
+        open(view(AgentStatus.Finished, long, info = info))
+        tapOn("Add from the phone")
+        compose.settle()
+        sees("Add a picture")
+        sees("Photo library")
+        misses("New session")
+    }
 
     @Test
     fun `what is sent is there at once, and the prompt of the Mac takes its place`() {

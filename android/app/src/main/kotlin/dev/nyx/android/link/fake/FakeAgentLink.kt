@@ -10,6 +10,7 @@ import dev.nyx.android.link.PictureData
 import dev.nyx.android.link.PictureRef
 import dev.nyx.android.link.SentFile
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.pane
 import dev.nyx.android.link.pictures
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -20,9 +21,12 @@ class FakeAgentLink(
     private val scope: CoroutineScope,
     private val link: NyxLink,
     private val album: FakeAlbum = FakeAlbum(),
+    /** Changes the workspace of the stand-in Mac when an agent is started here. */
+    private val edit: ((Workspace) -> Workspace) -> Unit = {},
     private val now: () -> Long = { System.currentTimeMillis() / 1000 },
 ) : AgentLink {
     private val playing = mutableMapOf<Long, FakeAgentSession>()
+    private var nextId = 7000L
 
     /** Everybody who reads the same agent sees the same play, as they would on a real Mac. */
     override fun open(pane: Long): AgentSession = playing.getOrPut(pane) {
@@ -45,6 +49,20 @@ class FakeAgentLink(
         return if (ref == null) Loaded.Failed("This picture is gone.") else Loaded.Ready(FakePictures.read(ref, maxSide))
     }
 
+    /** The tab is there at once, and the agent in it after [START_MS]. */
+    override suspend fun startLike(pane: Long): Long? {
+        delay(FakeLink.CHANGE_MS)
+        val like = link.workspace.value.pane(pane)
+        if (like == null || !link.state.value.isUp) return null
+        val new = nextId++
+        edit { it.withTabLike(pane, Pane(new, "shell", Pane.Kind.Shell, Pane.State.Idle), id = nextId++) }
+        scope.launch {
+            delay(START_MS)
+            edit { now -> now.changePane(new) { Pane(new, like.name, Pane.Kind.Agent, Pane.State.Idle, info = like.info?.copy(contextPct = null)) } }
+        }
+        return new
+    }
+
     /** Whether the agent takes them: not while it asks something. */
     internal fun hand(pane: Long, text: String, pictures: List<PictureRef>, files: List<SentFile>): Boolean =
         playing[pane]?.hand(text, pictures, files) ?: true
@@ -55,8 +73,11 @@ class FakeAgentLink(
         override fun choose(ask: String, index: Int, refused: (String, Boolean) -> Unit) = Unit
     }
 
-    private companion object {
-        const val PICTURE_MS = 400L
+    companion object {
+        private const val PICTURE_MS = 400L
+
+        /** Until the program of a new agent runs. */
+        const val START_MS = 1_500L
     }
 }
 

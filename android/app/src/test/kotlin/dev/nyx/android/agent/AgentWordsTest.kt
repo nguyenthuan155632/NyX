@@ -37,6 +37,19 @@ class AgentWordsTest {
     }
 
     @Test
+    fun `a new session says what it has of this one, as far as that is known`() {
+        fun like(info: AgentInfo?, folder: String? = null) = sessionLike(info, folder, words).replace('\u00A0', ' ')
+        val all = AgentInfo("Fable 5.2", "high", 14, "$0.32", "bypass permissions", "~/work/nyx", "main")
+        assertEquals("Fable 5.2 · high effort · bypass permissions · in nyx", like(all, "~/elsewhere"))
+        assertEquals("Fable 5.2 · in web", like(AgentInfo("Fable 5.2", mode = "default"), "~/code/web/"))
+        assertEquals("GPT 5.5 · plan mode", like(AgentInfo("GPT 5.5", mode = "plan")))
+        assertEquals("High effort · in ~", like(AgentInfo(effort = "high"), "~"))
+        assertEquals("In /", like(null, "/"))
+        assertEquals("Like this one, in a new tab", like(null))
+        assertEquals("Like this one, in a new tab", like(AgentInfo("", " ", mode = "", cwd = ""), ""))
+    }
+
+    @Test
     fun `without a place the status stands alone`() {
         assertEquals("Working", status(AgentStatus.Working(), null).text)
         assertEquals("Ready", status(AgentStatus.Ready, " ").text)

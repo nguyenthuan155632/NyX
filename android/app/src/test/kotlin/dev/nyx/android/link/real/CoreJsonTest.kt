@@ -19,6 +19,7 @@ class CoreJsonTest {
         assertEquals("""{"t":"ping"}""", CoreJson.write(Request.Ping))
         assertEquals("""{"t":"forget"}""", CoreJson.write(Request.Forget))
         assertEquals("""{"t":"new_tab","window":1}""", CoreJson.write(Request.NewTab(1)))
+        assertEquals("""{"t":"agent_like","pane":7}""", CoreJson.write(Request.AgentLike(7)))
         assertEquals("""{"t":"answer","pane":7,"text":"yes"}""", CoreJson.write(Request.Answer(7, "yes")))
         assertEquals("""{"device_id":"ab","key":"cd"}""", CoreJson.write(Credentials("ab", "cd")))
     }

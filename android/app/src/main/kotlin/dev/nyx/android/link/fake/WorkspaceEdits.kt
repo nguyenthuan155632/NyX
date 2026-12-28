@@ -22,6 +22,14 @@ fun Workspace.changePane(pane: Long, change: (Pane) -> Pane): Workspace = change
     tab.copy(panes = tab.panes.map { if (it.id == pane) change(it) else it })
 }
 
+/** With another tab, [id], behind the last one of the window of [pane]. It is in the same folder and has [added] alone. */
+fun Workspace.withTabLike(pane: Long, added: Pane, id: Long): Workspace = copy(
+    windows = windows.map { window ->
+        val like = window.tabs.find { tab -> tab.panes.any { it.id == pane } } ?: return@map window
+        window.copy(tabs = window.tabs + like.copy(id = id, layout = Layout.Leaf(added.id), panes = listOf(added)))
+    },
+)
+
 private fun Workspace.changeTabOf(pane: Long, change: (Tab) -> Tab?): Workspace = copy(
     windows = windows.map { window ->
         window.copy(

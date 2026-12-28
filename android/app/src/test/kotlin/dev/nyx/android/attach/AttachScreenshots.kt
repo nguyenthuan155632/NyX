@@ -8,9 +8,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import dev.nyx.android.agent.NewSession
 import dev.nyx.android.agent.Page
 import dev.nyx.android.agent.SINCE
+import dev.nyx.android.agent.sessionLike
 import dev.nyx.android.agent.view
+import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.NotTaken.Why
@@ -99,6 +102,17 @@ class AttachScreenshots(private val theme: String) {
     fun sheetWithFiles() = picture("attach-sheet-files") {
         Page(ready, attaching = attaching)
         PickingSheet(Picking({}, {}, {}, files = {}), {})
+    }
+
+    @Test
+    fun sheetWithNewSession() = picture("attach-sheet-new-session") {
+        Page(ready, attaching = attaching)
+        PickingSheet(Picking({}, {}, {}, files = {}), {}, SessionRow(sessionLike(AgentInfo("Fable 5.2", "high", mode = "bypass permissions", cwd = "~/nyx"), null, phoneWords())) {})
+    }
+
+    @Test
+    fun newSessionStarting() = picture("attach-new-session-starting") {
+        Page(ready, attaching = attaching, newSession = NewSession(starting = true) {})
     }
 
     @Test

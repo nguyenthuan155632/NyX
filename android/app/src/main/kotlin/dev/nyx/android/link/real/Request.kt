@@ -138,6 +138,10 @@ internal sealed interface Request {
     data class AgentRestart(val pane: Long) : Request
 
     @Serializable
+    @SerialName("agent_like")
+    data class AgentLike(val pane: Long) : Request
+
+    @Serializable
     @SerialName("git_watch")
     data class GitWatch(val repo: String? = null) : Request
 

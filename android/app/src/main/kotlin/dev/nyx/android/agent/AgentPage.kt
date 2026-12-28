@@ -53,6 +53,7 @@ import dev.nyx.android.attach.Attaching
 import dev.nyx.android.attach.Echo
 import dev.nyx.android.attach.NoteActions
 import dev.nyx.android.attach.OnPicture
+import dev.nyx.android.attach.SessionRow
 import dev.nyx.android.attach.dropsPictures
 import dev.nyx.android.attach.rememberAttachField
 import dev.nyx.android.attach.rememberDraft
@@ -118,6 +119,9 @@ class AgentActions(
     val lookBeside: (() -> Unit)? = look,
 )
 
+/** Starts another agent like this one, in a tab of its own. It is [starting] until there is something to go to. */
+class NewSession(val starting: Boolean, val start: () -> Unit)
+
 /** Hears whether the agent has a text, or why it has not. */
 class Sent(val done: () -> Unit, val failed: (Unsent) -> Unit)
 
@@ -147,6 +151,8 @@ fun AgentPage(
     pictures: Pictures = NoPictures,
     attaching: Attaching? = null,
     commands: CommandBook? = null,
+    /** Null when the Mac cannot. */
+    newSession: NewSession? = null,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val low = maxHeight < LowBelow && maxWidth >= WideFrom
@@ -154,7 +160,7 @@ fun AgentPage(
         val shape = if (low) DockShape.Beside(bottom) else DockShape.Below(bottom, maxHeight * 0.75f)
         // The chat keeps its place, and with it what is open there, when the page gets wider or narrower.
         Row(Modifier.fillMaxSize()) {
-            Chat(view, pictures, shape, bottom, actions, attaching, commands, switch = !both, Modifier.weight(1f).fillMaxHeight(), onHoldTitle)
+            Chat(view, pictures, shape, bottom, actions, attaching, newSession, commands, switch = !both, Modifier.weight(1f).fillMaxHeight(), onHoldTitle)
             if (both) TerminalBeside(titled = insteadOfTerminal == null, insteadOfTerminal ?: terminal)
         }
     }
@@ -168,6 +174,7 @@ private fun Chat(
     bottom: Dp,
     actions: AgentActions,
     attaching: Attaching?,
+    newSession: NewSession?,
     commands: CommandBook?,
     switch: Boolean,
     modifier: Modifier,
@@ -319,6 +326,7 @@ private fun Chat(
                     },
                     onAnswers = if (ask != null) ({ writingTo = null }) else null,
                     attach = attach,
+                    newSession = newSession,
                     offer = offer,
                     overShown = !teamSeen || view.items.isEmpty(),
                     over = if (online && count.working > 0) ({ TeamBar(count.working, asking != null, { typing.putAway(); showsTeam = true }, it) }) else null,
@@ -342,7 +350,13 @@ private fun Chat(
         }
     }
 
-    AttachFieldSheet(attach)
+    AttachFieldSheet(
+        attach,
+        newSession?.let {
+            val note = if (it.starting) stringResource(R.string.new_session_starting) else sessionLike(view.info, view.folder, rememberWords())
+            SessionRow(note, if (it.starting) null else it.start)
+        },
+    )
     if (showsInfo && view.info != null) InfoSheet(view.name, view.info) { showsInfo = false }
     // With a new conversation all of them are gone, and the sheet does not come up again with the next one.
     LaunchedEffect(count.all == 0, view.items.isEmpty()) { if (count.all == 0 && view.items.isNotEmpty()) showsTeam = false }

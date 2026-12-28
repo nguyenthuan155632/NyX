@@ -726,6 +726,46 @@ class InsideTest {
     }
 
     @Test
+    fun `a new session gives its pane, or why there is none`() = with { link ->
+        val agents = RustAgentLink(link.wire)
+        suspend fun TestScope.start(): Long? = async { agents.startLike(7) }.also { pass() }.await()
+        pass()
+        mac.replies = { if (it is Request.AgentLike) ok("""{"pane":52}""") else ok("null") }
+        assertEquals(52L, start())
+        assertEquals(listOf(Request.AgentLike(7)), asked<Request.AgentLike>())
+        assertEquals(emptyList<String>(), problems)
+
+        mac.replies = { no("this pane is kept on the Mac") }
+        assertNull(start())
+        mac.replies = { Answer.Failed(CoreError(CoreError.TIMED_OUT)) }
+        assertNull(start())
+        // What never left was not done.
+        mac.vanish()
+        pass()
+        assertNull(start())
+        assertEquals(
+            listOf(
+                "Couldn’t start a new session: this pane is kept on the Mac.",
+                "Couldn’t start a new session: the Mac didn’t reply in time. It may have been done all the same. Look before you try again.",
+                "Couldn’t start a new session: the connection was lost.",
+            ),
+            problems,
+        )
+    }
+
+    @Test
+    fun `a new session that nobody waits for any more is still told of`() = with { link ->
+        pass()
+        mac.requestMs = 1_000
+        mac.replies = { no("there is no room") }
+        val waits = launch { RustAgentLink(link.wire).startLike(7) }
+        pass()
+        waits.cancel()
+        pass(2_000)
+        assertEquals(listOf("Couldn’t start a new session: there is no room."), problems)
+    }
+
+    @Test
     fun `a reply that got as far as the prompt is one that may have arrived`() = with { link ->
         val session = RustAgentLink(link.wire).open(7)
         pass()

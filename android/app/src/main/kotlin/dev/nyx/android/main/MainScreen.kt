@@ -42,6 +42,7 @@ import androidx.navigation.toRoute
 import dev.nyx.android.AppContainer
 import dev.nyx.android.R
 import dev.nyx.android.agent.AgentScreen
+import dev.nyx.android.agent.NewSession
 import dev.nyx.android.agent.pictures.PictureStore
 import dev.nyx.android.agent.sub.SubAgentScreen
 import dev.nyx.android.attach.Attaching
@@ -247,6 +248,8 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 val takesPictures = features?.contains(Feature.Uploads) == true
                 val takesFiles = link.limits.collectAsStateWithLifecycle().value.file != null
                 val inTerminal = stringResource(R.string.agent_command_choose)
+                val startsSessions = features?.contains(Feature.NewSessions) == true
+                val starting by container.newSessions.starting.collectAsStateWithLifecycle()
                 // The look in the place of the terminal, on a screen that shows both sides.
                 var beside by rememberSaveable { mutableStateOf(false) }
                 AgentScreen(
@@ -275,6 +278,9 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     onLookBeside = if (has(Feature.Look)) ({ beside = !beside }) else null,
                     attaching = remember(outbox, route.pane, takesPictures, takesFiles) {
                         Attaching(outbox.agent(route.pane), outbox, takesPictures, takesPictures && takesFiles)
+                    },
+                    newSession = remember(entry, startsSessions, route.pane in starting) {
+                        NewSession(route.pane in starting) { nav.from(entry) { container.newSessions.start(route.pane) } }.takeIf { startsSessions }
                     },
                     onSub = { step -> nav.from(entry) { nav.navigate(SubAgentRoute(route.pane, step.id, step.agent?.name.orEmpty())) } },
                     onMenu = { leaves ->
@@ -310,6 +316,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 if (pane.kind == Pane.Kind.Agent) nav.toAgent(window, tab, pane.id, ::has) else nav.navigate(TerminalRoute(window, tab, pane.id))
             }
         }
+        FollowNewSessions(container.newSessions, nav)
         // After the graph is set: a notification can lead here before the first frame.
         FollowNotices(container.notices) { request ->
             when (request) {

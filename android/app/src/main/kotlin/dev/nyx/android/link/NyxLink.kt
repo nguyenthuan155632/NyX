@@ -94,6 +94,9 @@ enum class Feature(val id: String) {
     Uploads("upload"),
     UploadFiles("upload_files"),
     Discard("git_discard"),
+
+    /** Another agent like one that is there, in a tab of its own. */
+    NewSessions("agent_like"),
 }
 
 /** The app's only way to the NyX on the Mac. Every call returns at once; the flows tell what came of it. */

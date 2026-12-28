@@ -22,6 +22,13 @@ interface AgentLink {
      * started the subagent whose picture it is.
      */
     suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int, sub: String? = null): Loaded<PictureData>
+
+    /**
+     * Opens a tab with a new agent like the one in [pane]: the same program, model, effort, mode and folder. Gives the pane
+     * where it starts, or null when that did not work, which the user was told by then. Whoever asks may stop waiting: it is
+     * done and told all the same.
+     */
+    suspend fun startLike(pane: Long): Long?
 }
 
 /**

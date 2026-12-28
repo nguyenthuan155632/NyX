@@ -118,6 +118,8 @@ switch to the terminal are theirs. The rest reads as a chat:
 - The reply field floats over the end of the conversation, which fades out below it. From the field down to the keyboard
   there is only the ground. Under the bar at the top the text fades out too. When the agent asks, the sheet with the
   answers takes the place of the field, and its last row leads to the field.
+- The **+** before the text opens the sheet with what can be added: the ways to a picture or a file, and in a card of its
+  own below them **New session**, whose note says what it has of this one. While that starts a note over the field says so.
 - The keyboard comes up only with a tap in a field, or on the row that leads to it from the answers. It goes when
   something is sent, when the conversation is dragged, with Back and when the app is left (`Typing`). The same holds for
   every field that sends; a sheet is not dragged for it.
