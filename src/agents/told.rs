@@ -58,9 +58,15 @@ pub fn info(info: Info, branch: Option<&str>, tilde: impl Fn(&Path) -> String) -
 }
 
 /// The same, with what its transcript says where nothing else did. `None` when
-/// nothing is known.
+/// nothing is known. Of Codex the transcript knows the settings better, see [`Info::over`].
 pub fn info_with(mut info: AgentInfo, read: Option<&Info>) -> Option<AgentInfo> {
     if let Some(read) = read {
+        let first = read.rights.is_some();
+        for (known, read) in [(&mut info.model, &read.model), (&mut info.effort, &read.effort), (&mut info.mode, &read.mode)] {
+            if first && read.is_some() {
+                known.clone_from(read);
+            }
+        }
         for (known, read) in [(&mut info.model, &read.model), (&mut info.effort, &read.effort), (&mut info.cost, &read.cost), (&mut info.mode, &read.mode)] {
             if known.is_none() {
                 known.clone_from(read);

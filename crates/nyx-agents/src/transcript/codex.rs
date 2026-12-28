@@ -11,7 +11,7 @@ use super::picture::{Picture, PictureSource};
 use super::queue::From;
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::{Row, Step, StepDetail, StepKind, limits, refusal, step};
-use crate::info::{self, Info};
+use crate::info::{self, Info, Rights};
 use crate::text::{capped, file_name, one_line};
 
 /// The item in `line`, when it is one that was completed.
@@ -68,22 +68,69 @@ pub(super) fn rows(line: &str) -> Vec<Row> {
     row.into_iter().collect()
 }
 
-/// What it runs with: each turn says its model and how hard it thinks, and each
-/// answer how much of the context it took.
+/// What it runs with: each turn says its settings, and so does each change of them
+/// between two turns. Each answer says how much of the context it took.
 fn runs(line: &str) -> Option<Info> {
-    if !line.contains("\"turn_context\"") && !line.contains("\"token_count\"") {
+    if !["\"turn_context\"", "\"thread_settings_applied\""].iter().any(|kind| line.contains(kind)) && !line.contains("\"token_count\"") {
         return None;
     }
     let top: Value = serde_json::from_str(line).ok()?;
     let payload = top.get("payload")?;
     if top_is(&top, "turn_context") {
-        let model = text_of(payload, "model");
-        return Some(Info { model: model.and_then(info::model), model_id: model.and_then(info::model_id), effort: text_of(payload, "effort").and_then(info::word), ..Info::default() });
+        // It was called `mode` once.
+        let policy = payload.get("sandbox_policy");
+        let sandbox = policy.and_then(|policy| text_of(policy, "type").or(text_of(policy, "mode")));
+        return Some(settings(payload, "effort", sandbox));
+    }
+    if top_is(payload, "thread_settings_applied") {
+        let all = payload.get("thread_settings")?;
+        return Some(settings(all, "reasoning_effort", all.get("permission_profile").and_then(|profile| sandbox_of(profile, all))));
     }
     let count = payload.get("info").filter(|_| top_is(payload, "token_count"))?;
     let used = count.get("last_token_usage")?.get("total_tokens")?.as_u64()?;
     let used = used.saturating_mul(100).checked_div(count.get("model_context_window")?.as_u64()?)?;
     Some(Info { context_pct: Some(info::percent(used.min(100) as u32)), ..Info::default() })
+}
+
+/// All that `said` has of the settings. `effort`: under which name it has that.
+fn settings(said: &Value, effort: &str, sandbox: Option<&str>) -> Info {
+    let known = |words: &[&'static str], said: Option<&str>| words.iter().copied().find(|word| said == Some(word));
+    let (model, approval, reviewer) = (text_of(said, "model"), text_of(said, "approval_policy"), text_of(said, "approvals_reviewer"));
+    let rights = Rights {
+        approval: known(&["on-request", "never"], approval),
+        reviewer: known(&["user", "auto_review"], reviewer),
+        sandbox: known(&["read-only", "workspace-write", "danger-full-access"], sandbox),
+    };
+    let mode = match (approval, reviewer, sandbox) {
+        (Some("never"), _, Some("danger-full-access")) => "bypass permissions".into(),
+        (Some("on-request"), Some("auto_review"), _) => [Some("auto-review"), sandbox].into_iter().flatten().collect::<Vec<_>>().join(", "),
+        _ => [approval, sandbox].into_iter().flatten().collect::<Vec<_>>().join(", "),
+    };
+    Info {
+        model: model.and_then(info::model),
+        model_id: model.and_then(info::model_id),
+        effort: text_of(said, effort).and_then(info::word),
+        mode: info::word(&mode),
+        rights: Some(rights),
+        ..Info::default()
+    }
+}
+
+/// The sandbox that a permission profile stands for, as a change of the settings has only
+/// that. `None` for one with rules of its own.
+fn sandbox_of(profile: &Value, settings: &Value) -> Option<&'static str> {
+    if top_is(profile, "disabled") {
+        return Some("danger-full-access");
+    }
+    let named = settings.get("active_permission_profile").and_then(|active| text_of(active, "id"));
+    if named == Some(":workspace") {
+        return Some("workspace-write");
+    }
+    // Everything can be read, and that is all.
+    let files = profile.get("file_system").filter(|files| top_is(files, "restricted"))?;
+    let [only] = files.get("entries")?.as_array()?.as_slice() else { return None };
+    let root = only.pointer("/path/value/kind").and_then(Value::as_str) == Some("root");
+    (root && text_of(only, "access") == Some("read")).then_some("read-only")
 }
 
 fn done(mut step: Step) -> Step {

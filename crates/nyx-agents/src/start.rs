@@ -22,9 +22,13 @@ const MODES: [(&str, &str); 6] = [
     ("bypass permissions", "bypassPermissions"),
 ];
 
+/// The efforts of the models of Codex 0.180.0. It takes any word and says nothing.
+const CODEX_EFFORTS: [&str; 7] = ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+
 /// The line for a shell that starts `agent` as one that runs with `info`. The folder is
-/// not in it: the shell has to be there. Of Codex only the model is taken over.
+/// not in it: the shell has to be there.
 pub fn like(agent: Agent, info: &Info) -> String {
+    let mut settings: Vec<String> = Vec::new();
     let mut words = vec![agent.program()];
     let model = info.model_id.as_deref();
     match agent {
@@ -35,14 +39,33 @@ pub fn like(agent: Agent, info: &Info) -> String {
                 words.extend(value.into_iter().flat_map(|value| [flag, value]));
             }
         }
-        Agent::Codex => words.extend(model.into_iter().flat_map(|model| ["-m", model])),
+        Agent::Codex => {
+            words.extend(model.into_iter().flat_map(|model| ["-m", model]));
+            let rights = info.rights.unwrap_or_default();
+            if (rights.approval, rights.sandbox) == (Some("never"), Some("danger-full-access")) {
+                words.push("--dangerously-bypass-approvals-and-sandbox");
+            } else {
+                // Everything can be reached only where it is known when it asks.
+                let sandbox = rights.sandbox.filter(|sandbox| rights.approval.is_some() || *sandbox != "danger-full-access");
+                for (flag, value) in [("-a", rights.approval), ("-s", sandbox)] {
+                    words.extend(value.into_iter().flat_map(|value| [flag, value]));
+                }
+            }
+            // These two have no option of their own. Who is asked has to be said: with
+            // `-a on-request -s workspace-write` alone it is not the person.
+            let reviewer = rights.reviewer.filter(|_| rights.approval == Some("on-request"));
+            let effort = info.effort.as_deref().filter(|effort| CODEX_EFFORTS.contains(effort));
+            settings.extend(reviewer.map(|who| format!("approvals_reviewer={who}")));
+            settings.extend(effort.map(|effort| format!("model_reasoning_effort={effort}")));
+            words.extend(settings.iter().flat_map(|setting| ["-c", setting.as_str()]));
+        }
     }
     words.into_iter().map(quoted).collect::<Vec<_>>().join(" ")
 }
 
 /// `word` as every shell reads it back. `[1m]` at the end of a model would be a pattern.
 fn quoted(word: &str) -> String {
-    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_./:@".contains(&b);
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"-_./:@=".contains(&b);
     if !word.is_empty() && word.bytes().all(plain) { word.into() } else { format!("'{}'", word.replace('\'', r"'\''")) }
 }
 
@@ -52,6 +75,7 @@ mod tests {
 
     use super::*;
     use crate::hook;
+    use crate::transcript::{Conversation, Line};
 
     fn claude(hook: serde_json::Value) -> String {
         let mut input = json!({ "hook_event_name": "PreToolUse", "session_id": "s", "tool_name": "Bash", "tool_input": {} });
@@ -89,10 +113,48 @@ mod tests {
         }
     }
 
+    fn codex(turn: serde_json::Value) -> String {
+        let mut all = Conversation::new(Agent::Codex);
+        all.feed(&Line { offset: 0, text: json!({ "type": "turn_context", "payload": turn }).to_string() });
+        like(Agent::Codex, all.info())
+    }
+
     #[test]
-    fn codex_starts_with_its_model() {
+    fn codex_starts_with_all_that_is_known() {
+        let turn = |approval: &str, reviewer: &str, sandbox: &str, effort: &str| {
+            codex(json!({ "model": "gpt-6.2-sol", "approval_policy": approval, "approvals_reviewer": reviewer, "sandbox_policy": { "type": sandbox }, "effort": effort }))
+        };
+        for sandbox in ["read-only", "workspace-write", "danger-full-access"] {
+            for who in ["user", "auto_review"] {
+                let line = turn("on-request", who, sandbox, "high");
+                assert_eq!(line, format!("codex -m gpt-6.2-sol -a on-request -s {sandbox} -c approvals_reviewer={who} -c model_reasoning_effort=high"));
+            }
+        }
+        // Nobody is asked, so it does not say who.
+        for sandbox in ["read-only", "workspace-write"] {
+            assert_eq!(turn("never", "user", sandbox, "low"), format!("codex -m gpt-6.2-sol -a never -s {sandbox} -c model_reasoning_effort=low"));
+        }
+        assert_eq!(turn("never", "user", "danger-full-access", "max"), "codex -m gpt-6.2-sol --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort=max");
+        for effort in CODEX_EFFORTS {
+            assert_eq!(codex(json!({ "effort": effort })), format!("codex -c model_reasoning_effort={effort}"));
+        }
+    }
+
+    #[test]
+    fn what_codex_does_not_take_is_left_out_one_by_one() {
+        assert_eq!(codex(json!({})), "codex");
+        let sandbox = |kind: &str| json!({ "type": kind });
+        assert_eq!(codex(json!({ "approval_policy": "untrusted", "approvals_reviewer": "user", "sandbox_policy": sandbox("read-only") })), "codex -s read-only");
+        assert_eq!(codex(json!({ "approval_policy": { "granular": {} }, "sandbox_policy": sandbox("danger-full-access") })), "codex");
+        assert_eq!(codex(json!({ "approval_policy": "never", "sandbox_policy": sandbox("external-sandbox") })), "codex -a never");
+        assert_eq!(codex(json!({ "approval_policy": "on-request", "approvals_reviewer": "$(id)" })), "codex -a on-request");
+        assert_eq!(codex(json!({ "model": "a b", "effort": "ludicrous", "approval_policy": "never" })), "codex -a never");
+    }
+
+    #[test]
+    fn the_hooks_of_codex_say_only_its_model() {
         let info = |input: &str| hook::parse(Agent::Codex, input).unwrap().info;
-        let all = info(r#"{"hook_event_name":"Stop","model":"gpt-6.2-sol","permission_mode":"default","effort":{"level":"high"}}"#);
+        let all = info(r#"{"hook_event_name":"Stop","model":"gpt-6.2-sol","permission_mode":"default"}"#);
         assert_eq!(like(Agent::Codex, &all), "codex -m gpt-6.2-sol");
         assert_eq!(like(Agent::Codex, &info(r#"{"hook_event_name":"Stop"}"#)), "codex");
     }

@@ -2,7 +2,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::hook::Agent;
@@ -385,4 +385,43 @@ fn codex_says_how_hard_it_thinks_and_how_full_its_context_is() {
     let turn = json!({ "type": "turn_context", "payload": { "model": "gpt-6.3-astra", "effort": "max", "approval_policy": "never" } });
     all.feed(&Line { offset: 0, text: turn.to_string() });
     assert_eq!((all.info().model.as_deref(), all.info().effort.as_deref()), (Some("gpt-6.3-astra"), Some("max")));
+}
+
+#[test]
+fn codex_says_what_it_may_do_unasked() {
+    let turn = |approval: &str, reviewer: &str, sandbox: Value| json!({ "type": "turn_context", "payload": { "model": "gpt-6.2-sol", "effort": "low", "approval_policy": approval, "approvals_reviewer": reviewer, "sandbox_policy": sandbox } });
+    let changed = |approval: &str, reviewer: &str, profile: Value, active: Value| {
+        let all = json!({ "model": "gpt-6-luna", "reasoning_effort": "high", "approval_policy": approval, "approvals_reviewer": reviewer, "permission_profile": profile, "active_permission_profile": active });
+        json!({ "type": "event_msg", "payload": { "type": "thread_settings_applied", "thread_id": "t", "thread_settings": all } })
+    };
+    let files = |entries: Value| json!({ "type": "managed", "network": "restricted", "file_system": { "type": "restricted", "entries": entries } });
+    let root = json!({ "path": { "type": "special", "value": { "kind": "root" } }, "access": "read" });
+    let shop = json!({ "path": { "type": "path", "path": "/Users/sam/work/shop" }, "access": "write" });
+    let (never, asks) = (Some("never"), Some("on-request"));
+    // One conversation: whatever was said last counts, and nothing is left of what was before.
+    let mut all = Conversation::new(Agent::Codex);
+    for (line, mode, approval, sandbox) in [
+        (turn("on-request", "user", json!({ "type": "read-only" })), "on-request, read-only", asks, Some("read-only")),
+        (turn("never", "user", json!({ "mode": "danger-full-access" })), "bypass permissions", never, Some("danger-full-access")),
+        (turn("on-request", "auto_review", json!({ "type": "workspace-write", "network_access": false })), "auto-review, workspace-write", asks, Some("workspace-write")),
+        (changed("never", "user", json!({ "type": "disabled" }), Value::Null), "bypass permissions", never, Some("danger-full-access")),
+        (changed("on-request", "user", files(json!([root, shop])), json!({ "id": ":workspace" })), "on-request, workspace-write", asks, Some("workspace-write")),
+        (changed("on-request", "user", files(json!([root])), Value::Null), "on-request, read-only", asks, Some("read-only")),
+        (changed("never", "user", json!({ "type": "disabled" }), Value::Null), "bypass permissions", never, Some("danger-full-access")),
+        // Rules of its own are none of the three.
+        (changed("on-request", "user", files(json!([root, shop])), json!({ "id": "mine" })), "on-request", asks, None),
+        (turn("untrusted", "user", json!({ "type": "external-sandbox" })), "untrusted, external-sandbox", None, None),
+    ] {
+        all.feed(&Line { offset: 0, text: line.to_string() });
+        let (info, changes) = (all.info(), line["type"] == "event_msg");
+        let rights = info.rights.unwrap();
+        assert_eq!((info.mode.as_deref(), rights.approval, rights.sandbox), (Some(mode), approval, sandbox), "{line}");
+        assert_eq!((info.model.as_deref(), info.effort.as_deref()), if changes { (Some("gpt-6-luna"), Some("high")) } else { (Some("gpt-6.2-sol"), Some("low")) });
+    }
+    // How full its context is takes nothing of it away, and an older page neither.
+    let count = json!({ "type": "event_msg", "payload": { "type": "token_count", "info": { "model_context_window": 100, "last_token_usage": { "total_tokens": 7 } } } });
+    let before = all.info().clone();
+    all.feed(&Line { offset: 0, text: count.to_string() });
+    all.prepend(&[Line { offset: 0, text: turn("never", "user", json!({ "type": "read-only" })).to_string() }]);
+    assert_eq!(all.info(), &crate::Info { context_pct: Some(7), ..before });
 }

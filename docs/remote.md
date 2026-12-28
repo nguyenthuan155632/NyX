@@ -652,7 +652,7 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 
 - All of it is to be shown as it is. `effort` is the word of the agent (`low`, `medium`, `high`,
   `xhigh`, `max`), `mode` is `default`, `plan`, `accept edits`, `bypass permissions`, `auto` or
-  `don't ask`, and either can be a word that is not among these.
+  `don't ask`, of Codex also as `on-request, read-only`, and either can be a word that is not among these.
 - `context_pct` is a number from 0 to 100. The rest are strings.
 - What is not known is left out, not guessed: Codex says no `cost`, and Claude Code says how
   full its context is and what it cost only [in its status line](agents.md#what-it-runs-with).
@@ -710,13 +710,19 @@ goes with it, and that one is left as it is.
 
   ```
   claude --model 'claude-opus-5-6[1m]' --permission-mode bypassPermissions --effort xhigh
-  codex -m gpt-6.2-sol
+  codex -m gpt-6.2-sol -a on-request -s read-only -c approvals_reviewer=user -c model_reasoning_effort=high
+  codex -m gpt-6.2-sol --dangerously-bypass-approvals-and-sandbox -c model_reasoning_effort=max
   ```
 
 - **What is not known is left out**, and is then as the program has it by itself. The model is given
   by its id, which the hooks and the transcript say; when only its name is known, as after a change of
   the model until the agent goes on, it is left out. So is a mode or an effort that is not among
-  those of [`info`](#what-it-runs-with). Of Codex only the model is taken over, not its mode or effort.
+  those of [`info`](#what-it-runs-with).
+- **Of Codex** the approval policy, the sandbox and the effort come from [its rollout](agents.md#what-it-runs-with).
+  An approval policy that `-a` does not take any more, as `untrusted`, is left out, and `danger-full-access` with it. Who is
+  asked is said too: with `-a on-request -s workspace-write` alone Codex 0.180.0 reviews by itself. That and the effort have
+  no option of their own, so they go with `-c`, for which Codex shows a warning that it is deprecated. Folders
+  that were added, network access within the sandbox, and a profile are not taken over.
 - **The reply comes once the tab is open**, before the agent runs. The pane is a `shell` in the
   workspace until the agent has started, most often after a second or two, and `agent_open` is refused for as
   long. Text for it is refused until the command was typed. Whether the agent then started

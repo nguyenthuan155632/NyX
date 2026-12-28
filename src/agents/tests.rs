@@ -273,3 +273,16 @@ fn a_status_line_says_what_the_hooks_do_not() {
     assert_eq!(info, nyx_remote::AgentInfo { cost: word("$0.32"), cwd: word("~/w"), branch: word("main"), ..short });
     assert_eq!(told::info_short(nyx_remote::AgentInfo { cost: word("$1"), ..Default::default() }), None);
 }
+
+#[test]
+fn a_phone_is_told_the_settings_of_codex_as_its_transcript_has_them() {
+    use nyx_agents::transcript::{Conversation, Line};
+    let word = |word: &str| Some(word.to_string());
+    let hook = nyx_remote::AgentInfo { model: word("gpt-6.2-sol"), mode: word("default"), branch: word("main"), ..Default::default() };
+    let mut read = Conversation::new(Agent::Codex);
+    let turn = r#"{"type":"turn_context","payload":{"model":"gpt-6-luna","effort":"high","approval_policy":"on-request","approvals_reviewer":"user","sandbox_policy":{"type":"read-only"}}}"#;
+    read.feed(&Line { offset: 0, text: turn.into() });
+    let told = told::info_with(hook.clone(), Some(read.info())).unwrap();
+    assert_eq!(told, nyx_remote::AgentInfo { model: word("gpt-6-luna"), effort: word("high"), mode: word("on-request, read-only"), ..hook.clone() });
+    assert_eq!(told::info_with(hook.clone(), Some(Conversation::new(Agent::Codex).info())), Some(hook));
+}

@@ -30,12 +30,41 @@ pub struct Info {
     pub cost: Option<String>,
     /// What it may do unasked: "default", "plan", "bypass permissions".
     pub mode: Option<String>,
+    /// What `mode` says of Codex, as its command line takes it. Only the transcript has it,
+    /// in lines that say all the settings at once.
+    pub rights: Option<Rights>,
     pub cwd: Option<PathBuf>,
+}
+
+/// What Codex may do unasked, in words that its options take. `None` is one that is not
+/// known, or that no option can say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rights {
+    /// When it asks: `on-request` or `never`.
+    pub approval: Option<&'static str>,
+    /// Who is asked: `user` or `auto_review`.
+    pub reviewer: Option<&'static str>,
+    /// What its commands can reach: `read-only`, `workspace-write` or `danger-full-access`.
+    pub sandbox: Option<&'static str>,
 }
 
 impl Info {
     /// This, and `older` where this says nothing.
-    pub fn over(self, older: Info) -> Info {
+    ///
+    /// Where only `older` has the rights of Codex, its settings are of the transcript, and
+    /// this is of the hooks: those say "default" for most of what it may do, and nothing when a
+    /// setting is changed.
+    pub fn over(mut self, mut older: Info) -> Info {
+        if self.rights.is_some() {
+            // It says all of them, so what it leaves out is not as it was.
+            (older.effort, older.mode) = (None, None);
+        } else if older.rights.is_some() {
+            self.mode = older.mode.take().or(self.mode);
+            self.effort = older.effort.take().or(self.effort);
+            if older.model_id.is_some() {
+                (self.model, self.model_id) = (older.model.take(), older.model_id.take());
+            }
+        }
         let model = self.model.or(older.model);
         // One of before, when only the name of the new one was said.
         let of_another = |id: &String| id.starts_with("claude-") && self::model(id) != model;
@@ -47,6 +76,7 @@ impl Info {
             context_pct: self.context_pct.or(older.context_pct),
             cost: self.cost.or(older.cost),
             mode: self.mode.or(older.mode),
+            rights: self.rights.or(older.rights),
             cwd: self.cwd.or(older.cwd),
         }
     }
@@ -181,6 +211,21 @@ mod tests {
         let old = Info { model: Some("Opus 5.6".into()), effort: Some("high".into()), ..Info::default() };
         let new = Info { model: Some("Haiku 5.5".into()), context_pct: Some(3), ..Info::default() };
         assert_eq!(new.over(old), Info { model: Some("Haiku 5.5".into()), effort: Some("high".into()), context_pct: Some(3), ..Info::default() });
+    }
+
+    #[test]
+    fn the_transcript_of_codex_knows_its_settings_better_than_its_hooks() {
+        let of = |id: &str, mode: &str| Info { model: model(id), model_id: model_id(id), mode: word(mode), ..Info::default() };
+        let rights = Some(Rights { approval: Some("never"), ..Rights::default() });
+        let read = Info { effort: word("low"), rights, ..of("gpt-6.3-astra", "never") };
+        let hook = Info { cwd: Some("/w".into()), ..of("gpt-6.2-sol", "default") };
+        let both = hook.clone().over(read.clone());
+        assert_eq!(both, Info { cwd: Some("/w".into()), ..read.clone() });
+        // Without them the hook counts, as with Claude Code.
+        assert_eq!(hook.clone().over(Info { rights: None, ..read.clone() }).mode, hook.mode);
+        // The next settings leave nothing of the ones before.
+        let next = Info { rights: Some(Rights::default()), ..of("gpt-6-luna", "") };
+        assert_eq!(next.clone().over(read), next);
     }
 
     #[test]

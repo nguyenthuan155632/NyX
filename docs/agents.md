@@ -184,15 +184,24 @@ it may do unasked (`mode`) and its folder. Each part is there only when one of t
 
 | | Claude Code | Codex |
 |---|---|---|
-| Model | Every hook but a few, the status line, and each answer in the transcript | Every hook, the status line, and `turn_context` in the rollout |
-| Effort | `effort.level` in the hooks around a tool and in `Stop`, and each answer in the transcript | `turn_context` |
+| Model | Every hook but a few, the status line, and each answer in the transcript | Every hook, the status line, and the settings in the rollout |
+| Effort | `effort.level` in the hooks around a tool and in `Stop`, and each answer in the transcript | The settings in the rollout |
 | Context | Only the status line | The status line, and `token_count` in the rollout |
 | Cost | Only the status line | Nothing |
-| Mode | `permission_mode` in the hooks, and `permission-mode` lines in the transcript | `permission_mode` in the hooks |
+| Mode | `permission_mode` in the hooks, and `permission-mode` lines in the transcript | The settings in the rollout, else `permission_mode` in the hooks |
 | Folder | `cwd` in the hooks | The same |
 
 - **What was said last counts**, part by part, of the hooks and the status line. A new session forgets
   what the one before ran with. What only the transcript says fills what is still missing.
+- **The settings of Codex** are in two lines of its rollout: `turn_context`, at the start of each turn, and
+  `thread_settings_applied`, when they are applied or changed. Each says all of them at once, so the last one counts
+  whole, and before the hooks: those have no effort, and say `default` also of a session that only reads. `mode` is
+  the approval policy and the sandbox, as "on-request, read-only"; "auto-review, workspace-write" when Codex
+  reviews by itself what it would ask, and "bypass permissions" for `never` with `danger-full-access`.
+- `rights` has the same in the words of the command line, for [another agent like
+  it](remote.md#another-agent-like-it). `thread_settings_applied` names no sandbox, only a permission profile. Three are
+  known: the one that is `disabled`, `:workspace`, and one that reads everything and writes nothing. Of any other the sandbox
+  is not known.
 - **The status line** is the one that `nyx setup` installs. It hands its text to NyX with
   [`nyx segment`](status-bar.md), under the key `claude` or `codex`, and `Info::of_status_line` reads
   `Opus 5.6 · ctx 14% · $0.32`. With a status line of your own that does not do so, the context and the
@@ -585,7 +594,8 @@ These were built from the documentation or from memory, not from a run:
 
 - Approving `ExitPlanMode` from a hook.
 - Everything of Codex in NyX: it was tried with recorded hooks and a program that stands
-  in for it, not with Codex.
+  in for it, not with Codex. Only the command that starts [another like
+  it](remote.md#another-agent-like-it) was run with Codex 0.180.0, up to its first screen.
 - Codex: Escape for *No*, and a text typed after it. Only `y` was tried.
 - Codex's own question tools. They are marked `needs_terminal`.
 - Whether a Claude Code older than the one tried (2.1.358) accepts settings that
