@@ -13,11 +13,16 @@ use crate::text::one_line;
 
 /// Longest word that is kept, in characters.
 const WORD: usize = 60;
+/// Longest id of a model. One in the cloud of somebody else is a path.
+const ID: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Info {
     /// As a person calls it: "Opus 5.6".
     pub model: Option<String>,
+    /// The id of that model, as the agent takes it: "claude-opus-5-6[1m]". `None` when
+    /// only its name was said.
+    pub model_id: Option<String>,
     /// As the agent calls it: "high".
     pub effort: Option<String>,
     pub context_pct: Option<u8>,
@@ -31,8 +36,13 @@ pub struct Info {
 impl Info {
     /// This, and `older` where this says nothing.
     pub fn over(self, older: Info) -> Info {
+        let model = self.model.or(older.model);
+        // One of before, when only the name of the new one was said.
+        let of_another = |id: &String| id.starts_with("claude-") && self::model(id) != model;
+        let model_id = self.model_id.or(older.model_id).filter(|id| !of_another(id));
         Info {
-            model: self.model.or(older.model),
+            model,
+            model_id,
             effort: self.effort.or(older.effort),
             context_pct: self.context_pct.or(older.context_pct),
             cost: self.cost.or(older.cost),
@@ -50,6 +60,7 @@ impl Info {
         let text = |key: &str| input.get(key).and_then(Value::as_str);
         Info {
             model: text("model").and_then(model),
+            model_id: text("model").and_then(model_id),
             effort: input.get("effort").and_then(|effort| effort.get("level")).and_then(Value::as_str).and_then(word),
             mode: text("permission_mode").and_then(mode),
             cwd: text("cwd").filter(|cwd| !cwd.is_empty()).map(PathBuf::from),
@@ -80,6 +91,12 @@ pub(crate) fn percent(used: u32) -> u8 {
 
 pub(crate) fn word(text: &str) -> Option<String> {
     Some(one_line(text, WORD)).filter(|word| !word.is_empty())
+}
+
+/// `id` when it can be one: nothing else is to get into a command.
+pub(crate) fn model_id(id: &str) -> Option<String> {
+    let fits = |b: u8| b.is_ascii_alphanumeric() || b"-_.:/@[]".contains(&b);
+    (id.len() <= ID && id.starts_with(|c: char| c.is_ascii_alphanumeric()) && id.bytes().all(fits)).then(|| id.into())
 }
 
 /// How a model is called, from its id or its name: `claude-opus-5-6` and
@@ -164,5 +181,22 @@ mod tests {
         let old = Info { model: Some("Opus 5.6".into()), effort: Some("high".into()), ..Info::default() };
         let new = Info { model: Some("Haiku 5.5".into()), context_pct: Some(3), ..Info::default() };
         assert_eq!(new.over(old), Info { model: Some("Haiku 5.5".into()), effort: Some("high".into()), context_pct: Some(3), ..Info::default() });
+    }
+
+    #[test]
+    fn the_id_of_a_model_goes_with_its_name() {
+        let of = |id: &str| Info { model: model(id), model_id: model_id(id), ..Info::default() };
+        let named = |line: &str| Info::of_status_line(line);
+        let id = |info: Info| info.model_id;
+        // The status line says the name of the same one, or of another.
+        assert_eq!(id(named("Opus 5.6 (1M context) · ctx 3%").over(of("claude-opus-5-6[1m]"))).as_deref(), Some("claude-opus-5-6[1m]"));
+        let switched = named("Fable 5.2 · ctx 3%").over(of("claude-opus-5-6"));
+        assert_eq!((switched.model.as_deref(), &switched.model_id), (Some("Fable 5.2"), &None));
+        // What the transcript says fills it, if it is of that one.
+        assert_eq!(id(switched.clone().over(of("claude-fable-5-2"))).as_deref(), Some("claude-fable-5-2"));
+        assert_eq!(id(switched.over(of("claude-opus-5-6"))), None);
+        // One of somebody else does not say its name.
+        let other = "us.anthropic.claude-opus-5-6-v1:0";
+        assert_eq!(id(named("Opus 5.6").over(of(other))).as_deref(), Some(other));
     }
 }

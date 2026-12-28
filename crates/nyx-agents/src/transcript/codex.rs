@@ -77,7 +77,8 @@ fn runs(line: &str) -> Option<Info> {
     let top: Value = serde_json::from_str(line).ok()?;
     let payload = top.get("payload")?;
     if top_is(&top, "turn_context") {
-        return Some(Info { model: text_of(payload, "model").and_then(info::model), effort: text_of(payload, "effort").and_then(info::word), ..Info::default() });
+        let model = text_of(payload, "model");
+        return Some(Info { model: model.and_then(info::model), model_id: model.and_then(info::model_id), effort: text_of(payload, "effort").and_then(info::word), ..Info::default() });
     }
     let count = payload.get("info").filter(|_| top_is(payload, "token_count"))?;
     let used = count.get("last_token_usage")?.get("total_tokens")?.as_u64()?;

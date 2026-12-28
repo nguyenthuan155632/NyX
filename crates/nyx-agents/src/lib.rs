@@ -20,6 +20,7 @@ pub mod commands;
 pub mod hook;
 pub mod info;
 pub mod setup;
+pub mod start;
 pub mod state;
 mod text;
 pub mod transcript;

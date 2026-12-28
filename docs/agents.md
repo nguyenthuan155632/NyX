@@ -200,6 +200,9 @@ it may do unasked (`mode`) and its folder. Each part is there only when one of t
   but not how much is used, and that is not counted here from the transcript: what Claude Code
   shows is not the tokens of the last answer divided by that size.
 - A model is told by its name: `claude-opus-5-6` is "Opus 5.6". One of somebody else keeps its id.
+- **The id of the model** (`model_id`) is kept beside its name, as [another agent like
+  it](remote.md#another-agent-like-it) is started with that. It is dropped when the name of another
+  model is said without an id, and only the hooks tell the one with 1M of context from the other.
 - What a subagent runs with is not what the pane does.
 
 ## The conversation
@@ -494,7 +497,8 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
   once it was read.
 - **A text without a question** goes into the prompt. When the agent waits for something
   that NyX does not know, or none is in front, it is refused: a shell would run it.
-- `agent_restart` is refused. NyX does not know how the agent was started.
+- `agent_restart` is refused. NyX does not know how the agent was started. `agent_like` starts another
+  one with [what is known of it](#what-it-runs-with).
 
 ### Commands
 

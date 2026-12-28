@@ -117,6 +117,11 @@ impl Known {
         session.transcript_path.clone().or_else(usual)
     }
 
+    /// It did not end.
+    pub fn runs(&self) -> bool {
+        !self.over && !self.is_gone()
+    }
+
     /// How it is can be told: something says so, and it did not end.
     pub fn is_told(&self) -> bool {
         self.heard && !self.over

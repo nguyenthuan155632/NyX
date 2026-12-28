@@ -72,7 +72,7 @@ fn at(top: &Map<String, Value>) -> Option<Millis> {
 fn runs(top: &Map<String, Value>) -> Info {
     let text = |key: &str| top.get(key).and_then(Value::as_str);
     let model = top.get("message").and_then(|message| text_of(message, "model"));
-    Info { model: model.and_then(info::model), effort: text("effort").and_then(info::word), mode: text("permissionMode").and_then(info::mode), ..Info::default() }
+    Info { model: model.and_then(info::model), model_id: model.and_then(info::model_id), effort: text("effort").and_then(info::word), mode: text("permissionMode").and_then(info::mode), ..Info::default() }
 }
 
 /// Whether a `user` line is of the person. A plugin or a schedule writes such lines too,
