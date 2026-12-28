@@ -36,7 +36,7 @@ file if you want to change something.
 
 **It shows what your coding agent is doing.** Claude Code and Codex put their
 model, context use, cost and rate limits in NyX's status bar, next to your
-git branch. One command sets it up.
+git branch. One command [sets it up](#4-connect-claude-code-and-codex).
 
 **Your coding agent gets a browser you can see.** A program in a terminal
 opens a web page beside it with `nyx web`, reads it as text, clicks and
@@ -379,7 +379,7 @@ what you see and type on the phone is in the panes that are open on the Mac.
 **Get it**
 - There is no store release. You build the app from `android/` and install it
   yourself, on a 64-bit ARM phone with Android 8 or later: see
-  [android/README.md](android/README.md).
+  [Set up NyX](#6-build-the-phone-app).
 - For the chat, the agent needs the hooks that `nyx setup` installs. All that a
   phone can do and is told is in [docs/remote.md](docs/remote.md).
 
@@ -404,31 +404,206 @@ system or scripting language.
 If you need Linux or Windows builds, or a scripting API, a larger terminal is
 the better choice today.
 
-## Install
+## Set up NyX
 
-Requires macOS 13 or later, a Rust toolchain and Apple's command line
-tools (`xcode-select --install`).
+From nothing to a terminal that shows your agents and a phone that answers
+them. Steps 1 to 3 give you the terminal. The rest is for Claude Code and Codex,
+and for the phone: leave out what you do not use.
 
-```sh
-git clone https://github.com/nguyenthuan155632/NyX.git
-cd NyX
-scripts/bundle.sh --install    # builds NyX.app and copies it to /Applications
-```
+### 1. What you need
 
-The app is signed ad hoc, not notarised.
-
-Then, if you like:
-
-```sh
-/Applications/NyX.app/Contents/MacOS/nyx setup path   # put `nyx` on your PATH
-nyx setup                                             # Claude Code and Codex in the status bar
-nyx ~/work/project                                    # open a directory from any shell
-```
+| For | You need |
+|---|---|
+| NyX | macOS 13 or later, Apple's command line tools (`xcode-select --install`) and a current Rust toolchain from [rustup](https://rustup.rs) |
+| Claude Code in the status bar | `jq` (`brew install jq`) |
+| Codex in the status bar | a Codex that takes a status line from a program: NyX was tried with 0.180 |
+| The phone | [Tailscale](https://tailscale.com) with MagicDNS on the Mac and on the phone, and a 64-bit ARM phone with Android 8 or later |
 
 Some features use what is on your Mac already, and are simply not there
 without it: pull requests in the Git panel need GitHub's `gh`, signed in;
 Chrome pages need Google Chrome, Chromium or Edge; voice typing needs an
-ElevenLabs key with the Speech to Text permission; a phone needs Tailscale.
+ElevenLabs key.
+
+### 2. Build and install the app
+
+```sh
+git clone https://github.com/nguyenthuan155632/NyX.git
+cd NyX
+scripts/bundle.sh --install
+```
+
+This builds NyX and puts it in `/Applications/NyX.app`, in place of one that is
+there. The app is signed ad hoc, not notarised.
+
+### 3. Put `nyx` on your PATH and start it
+
+```sh
+/Applications/NyX.app/Contents/MacOS/nyx setup path
+open -a NyX
+```
+
+The first line links `nyx` into `~/.local/bin`. If your shell does not look
+there, it prints the line to add to `~/.zshrc`. Type the commands from here on
+in a pane of NyX.
+
+With zsh, let it mark your commands too. The status bar then shows how the last
+one ended and how long it took. It counts for shells you open afterwards:
+
+```sh
+nyx setup zsh
+```
+
+### 4. Connect Claude Code and Codex
+
+```sh
+nyx setup --dry-run    # shows what would change
+nyx setup
+```
+
+| Part | What it does |
+|---|---|
+| `scripts` | puts the status scripts in `~/.config/nyx/scripts` |
+| `claude` | sets the status line and adds hooks in `~/.claude/settings.json` |
+| `codex` | adds the MCP server `nyx`, the status line and hooks in `~/.codex/config.toml` |
+
+The status line feeds the status bar. The hooks tell NyX what an agent does and
+asks, which the phone needs. An agent that is not on your Mac is skipped, and
+`nyx setup claude` or `nyx setup codex` does only one. A file that is changed is
+first copied beside itself, as `<name>.nyx-backup-<time>`. A status line of your
+own is kept, unless you add `--force`.
+
+**Codex needs two more steps:**
+
+1. Quit every Codex that was open, and start it again in a pane of NyX.
+2. Type `/hooks` in it and trust the hooks of NyX. Until you do, Codex does not
+   run them. It asks again when they change.
+
+NyX draws the footer of Codex from now on. Do not choose *Default status line* in
+Codex's `/statusline`: the segment goes then, and NyX no longer knows the
+conversation. More in [Status bar](docs/status-bar.md#codex).
+
+### 5. Allow what macOS asks for
+
+macOS asks when a feature is first used, not at the start. You can say no to
+what you do not use.
+
+| Permission | What it is for |
+|---|---|
+| Microphone | voice typing, and a web page or a program in a terminal that you let use it |
+| Camera, Location | only a web page you let use them |
+| Screen & System Audio Recording | only to show a whole screen on the phone, which is off until you turn it on and needs macOS 14 |
+
+They are in System Settings › Privacy & Security. As the app is signed ad hoc,
+macOS may want the microphone and the screen allowed again after you install a new
+build.
+
+For voice typing, also put your key, with the Speech to Text permission, in
+`~/.zshrc`, and set **Press 🌐 key to** to **Do Nothing** in System Settings ›
+Keyboard. Then hold Fn and speak. More in [Voice typing](docs/voice.md).
+
+```sh
+export ELEVENLABS_API_KEY="..."
+```
+
+### 6. Build the phone app
+
+There is no store release. You need JDK 17 or newer, `adb`, and the Android SDK
+with platform 35, build tools 35.0.0 and NDK 27.2.12479018. Say where the SDK is
+in `ANDROID_HOME`, connect the phone by USB with USB debugging on, and in the
+folder of NyX:
+
+```sh
+rustup target add aarch64-linux-android
+cargo install cargo-ndk
+cd android
+./gradlew :app:assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+More in [NyX for Android](android/README.md#building).
+
+### 7. Pair the phone
+
+1. Turn on Tailscale on the Mac and on the phone, in the same Tailscale network.
+2. On the Mac, click **Phone** in the title bar (⇧⌘I). It shows a code of six
+   characters and a QR code, good for two minutes. The first time, this also turns
+   the remote on.
+3. On the phone, open NyX and type the code or scan it.
+4. Tap **Allow notifications** when the app offers it, to hear when an agent
+   needs you.
+
+The same without the panel, with a code and a link to open on the phone:
+
+```sh
+nyx remote pair
+```
+
+There is nothing to set up in Tailscale: NyX adds the one route it needs with
+`tailscale serve`, on port 47600, and takes it away when you quit. It is open to
+your Tailscale network only. The phone is connected when it has a green dot in
+the Phone panel; on the phone, a silent notification says "Connected to" and the
+name of your Mac. More in [The remote](docs/remote.md#on-the-mac).
+
+### 8. Check that it works
+
+- [ ] `nyx --version` prints a version.
+- [ ] `nyx setup --dry-run` says "up to date" or "already set up" for each part
+      you use.
+- [ ] Start `claude` in a pane and send it a prompt: the status bar shows its model
+      and context use.
+- [ ] Start `codex` in a pane: the status bar shows its model within a few seconds.
+- [ ] `nyx remote` prints `remote on`, and your phone with `Connected`.
+- [ ] Open the agent on the phone: its conversation is there.
+- [ ] Have the agent do something it must ask you for: the question comes to the
+      phone, and your answer there lets it go on.
+
+### Update NyX
+
+In the folder of NyX:
+
+```sh
+git pull
+scripts/bundle.sh --install
+```
+
+A NyX that runs stays the old one: quit it with ⌘Q and open it again. Then update
+what setup installed, and start each Codex again:
+
+```sh
+nyx setup    # and `nyx setup zsh`, if you use it
+```
+
+If Codex asks about the hooks again, trust them again. Your phone stays paired.
+Build and install its app again as in step 6.
+
+### Remove NyX
+
+Unpair the phones first, as `nyx setup --remove` also takes away the `nyx` command:
+
+```sh
+nyx remote                     # lists the phones
+nyx remote remove "Pixel 9"    # unpairs one, by its name or id
+nyx setup --remove             # takes out all that setup added
+```
+
+Then quit NyX and move `/Applications/NyX.app` to the Trash. Your settings stay in
+`~/.config/nyx`, the session and other data in `~/Library/Application Support/Nyx`,
+and the backups beside the files that setup changed.
+
+A phone can also leave by itself, with **Unpair this Mac** in the settings of the app.
+
+### When something does not work
+
+| What you see | What to do |
+|---|---|
+| `nyx: command not found` | `~/.local/bin` is not on your PATH: do step 3 again and add the line it prints, then open a new tab |
+| No segment for Claude Code | Install `jq`. If `nyx setup` says that there is another status line, `nyx setup claude --force` replaces it, and `--remove` brings it back |
+| No segment for Codex | Start Codex again. Check that *Default status line* is not chosen in `/statusline`. With two Codex in one folder, type something in one, so that NyX can tell them apart |
+| The phone says "Can't read this conversation" | NyX does not know the session. For Codex, do the same as in the line above; for Claude Code, run `nyx setup` |
+| The phone shows the conversation of Codex, but no questions | Trust the hooks with `/hooks`. If they are trusted, the background server of Codex may have been started in another terminal: see [Setting it up](docs/agents.md#setting-it-up) |
+| The phone says "Mac offline" | The Mac has to be awake with NyX open, and Tailscale on at both ends. `nyx remote` and the Phone panel say what is missing |
+| The Phone panel says that Tailscale passes the port on to something else | Set another `port` under `[remote]` in the [config](docs/configuration.md), and pair again |
+| The phone cannot show the whole screen | Turn on **Let phones see the whole screen** in the Phone panel and allow NyX under Screen & System Audio Recording, again after a new build |
 
 ## Learn more
 
