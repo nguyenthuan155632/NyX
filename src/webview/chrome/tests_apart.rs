@@ -96,6 +96,31 @@ fn a_login_is_shared_by_the_pages_of_one_context_and_goes_with_it() {
     assert!(written("zz7341ben") && !written(name));
 }
 
+/// A session that asks for nothing is a page of the profile, and an isolated one
+/// is not. That the first closes takes nothing of the profile with it.
+#[test]
+#[ignore = "needs a browser"]
+fn a_login_of_the_profile_is_there_for_a_session_and_not_for_an_isolated_one() {
+    let server = Server::start(accounts::site);
+    let mut person = Rig::new();
+    accounts::sign_in(&mut person, &server, "anna");
+    let kept = accounts::places(&mut person, &server, Some("anna"));
+    let (mut session, mut isolated) = (beside_in(&person, None), beside_in(&person, Some(Arc::default())));
+    assert_eq!(accounts::account(&mut session, &server), "Signed in as anna");
+    assert_eq!(accounts::places(&mut session, &server, None), kept.replace("session=anna", "session=nothing"));
+    assert_eq!(accounts::account(&mut isolated, &server), "Nobody is signed in");
+    assert!(accounts::is_bare(&accounts::places(&mut isolated, &server, None)));
+    assert_eq!(contexts(&person), 1, "that of the isolated one");
+
+    accounts::sign_in(&mut isolated, &server, "grace");
+    assert_eq!(accounts::account(&mut person, &server), "Signed in as anna");
+    accounts::sign_in(&mut session, &server, "ben");
+    drop((session, isolated));
+    person.pass(500);
+    assert_eq!(contexts(&person), 0);
+    assert_eq!(accounts::account(&mut person, &server), "Signed in as ben");
+}
+
 /// Two pages that ask for the same context at once get one.
 #[test]
 #[ignore = "needs a browser"]

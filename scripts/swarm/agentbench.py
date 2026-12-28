@@ -30,7 +30,7 @@ def ask(jobs, at, how):
     at_a_time = "one at a time" if jobs == 1 else f"{jobs} at a time"
     print(f"""You are in a terminal of NyX. Follow skills/nyx-web/swarm.md, which stands in this folder: you plan, and a subagent of yours does each scenario. Do not drive a page yourself.
 
-Test a shop with these {len(TESTS)} scenarios, in a run of the suite {suite.VERSION} with the seed {suite.SEED} and {at_a_time} (--jobs {jobs}), in WebKit. Make all {len(TESTS)} sessions, then start a subagent for each, as many at once as you can{how}: NyX holds back those that are too many. Where you can have fewer at once, start the next when one has ended. Give each session the name, the goal, the data and the assertions that stand here. The pages login, cart, checkout and orders are below the url of a scenario, as in URLlogin: say so in its goal.
+Test a shop with these {len(TESTS)} scenarios, in a run of the suite {suite.VERSION} with the seed {suite.SEED} and {at_a_time} (--jobs {jobs}), in WebKit. Make all {len(TESTS)} sessions, then start a subagent for each, as many at once as you can{how}: NyX holds back those that are too many. Where you can have fewer at once, start the next when one has ended. Give each session the name, the goal, the data and the assertions that stand here. The pages login, cart, checkout and orders are below the url of a scenario, as in URLlogin: say so in its goal. Those that sign in do so as users of their own: make each session with --isolated.
 
 {chr(10).join(lines)}
 

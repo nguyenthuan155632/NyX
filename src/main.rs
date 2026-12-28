@@ -269,8 +269,11 @@ struct Web {
     /// The session of a run whose commands it takes instead. Such a page has no
     /// `owner`, and is nobody's when that is gone.
     session: Option<swarm::Member>,
-    /// Where the cookies and logins of such a page are; `None` for the store of
-    /// its `profile`.
+    /// It was made for a session, and still is such a page once the person has it
+    /// and `session` is gone.
+    of_run: bool,
+    /// Where its cookies and logins are when its session asked for a place apart;
+    /// `None` for the store of its `profile`.
     apart: Option<webview::Apart>,
     zoom: f64,
     /// The address asked for last, for a page that has not begun to load.

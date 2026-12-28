@@ -40,8 +40,8 @@ programs use less than two cores, for a quarter of an hour at most.
 tests [the shop](../tools/swarmshop/README.md) on this machine. Sixteen tests, eight kinds
 twice: signing in, a wrong access code and then the right one, looking for an item, looking for a
 kind of item, what a cart adds up to, a cart in a page of 390 x 844, an order, and
-two clicks on Place order. Each has an account, a cart and orders of its own and needs none
-of the others. Each says before it starts what has to be so in the end, 30 assertions in all.
+two clicks on Place order. Each has an account, a cart and orders of its own, in a session with
+`--isolated`, and needs none of the others. Each says before it starts what has to be so in the end, 30 assertions in all.
 
 One test fails each time, and is to: the shop of `double-order-1` takes an order
 twice. So a run is right with **15 passed, 1 failed, 0 incomplete, 29 assertions that hold, 1

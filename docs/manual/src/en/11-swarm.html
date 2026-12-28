@@ -3,7 +3,7 @@
 <p class="lede">One agent can test several web pages at the same time. This chapter explains how NyX keeps them apart, lets them take turns and shows you what each is doing.</p>
 
 <div class="glance"><p class="glance-title">In this chapter</p>
-<ul><li>Runs, sessions and helpers</li><li>Why two pages can be signed in as two people</li><li>Taking turns, watching and stepping in</li><li>What is kept of a run, what it saves and what it costs</li></ul></div>
+<ul><li>Runs, sessions and helpers</li><li>Whose logins a session has, and how two can be signed in as two people</li><li>Taking turns, watching and stepping in</li><li>What is kept of a run, what it saves and what it costs</li></ul></div>
 
 <h2>One page for each test</h2>
 <p>In <a class="xref" href="#ch10">Chapter 10</a> an agent drives one page. That is enough for one task. When you ask it to test signing in, searching and paying, it has to do them one after the other. With a swarm it can have them done side by side.</p>
@@ -19,12 +19,12 @@
 
 <p>You type none of this. Ask your agent to test several things in parallel; it learns how from the skill in <a class="xref" href="#ch10">Chapter 10</a>. The pages open behind the tab you are in, and your keys stay where they are.</p>
 
-<h2>Logins that do not mix</h2>
-<p>Two tabs of a usual browser share their cookies, so both are signed in as the same person. Sessions share nothing. Each begins signed in nowhere, with none of your logins, and what it signs in to no other page sees. All of it is kept in memory, never on disk, and is gone when the session closes.</p>
-<p>What NyX keeps apart is what is in the browser. It cannot divide what a site has on its server. Two sessions signed in as the same user have one cart there, and a test that deletes an order deletes it for both. So each test that changes something needs an account of its own.</p>
+<h2>Whose logins a session has</h2>
+<p>Sessions are like tabs of a usual browser: they share their cookies with every other page that an agent opens. So a session is signed in where you are, and a site that needs a login works at once. It also means that what a session signs in to, or out of, counts for your pages too, and stays when the run closes. For a test that signs in as somebody else, the agent can make a session isolated. That one begins signed in nowhere, with none of your logins, and what it signs in to no other page sees. All of it is kept in memory, never on disk, and is gone when the session closes. This is how two sessions can be signed in as two people at once.</p>
+<p>What NyX keeps apart is what is in the browser. It cannot divide what a site has on its server. Two sessions signed in as the same user have one cart there, and a test that deletes an order deletes it for both. So each test that changes something needs an account of its own, in an isolated session.</p>
 
 <div class="cards">
-<div class="card mint"><p class="card-title">Each session has its own</p><p>Its page, its cookies and logins, and all that a site stores in the browser.</p></div>
+<div class="card mint"><p class="card-title">Apart if the plan says so</p><p>An isolated session has cookies and logins of its own, and all that a site stores in the browser.</p></div>
 <div class="card violet"><p class="card-title">Shared if the plan says so</p><p>One login for the sessions of a run that ask for it. It lasts until the run closes.</p></div>
 <div class="card amber"><p class="card-title">The same for all</p><p>What is on the server of the site: accounts, carts, orders and settings.</p></div>
 </div>
@@ -45,7 +45,7 @@
 <figcaption>The list of browser workers over a terminal. Four tests of one run, two at a time.</figcaption></figure>
 
 <p><span class="ui">Inspect</span> shows the page of the chosen row. It is live, and its helper goes on while you look. <span class="ui">Take over</span> gives you that page and no other. Its helper is told to wait, and <span class="ui">Hand back</span> lets it go on. <span class="ui">Pause queue</span> lets the pages at work finish and starts no new ones, which is useful while you restart a server.</p>
-<p><span class="ui">Cancel task</span> ends one test. <span class="ui">Stop run</span> ends all of them: every page of the run closes, and its logins go with it. It asks you first while tasks still go on. A page that you have taken over stays, and is yours.</p>
+<p><span class="ui">Cancel task</span> ends one test. <span class="ui">Stop run</span> ends all of them: every page of the run closes, and logins that were kept apart go with it. It asks you first while tasks still go on. A page that you have taken over stays, and is yours.</p>
 
 <aside class="important"><p class="callout-title">What cannot be undone</p><p>Neither you nor the agent can take back a click or an order that has reached the page. If a test was cut off in the middle of one, its result says what it was and whether it had been sent.</p></aside>
 

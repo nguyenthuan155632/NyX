@@ -266,9 +266,10 @@ How these were measured, and how to run them yourself:
   Read [what that means](docs/browser.md#chrome-pages) before you sign in
   there.
 - Several pages at once: an agent gives each of its subagents a page of its
-  own (`nyx web swarm`), up to 8 at a time, each with logins of its own. The
-  **Swarm** chip in the title bar (⇧⌘S) lists what every one is at; you can look
-  at its page, take it over, cancel it or stop them all. See
+  own (`nyx web swarm`), up to 8 at a time, with your logins or, with
+  `--isolated`, one of its own. The **Swarm** chip in the title bar (⇧⌘S) lists
+  what every one is at; you can look at its page, take it over, cancel it or stop
+  them all. See
   [docs/browser-swarm.md](docs/browser-swarm.md).
 - [Skills](skills/README.md) teach Claude Code, Codex and Cursor the
   command, and how to keep a guide to a site as they drive it. See

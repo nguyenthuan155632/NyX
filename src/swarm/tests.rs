@@ -15,7 +15,7 @@ use super::*;
 
 const TERMINAL: u64 = 3;
 const OTHER: u64 = 4;
-const WEBKIT: Setup = Setup { engine: Engine::WebKit, storage: Storage::Isolated, viewport: None };
+const WEBKIT: Setup = Setup { engine: Engine::WebKit, storage: Storage::Profile, viewport: None };
 const CHROME: Setup = Setup { engine: Engine::Chrome, ..WEBKIT };
 
 /// A swarm with clocks that stand still until they are moved.
@@ -305,7 +305,7 @@ fn only_what_makes_a_handle_prints_it() {
     let (login, secret) = swarm.adds(a, "login");
     let (text, json) = both(&swarm.created(login, &secret));
     assert_eq!(text, format!("ok  {secret}"));
-    assert_eq!((json["session"].as_str(), json["attempt"].as_u64(), json["storage"].as_str()), (Some("s_login"), Some(1), Some("isolated")));
+    assert_eq!((json["session"].as_str(), json["attempt"].as_u64(), json["storage"].as_str()), (Some("s_login"), Some(1), Some("profile")));
     assert_eq!((json["ok"].as_bool(), json["state"].as_str()), (Some(true), Some("waiting")));
 
     swarm.asks(login);
@@ -404,16 +404,21 @@ fn a_session_that_cannot_have_what_it_asks_for_is_blocked_and_says_why() {
 }
 
 #[test]
-fn a_session_with_a_shared_login_says_so() {
-    let mut swarm = Bench::new();
-    let (a, _) = swarm.starts(Plan::default());
-    let setup = Setup { storage: Storage::SharedAuth, ..WEBKIT };
-    let (member, handle) = swarm.make(a, "login", (setup, Scenario::default()), Ok(())).unwrap();
-    assert_eq!(swarm.setup(member.session), Some(setup));
-    let (text, json) = swarm.sees(a, |_| None);
-    assert!(text.ends_with("\ns_login  waiting  WebKit  shared auth  it asked for no page yet"), "{text}");
-    assert_eq!(json["sessions"][0]["storage"].as_str(), Some("shared-auth"));
-    assert_eq!(both(&swarm.created(member.session, &handle)).1["storage"].as_str(), Some("shared-auth"));
+fn a_session_says_whose_logins_it_has() {
+    assert_eq!(Setup::default().storage, Storage::Profile);
+    for (storage, line, word) in [(Storage::Profile, "", "profile"), (Storage::Isolated, "  isolated", "isolated"), (Storage::SharedAuth, "  shared auth", "shared-auth")] {
+        let mut swarm = Bench::new();
+        let (a, _) = swarm.starts(Plan::default());
+        let setup = Setup { storage, ..WEBKIT };
+        let (member, handle) = swarm.make(a, "login", (setup, Scenario::default()), Ok(())).unwrap();
+        assert_eq!(swarm.setup(member.session), Some(setup));
+        let (text, json) = swarm.sees(a, |_| None);
+        assert!(text.ends_with(&format!("\ns_login  waiting  WebKit{line}  it asked for no page yet")), "{text}");
+        assert_eq!(json["sessions"][0]["storage"].as_str(), Some(word));
+        assert_eq!(both(&swarm.created(member.session, &handle)).1["storage"].as_str(), Some(word));
+        let results: serde_json::Value = serde_json::from_str(&swarm.results(a, swarm.now).print(true)).unwrap();
+        assert_eq!(results[0]["storage"].as_str(), Some(word));
+    }
 }
 
 #[test]
@@ -424,17 +429,23 @@ fn the_engines_say_what_they_can_do_and_why_not() {
     assert_eq!(
         reply.print(false),
         "ok  1 of 2 engines can be used for sessions\n\
-         WebKit  available, with isolated sessions and shared auth  used without --engine\n\
+         WebKit  available, with the profile, isolated or with shared auth  used without --engine\n\
          Chrome  not available: Chrome is not installed"
     );
     let json: serde_json::Value = serde_json::from_str(&reply.print(true)).unwrap();
     let rows = json["engines"].as_array().unwrap();
+    assert_eq!((rows[0]["profile"].as_bool(), rows[1]["profile"].as_bool()), (Some(true), Some(false)));
     assert_eq!((rows[0]["available"].as_bool(), rows[0]["isolated"].as_bool(), rows[0]["shared_auth"].as_bool()), (Some(true), Some(true), Some(true)));
     assert_eq!((rows[1]["available"].as_bool(), rows[1]["isolated"].as_bool(), rows[1]["why"].as_str()), (Some(false), Some(false), Some("Chrome is not installed")));
-    // It runs, but would not keep one apart from another.
+    // It runs, but would not keep one apart from another: one that does not ask
+    // for that can use it.
     let one = able(Engine::Chrome, Ok(()), Err("it is too old"));
-    assert_eq!(one.can(), Err("it is too old".into()));
-    let json: serde_json::Value = serde_json::from_str(&Reply::engines(&[one]).print(true)).unwrap();
+    assert_eq!([Storage::Profile, Storage::Isolated, Storage::SharedAuth].map(|storage| one.can(storage).is_ok()), [true, false, false]);
+    assert_eq!(one.can(Storage::Isolated), Err("it is too old".into()));
+    let reply = Reply::engines(&[one]);
+    assert_eq!(reply.print(false), "ok  1 of 1 engines can be used for sessions\nChrome  available, with the profile only: it is too old");
+    let json: serde_json::Value = serde_json::from_str(&reply.print(true)).unwrap();
+    assert_eq!((json["engines"][0]["profile"].as_bool(), json["engines"][0]["why"].as_str()), (Some(true), Some("it is too old")));
     assert_eq!((json["engines"][0]["available"].as_bool(), json["engines"][0]["isolated"].as_bool()), (Some(true), Some(false)));
     assert_eq!(json["default"].as_str(), Some("webkit"), "also where that is not among them");
 }

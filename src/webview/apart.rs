@@ -13,9 +13,9 @@ use super::chrome::Context;
 /// Where a page keeps it.
 #[derive(Clone)]
 pub enum Store {
-    /// With the other pages of a profile.
+    /// With the other pages of a profile, those of sessions too.
     Of(Profile),
-    /// Apart from all of them.
+    /// Apart from all of them, for a session that asked for it.
     Apart(Apart),
 }
 

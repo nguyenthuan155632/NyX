@@ -8,7 +8,7 @@
 # press TASK BUTTON
 press() { web "$one" swarm press "$1" "$2"; }
 state() { told_of "$one" "$suite" "next(s['state'] for s in it['sessions'] if s['task'] == '$1')"; }
-makes() { web "$one" session create --swarm "$suite" --name "$1" --engine "$2" --data "url=$shop_at/$1/" --assert "so=It is so" | handle; }
+makes() { web "$one" session create --swarm "$suite" --name "$1" --engine "$2" --isolated --data "url=$shop_at/$1/" --assert "so=It is so" | handle; }
 
 reset own "seed=47"
 settles

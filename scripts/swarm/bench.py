@@ -123,7 +123,7 @@ def session(run, test, engine):
         more += ["--data", f"{key}={value}"]
     for id, says, _ in test.asserts:
         more += ["--assert", f"{id}={says}"]
-    return handle(web("session", "create", "--swarm", run, "--name", test.name, "--engine", engine, "--goal", test.goal, *more))
+    return handle(web("session", "create", "--swarm", run, "--name", test.name, "--engine", engine, "--isolated", "--goal", test.goal, *more))
 
 
 def handle(said):

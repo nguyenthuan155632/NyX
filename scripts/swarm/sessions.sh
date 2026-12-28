@@ -219,7 +219,7 @@ sleep 2
 has "$(web "$one" --session "$a" read --find width)" "and work on" "visible"
 
 echo "Which engines there are"
-has "$(web "$one" swarm engines)" "WebKit can be used" "WebKit  available, with isolated sessions and shared auth"
+has "$(web "$one" swarm engines)" "WebKit can be used" "WebKit  available, with the profile, isolated or with shared auth"
 has "$(web "$one" swarm engines --json)" "also as JSON" '"shared_auth":true'
 has "$(create both --swarm "$run" --isolated --shared-auth)" "a session is isolated or shares" "error  --isolated and --shared-auth do not go together"
 if [ -d "/Applications/Google Chrome.app" ]; then
@@ -238,7 +238,7 @@ held = open(sys.argv[1], "a"); fcntl.flock(held, fcntl.LOCK_EX); open(sys.argv[2
     has "$(web "$one" --session "$x" open "$(url shop)")" "it takes no command" "error  session blocked: s_blocked takes no commands, as another NyX uses the Chrome profile"
     has "$(web "$one" swarm status "$run")" "the run says so" "s_blocked  blocked  Chrome  another NyX uses"
     has "$(create blocked --swarm "$run" --engine chrome --json)" "in JSON it is not ok" '"ok":false'
-    y=$(create blocked --swarm "$run" --engine webkit | handle)
+    y=$(create blocked --swarm "$run" --engine webkit --isolated | handle)
     is "$(shop "$y")" "made again in WebKit it works" "who=nobody server= local="
     has "$(web "$one" --session "$x" read)" "and the blocked one is stale" "error  stale attempt"
     web "$one" session close "$y" >/dev/null
@@ -264,8 +264,12 @@ accounts() {
     echo "Accounts in $2: one site, and who is signed in there"
     on "" open "--$engine" "$(url shop)" >/dev/null
     puts "" "$own" >/dev/null
+    guest=$(create "guest-$engine" --swarm "$run" --engine "$engine" | handle)
+    is "$(shop "$guest")" "a session that asks for nothing has what the terminal's own page has" "who=nobody server= local=$own"
+    web "$one" session close "$guest" >/dev/null
+    is "$(shop "")" "that it closes takes nothing with it" "who=nobody server= local=$own"
     anna=$(create "anna-$engine" --swarm "$run" --engine "$engine" --isolated | handle)
-    ben=$(create "ben-$engine" --swarm "$run" --engine "$engine" | handle)
+    ben=$(create "ben-$engine" --swarm "$run" --engine "$engine" --isolated | handle)
     began=$(now)
     (signs_in "$anna" "anna-$engine"; puts "$anna" "apple-$engine") > "$dir/out/anna" & pa=$!
     (signs_in "$ben" "ben-$engine"; puts "$ben" "book-$engine") > "$dir/out/ben" & pb=$!
@@ -274,7 +278,7 @@ accounts() {
     is "$(shop "$anna")" "the first" "who=anna-$engine server=apple-$engine local=apple-$engine"
     is "$(shop "$ben")" "the second" "who=ben-$engine server=book-$engine local=book-$engine"
     is "$(shop "")" "the terminal's own page" "who=nobody server= local=$own"
-    twin=$(create "twin-$engine" --swarm "$run" --engine "$engine" | handle)
+    twin=$(create "twin-$engine" --swarm "$run" --engine "$engine" --isolated | handle)
     signs_in "$twin" "anna-$engine" >/dev/null
     is "$(shop "$twin")" "one with the first's account: the server's cart, not the page's" "who=anna-$engine server=apple-$engine local="
 
@@ -286,7 +290,7 @@ accounts() {
     has "$(web "$one" session close "$cara")" "the one that signed in closes" "has ended"
     late=$(create "late-$engine" --swarm "$run" --engine "$engine" --shared-auth | handle)
     is "$(shop "$late")" "one made later has the login too" "who=cara-$engine server=cake-$engine local=cake-$engine"
-    bare=$(create "bare-$engine" --swarm "$run" --engine "$engine" | handle)
+    bare=$(create "bare-$engine" --swarm "$run" --engine "$engine" --isolated | handle)
     is "$(shop "$bare")" "one that did not ask has not" "who=nobody server= local="
     # Eight pages run at once, in all runs together.
     web "$one" session close "$bare" >/dev/null
@@ -308,7 +312,7 @@ accounts() {
         no "the process of one page is known" "$dies"
     fi
     has "$(web "$one" session close "$anna")" "the first closes" "has ended"
-    anna=$(create "anna-$engine" --swarm "$run" --engine "$engine" | handle)
+    anna=$(create "anna-$engine" --swarm "$run" --engine "$engine" --isolated | handle)
     is "$(shop "$anna")" "made again it has nothing of that" "who=nobody server= local="
     is "$(shop "$ben")" "and the second all of its own" "who=ben-$engine server=book-$engine local=book-$engine"
     for h in "$anna" "$ben" "$twin" "$pays" "$late"; do web "$one" session close "$h" >/dev/null; done
@@ -320,8 +324,8 @@ owns=$one
 accounts webkit WebKit
 
 echo "One session asks the person"
-asks=$(create asks --swarm "$run" --engine webkit | handle)
-goes=$(create goes --swarm "$run" --engine webkit | handle)
+asks=$(create asks --swarm "$run" --engine webkit --isolated | handle)
+goes=$(create goes --swarm "$run" --engine webkit --isolated | handle)
 on "$asks" open "$(url shop/form)" >/dev/null
 on "$asks" type "$(ref "$asks" User)" anna >/dev/null
 has "$(on "$asks" click "$(ref "$asks" "Sign in")")" "a form in WebKit needs a yes" "needs-permission p1"
@@ -336,7 +340,7 @@ on "" open "$(url own)" >/dev/null
 if [ -d "/Applications/Google Chrome.app" ]; then
     owns=$two
     accounts chrome Chrome
-    f=$(create form --swarm "$run" --engine chrome | handle)
+    f=$(create form --swarm "$run" --engine chrome --isolated | handle)
     on "$f" open "$(url shop/form)" >/dev/null
     on "$f" type "$(ref "$f" User)" dora-chrome >/dev/null
     on "$f" type "$(ref "$f" Password)" "open sesame" >/dev/null
@@ -345,7 +349,7 @@ if [ -d "/Applications/Google Chrome.app" ]; then
     web "$one" session close "$f" >/dev/null
 fi
 
-echo "Nothing of them is on disk"
+echo "Nothing of those apart is on disk"
 sleep 2
 for text in sid-of- apple-webkit book-webkit cake-webkit apple-chrome book-chrome cake-chrome; do
     at=$(written "$text")

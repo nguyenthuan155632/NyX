@@ -4,10 +4,11 @@
 
 . scripts/swarm/workers.sh
 
-# task ENGINE NAME NAMESPACE [OPTION...]: a session for it; prints its handle.
+# task ENGINE NAME NAMESPACE [OPTION...]: a session for it, which signs in by itself as
+# a user of its own; prints its handle.
 task() {
     engine=$1 name=$2 space=$3; shift 3
-    web "$one" session create --swarm "$suite" --engine "$engine" --name "$name" --data "url=$shop_at/$space/" "$@" | handle
+    web "$one" session create --swarm "$suite" --engine "$engine" --isolated --name "$name" --data "url=$shop_at/$space/" "$@" | handle
 }
 who() { echo "--data user=$1 --data access-code=$1-code"; }
 

@@ -106,7 +106,7 @@ impl App {
                 self.after_focus(wid, before);
             }
         }
-        let left: Vec<u64> = self.panes.iter().filter(|(_, p)| p.web.as_ref().is_some_and(|w| w.apart.is_some() && w.session.is_none())).map(|(&id, _)| id).collect();
+        let left: Vec<u64> = self.panes.iter().filter(|(_, p)| p.web.as_ref().is_some_and(|w| w.of_run && w.session.is_none())).map(|(&id, _)| id).collect();
         left.into_iter().for_each(|page| self.name_left_tab(page));
         self.run_shares.forget_closed(&self.swarm);
     }

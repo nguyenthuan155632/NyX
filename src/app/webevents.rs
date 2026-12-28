@@ -215,6 +215,13 @@ impl App {
                 Event::Unsent { pane, why } => self.on_page(pane, |page, now| page.kept(&why, now)),
                 Event::Failed { pane, url, failure } => {
                     self.page_stays(pane);
+                    let failure = match failure {
+                        // A session stays in the engine it has.
+                        webview::browser::Failure::Other(why) if self.web(pane).is_some_and(|w| w.of_run) => {
+                            webview::browser::Failure::Other(webview::chrome::without_elsewhere(why))
+                        }
+                        failure => failure,
+                    };
                     self.on_page(pane, |page, now| page.failed(url, failure, now));
                 }
                 Event::Blocked { pane, url } => self.on_page(pane, |page, now| page.blocked(url, now)),
@@ -247,13 +254,14 @@ impl App {
                     let Some(web) = self.web_mut(pane) else {
                         continue;
                     };
-                    let (kind, one) = ((web.profile, web.engine), web.apart.is_some());
+                    let (kind, one) = ((web.profile, web.engine), web.of_run);
                     match web.page.new_window(&url, asked, Instant::now()) {
                         browsing::Window::Here(effects) => self.web_effects(pane, effects),
                         browsing::Window::Tab(opener) => {
                             // A session has one page: what the person opens in
                             // it comes in place of it. So it is once the page is
-                            // theirs: no other tab has its logins.
+                            // theirs: another tab might not have its logins, and
+                            // would be remembered.
                             let id = if one { Some(pane) } else { self.add_web_tab(wid, kind, front) };
                             if let Some(id) = id {
                                 self.on_page(id, |page, _| page.go_from(&url, opener));

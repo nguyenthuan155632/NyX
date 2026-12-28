@@ -360,9 +360,11 @@ impl Swarm {
 
 fn line(member: &Member, session: &Session, seen: Option<&Look>, why: Option<&str>, now: Instant) -> String {
     let mut line = format!("{member}  {}  {}", session.state.word(seen), session.setup.engine.name());
-    if session.setup.storage == Storage::SharedAuth {
-        line.push_str("  shared auth");
-    }
+    line.push_str(match session.setup.storage {
+        Storage::Profile => "",
+        Storage::Isolated => "  isolated",
+        Storage::SharedAuth => "  shared auth",
+    });
     if member.attempt > 1 {
         line.push_str(&format!("  attempt {}", member.attempt));
     }
@@ -416,6 +418,7 @@ pub(super) fn worker(session: &Session) -> String {
 
 pub(super) fn stored(storage: Storage) -> &'static str {
     match storage {
+        Storage::Profile => "profile",
         Storage::Isolated => "isolated",
         Storage::SharedAuth => "shared-auth",
     }

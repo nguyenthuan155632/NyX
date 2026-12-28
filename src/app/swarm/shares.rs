@@ -21,11 +21,13 @@ struct Share {
 
 impl RunShares {
     /// Where a page made now for a session of `run` keeps its cookies and
-    /// logins: never where the person or another run does.
-    pub(in crate::app) fn place(&mut self, run: RunId, storage: Storage) -> webview::Apart {
+    /// logins: `None` for where any page of an agent does (see `Web::store`).
+    /// What is apart is never that of the person or of another run.
+    pub(in crate::app) fn place(&mut self, run: RunId, storage: Storage) -> Option<webview::Apart> {
         match storage {
-            Storage::Isolated => webview::Apart::default(),
-            Storage::SharedAuth => self.0.entry(run).or_default().logins.get_or_insert_default().clone(),
+            Storage::Profile => None,
+            Storage::Isolated => Some(webview::Apart::default()),
+            Storage::SharedAuth => Some(self.0.entry(run).or_default().logins.get_or_insert_default().clone()),
         }
     }
 

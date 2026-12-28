@@ -166,6 +166,14 @@ fn nothing_of_a_session_is_kept_or_shared() {
     assert_eq!((held.web(own).zoom_of(&sites, "docs.nyx.test"), held.web(login).zoom_of(&sites, "docs.nyx.test")), (1.5, 1.0));
 }
 
+/// With an isolated page it is as with one that has the profile's logins.
+#[test]
+fn nothing_of_an_isolated_session_is_kept_either() {
+    let Tests { mut held, run, .. } = tests();
+    let page = adds(&mut held, run, "apart", Setup { storage: Storage::Isolated, ..Setup::default() });
+    assert!(!held.web(page).kept() && held.web(page).keeps.state.is_empty());
+}
+
 /// Whose cookies and logins the page has; `None` for those of a profile.
 fn place(held: &mut Held, page: u64, shared: bool) -> Option<webview::Apart> {
     match held.web(page).store(shared) {
@@ -174,22 +182,41 @@ fn place(held: &mut Held, page: u64, shared: bool) -> Option<webview::Apart> {
     }
 }
 
+/// Unless it asks for a place apart, a session has the logins that any page of
+/// an agent has: those that `agent_profile` says.
+#[test]
+fn a_session_has_the_logins_of_the_profile_that_agents_have() {
+    let Tests { mut held, own, run, login, .. } = tests();
+    let chrome = adds(&mut held, run, "chrome", Setup { engine: Engine::Chrome, ..Setup::default() });
+    for (shared, profile) in [(true, Profile::Person), (false, Profile::Agent)] {
+        for page in [own, login] {
+            assert!(matches!(held.web(page).store(shared), webview::Store::Of(of) if of == profile), "{shared}");
+        }
+        // Its page is made in no part of Chrome of its own.
+        assert!(held.web(chrome).apart.is_none() && place(&mut held, chrome, shared).is_none());
+    }
+    assert_eq!(webview::Apart::there(), 0);
+    assert!(!held.run_shares.has_logins(run));
+}
+
 /// Also when the person lets agents have their logins, as they do unless told
 /// otherwise.
 #[test]
-fn a_session_never_has_the_logins_of_the_person_or_of_another_session() {
-    let Tests { mut held, own, login, search, .. } = tests();
+fn an_isolated_session_never_has_the_logins_of_the_person_or_of_another_session() {
+    let Tests { mut held, own, run, login, .. } = tests();
+    let pages = ["one", "other"].map(|name| adds(&mut held, run, name, Setup { storage: Storage::Isolated, ..Setup::default() }));
     for shared in [true, false] {
-        assert!(place(&mut held, own, shared).is_none());
-        let [one, other] = [login, search].map(|page| place(&mut held, page, shared).unwrap());
+        assert!(place(&mut held, own, shared).is_none() && place(&mut held, login, shared).is_none());
+        let [one, other] = pages.map(|page| place(&mut held, page, shared).unwrap());
         assert!(!one.is(&other));
-        assert!(place(&mut held, login, shared).unwrap().is(&one), "a view made again finds them there");
+        assert!(place(&mut held, pages[0], shared).unwrap().is(&one), "a view made again finds them there");
     }
 }
 
 #[test]
 fn a_login_is_shared_only_within_a_run_and_by_those_who_asked() {
     let Tests { mut held, terminal, run, login, .. } = tests();
+    let alone = adds(&mut held, run, "alone", Setup { storage: Storage::Isolated, ..Setup::default() });
     let shares = |held: &mut Held, run, name| {
         let setup = Setup { storage: Storage::SharedAuth, ..Setup::default() };
         adds(held, run, name, setup)
@@ -198,7 +225,8 @@ fn a_login_is_shared_only_within_a_run_and_by_those_who_asked() {
     let pages = [shares(&mut held, run, "signs-in"), shares(&mut held, run, "pays"), shares(&mut held, other, "pays")];
     let [first, second, elsewhere] = pages.map(|page| place(&mut held, page, true).unwrap());
     assert!(first.is(&second));
-    assert!(!first.is(&elsewhere) && !first.is(&place(&mut held, login, true).unwrap()));
+    assert!(!first.is(&elsewhere) && !first.is(&place(&mut held, alone, true).unwrap()));
+    assert!(place(&mut held, login, true).is_none(), "one that did not ask has it not");
 
     // The one that signed in is gone: the next has its login still.
     let _ = held.close(&pages[..2]);
@@ -210,8 +238,8 @@ fn a_login_is_shared_only_within_a_run_and_by_those_who_asked() {
     let gone = held.swarm.ended_pages().0;
     let _ = held.close(&gone);
     held.run_shares.forget_closed(&held.swarm);
-    assert!(!held.run_shares.place(run, Storage::SharedAuth).is(&first));
-    assert!(held.run_shares.place(other, Storage::SharedAuth).is(&elsewhere));
+    assert!(!held.run_shares.place(run, Storage::SharedAuth).unwrap().is(&first));
+    assert!(held.run_shares.place(other, Storage::SharedAuth).unwrap().is(&elsewhere));
 }
 
 /// It is asked for once in a run, and is not known outside of it.

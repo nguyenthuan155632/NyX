@@ -3,7 +3,7 @@
 
 use super::teardown_tests::Held;
 use super::*;
-use crate::swarm::{Gate, Outcome, Plan, RunId, Scenario, SessionId, Setup};
+use crate::swarm::{Gate, Outcome, Plan, RunId, Scenario, SessionId, Setup, Storage};
 use browsing::{Command, Driver};
 
 const URL: &str = "https://docs.nyx.test/";
@@ -12,6 +12,8 @@ const URL: &str = "https://docs.nyx.test/";
 pub(super) struct Suite {
     pub(super) held: Held,
     pub(super) run: RunId,
+    /// Of the sessions it adds from now on.
+    pub(super) storage: Storage,
 }
 
 impl Suite {
@@ -19,12 +21,12 @@ impl Suite {
         let mut held = Held::new();
         let terminal = held.terminal();
         let (run, _) = held.swarm.start(terminal, "suite", Plan { jobs: 1, ..Plan::default() }, held.now).unwrap();
-        Suite { held, run }
+        Suite { held, run, storage: Storage::default() }
     }
 
     pub(super) fn adds(&mut self, name: &str, after: &[&str]) -> SessionId {
         let scenario = Scenario { after: after.iter().map(|n| n.to_string()).collect(), ..Scenario::default() };
-        self.held.swarm.create(self.run, name, (Setup::default(), scenario), Ok(()), self.held.now).unwrap().0.session
+        self.held.swarm.create(self.run, name, (Setup { storage: self.storage, ..Setup::default() }, scenario), Ok(()), self.held.now).unwrap().0.session
     }
 
     /// The first `open` of `session`, as `App::session_request` takes it: its

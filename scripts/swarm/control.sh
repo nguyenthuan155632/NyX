@@ -6,8 +6,13 @@
 # An earlier part may have ended the second one.
 terminal
 
-# makes TERMINAL RUN NAME ENGINE [OPTION...]: a session, whose handle it prints.
-makes() { t=$1 r=$2 n=$3 e=$4; shift 4; web "$t" session create --swarm "$r" --name "$n" --engine "$e" "$@" | handle; }
+# makes TERMINAL RUN NAME ENGINE [OPTION...]: a session, whose handle it prints. It is
+# apart from the profile, so that what is left of it can be looked for.
+makes() {
+    t=$1 r=$2 n=$3 e=$4; shift 4
+    case " $* " in *" --shared-auth "*) ;; *) set -- --isolated "$@" ;; esac
+    web "$t" session create --swarm "$r" --name "$n" --engine "$e" "$@" | handle
+}
 # at TERMINAL SESSION WORD...
 at() { t=$1 s=$2; shift 2; web "$t" --session "$s" "$@"; }
 

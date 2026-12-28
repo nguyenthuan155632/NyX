@@ -104,7 +104,7 @@ run() { suite=$(web "$one" swarm start --name "$1" --jobs 4 --suite "$1" --seed 
 # has_task NAME [OPTION...]: a session for it; prints its handle.
 has_task() {
     name=$1; shift
-    web "$one" session create --swarm "$suite" --engine webkit --name "$name" --data "url=$shop_at/$name/" "$@" | handle
+    web "$one" session create --swarm "$suite" --engine webkit --isolated --name "$name" --data "url=$shop_at/$name/" "$@" | handle
 }
 buyer() { has_task checkout --data user=grace --data access-code=grace-code --goal "Click Place order twice before the first answer, once. See how many orders there are" --assert "single-order=Two clicks make one order"; }
 # again BUILD: checkout once more, for that build; prints its handle.

@@ -16,19 +16,19 @@ Code and Codex do it is in [the skill](../skills/nyx-web/swarm.md).
 - A **session** is one task of a run, with one page. The page opens with the
   first `open`, once it is the task's turn, in the tab of the run, behind the tab you
   are in. Your tab and
-  your keys stay where they are. It is signed in nowhere, and what it signs in to
-  no other page sees: [cookies and logins](#cookies-and-logins).
+  your keys stay where they are. It is signed in where you are, unless it asks for
+  logins of its own: [cookies and logins](#cookies-and-logins).
 
 ## An example
 
 ```sh
 nyx web swarm start --name shop --suite orders-v1        # prints RUN
-nyx web session create --swarm RUN --name login --goal "Sign in" \
+nyx web session create --swarm RUN --name login --isolated --goal "Sign in" \
     --data url=localhost:3000/login --data user=ada --assert "account=It says who is signed in"
-nyx web session create --swarm RUN --name checkout --after login --assert "single-order=Two clicks make one order"
+nyx web session create --swarm RUN --name checkout --isolated --after login --assert "single-order=Two clicks make one order"
 ```
 
-Each `session create` prints a handle for one helper, which does this with it:
+Both sign in by themselves, so each has [logins of its own](#cookies-and-logins). Each `session create` prints a handle for one helper, which does this with it:
 
 ```sh
 nyx web --session HANDLE brief                   # what am I to do?
@@ -44,8 +44,8 @@ And who planned it looks at what came of all:
 ```
 $ nyx web swarm status RUN
 ok  run_1 “shop” is open: 1 passed, 1 running, 2 at a time
-s_login  passed  WebKit  4.1 s  “Signed in as ada”
-s_checkout  running  WebKit  1.3 s  http://localhost:3000/checkout
+s_login  passed  WebKit  isolated  4.1 s  “Signed in as ada”
+s_checkout  running  WebKit  isolated  1.3 s  http://localhost:3000/checkout
 $ nyx web swarm results RUN --out results.json
 $ nyx web swarm close RUN
 ```
@@ -156,12 +156,13 @@ terminal closes. It is the same each time, and at once:
 
 - Tasks that have not ended are `cancelled`, and the result says why.
 - Each command that waits, for a page or for its turn, is answered once with `cancelled  …`.
-- All pages of the run close, those of failed tasks too, and with them their logins, in
-  memory and in Chrome, and the processes that drew them.
+- All pages of the run close, those of failed tasks too, and the processes that drew them.
+  The logins of sessions with `--isolated` or `--shared-auth` go with them, in both engines.
+  Those of your profile stay, also what a session signed in to there.
 - **A page that you have taken over stays**, and so does one you kept. It is yours then, and
   no page of the run: no helper gets it back, it takes no place of others, and its tab
-  loses the name of the run. It keeps the logins it had. They are nowhere on disk, and go with it
-  when you close it. As a [private](browser.md#private-tabs) page it is not in the history and
+  loses the name of the run. It keeps the logins it had: those of the profile, or its own, which
+  are nowhere on disk and go with it when you close it. As a [private](browser.md#private-tabs) page it is not in the history and
   not there again after a restart.
 - What came of the tasks can still be read with `swarm results`.
 
@@ -179,7 +180,7 @@ is cancelled, stays yours in the same way. One you handed back goes with the run
 | `--deadline SECONDS` | How long it may take, from its turn on. Without it 600, or what the run has if that is less |
 | `--viewport WxH` | The [size of its page](#the-size-of-the-page) in CSS pixels, 200 to 4000 each way |
 | `--engine webkit \| chrome` | Its [engine](#engines-and-blocked-sessions). Without it WebKit |
-| `--isolated`, `--shared-auth` | Whose [logins](#cookies-and-logins) it has |
+| `--isolated`, `--shared-auth` | Whose [logins](#cookies-and-logins) it has. Without either those of the profile, as any page of an agent |
 
 The reply to `session create`, and `brief` later, have all of this for that task and
 nothing about the others. So the helper needs the handle, and no more.
@@ -279,7 +280,7 @@ that the Mac slept is not in these.
 | `run`, `task`, `attempt`, `worker` | `run_1`, the name, from 1 on, and `w3` for the third session of the run |
 | `run_id`, `run_began_ms` | `run_1.3f9ab2c4d5e6`, which no other run has, also of another NyX, and when it started, in milliseconds since 1970. Nobody can use a page with it |
 | `mode` | What drove the page: `direct` for commands, `flow` for [saved flows](command-line.md#workflows), `mixed` for both. NyX does not know whether it was a subagent or a script |
-| `engine`, `storage`, `viewport`, `asked_viewport` | `webkit` or `chrome`, `isolated` or `shared-auth`, `[width, height]` of the page at the last report, and what `--viewport` asked for |
+| `engine`, `storage`, `viewport`, `asked_viewport` | `webkit` or `chrome`, `profile`, `isolated` or `shared-auth`, `[width, height]` of the page at the last report, and what `--viewport` asked for |
 | `outcome`, `why` | As above |
 | `suite`, `seed`, `build` | As given to `swarm start`, the build as given to `swarm retry` when that had one |
 | `served` | What `report build` said. Two builds are `shop-1, then shop-2` |
@@ -310,7 +311,8 @@ NyX's folder for its state, in `swarm/`, which only you can read, and are remove
 ## Trying again
 
 `nyx web swarm retry RUN --task NAME` makes a new attempt of a task that has ended: a new
-handle, a new page and new storage. What came of the attempt before stays in the results
+handle and a new page. With `--isolated` its storage is new and empty too; with the profile
+or a shared login it finds what the attempt before left there. What came of the attempt before stays in the results
 as it is. The old handle is refused as a stale attempt. Tasks that were blocked by
 this one are named in the reply, and can be tried again too.
 
@@ -424,16 +426,27 @@ driven with them.
 
 ## Cookies and logins
 
-**Each session has its own.** Cookies, local storage, session storage, IndexedDB,
-caches, service workers and passwords a server asks for are kept for that session
-alone. No other session sees them, nor does the page of the terminal, nor your pages. It
-starts with none of your logins either, whatever `agent_profile` says. So two
-sessions can be signed in to one site as two users at the same time. All of it is in
-memory, none of it is written to disk, and it is gone once the session closes. A session
-that is made again starts empty. This is what `--isolated` says too, and it is the
-default.
+**A session has the logins of the profile.** Its page keeps cookies, logins and storage
+where any page keeps them that an agent opens with `nyx web open`:
 
-**`--shared-auth` shares a login within a run.** The sessions of one run that were
+- In WebKit it is what [`agent_profile`](configuration.md) says: your own logins with
+  `"shared"`, which is the default, and those of the agents with `"separate"`.
+- In Chrome it is NyX's [Chrome profile](browser.md#the-chrome-profile).
+
+So a site you are signed in to works at once. It goes both ways: a session that signs in,
+signs out or fills a cart does it for your pages and for the other sessions with the profile
+as well, and it stays when the run closes. On such a site the agent is you: see
+[Logins](browser.md#logins).
+
+**`--isolated` gives a session its own.** Cookies, local storage, session storage, IndexedDB,
+caches, service workers and passwords a server asks for are kept for that session
+alone. No other session sees them, nor does the page of the terminal, nor your pages, and it
+starts with none of your logins. All of it is in memory, none of it is written to disk, and
+it is gone once the session closes. A session that is made again starts empty. Use it
+for a test that signs in or out by itself, and where two sessions are to be signed in
+to one site as two users at the same time.
+
+**`--shared-auth` shares a login within a run.** It is apart from the profile too. The sessions of one run that were
 made with it, in the same engine, have one place for all of these:
 
 | Shared among them | Not shared |
@@ -449,7 +462,7 @@ run closes, also when the session that signed in has closed. Never shared are:
 
 - sessions of another run, and those that did not ask for it
 - a session in WebKit and one in Chrome: sign in once in each
-- your own logins, and those agents have elsewhere
+- your own logins, and those agents have elsewhere: it starts with none of them
 
 ```sh
 first=$(nyx web session create --swarm "$run" --name sign-in --shared-auth | sed -n '1s/^ok  //p')
@@ -464,11 +477,12 @@ orders=$(nyx web session create --swarm "$run" --name orders --shared-auth | sed
 ```
 $ nyx web swarm engines
 ok  1 of 2 engines can be used for sessions
-WebKit  available, with isolated sessions and shared auth  used without --engine
+WebKit  available, with the profile, isolated or with shared auth  used without --engine
 Chrome  not available: another NyX uses the Chrome profile: close its Chrome pages
 ```
 
-With `--json` each engine has `available`, `isolated`, `shared_auth` and `why`.
+With `--json` each engine has `available`, `profile`, `isolated`, `shared_auth` and `why`. One
+that cannot keep a page apart can still be used with the profile.
 
 A session is in WebKit unless `--engine chrome` was given for it, also when
 [`agent_engine`](configuration.md) has Chrome for the single page of an agent: several pages at
@@ -484,7 +498,7 @@ note  another NyX uses the Chrome profile: close its Chrome pages
 note  it gets no page and none in its place: make it again once that is put right, or without --engine if that is why
 ```
 
-It never gets a page in the other engine or with shared logins instead. Its
+It never gets a page in the other engine or with other logins than it asked for. Its
 commands are answered with `error  session blocked: …` and the reason, and
 `swarm status` shows it. `session create` with the same name makes a new attempt, also in
 another engine, and so does `swarm retry` once the engine can be used. It takes no place of
@@ -501,12 +515,12 @@ in NyX. "Always" for a site to go on to, or for what a site may use of your Mac,
 
 ## Data on the server
 
-A session keeps apart what is in the browser. What a site has on its server is the
+`--isolated` keeps apart what is in the browser. What a site has on its server is the
 same for all: two sessions signed in as the same user have one cart there, and one
 that deletes an order deletes it for both. So plan the tests for that:
 
 - **An account for each session**, `tester1` and `tester2`, where a test changes what
-  belongs to the user.
+  belongs to the user. Each of these takes `--isolated`.
 - **Names of its own** where an account is shared: records that start with the name of
   the task, such as `search-order-1`, and a test that looks only at those.
 - **One after the other** what changes the same thing, such as the settings of the shop.
@@ -525,7 +539,8 @@ Each of these is of one session. The others, and the page of the terminal, go on
 | You take over its page | Its commands are answered with `paused`, until you hand it back | Go on, driven by their agents |
 | Its page shows a message, such as `confirm()` | In WebKit it stands still until you answer. In Chrome it is answered with Cancel while an agent drives, or with OK if the step has `--accept-dialog` | Go on |
 | Its page crashes | In WebKit the page loads again. In Chrome the reply is `error  The page crashed; it can be loaded again`. It is still signed in | Go on, also with a login in common |
-| It is closed | Its logins are gone | Keep theirs. Shared logins stay until the run closes |
+| It signs in or out | With the profile that counts for your pages too | Those with the profile are signed in or out with it. Isolated ones hear nothing of it |
+| It is closed | With `--isolated` its logins are gone. Those of the profile stay | Keep theirs. Shared logins stay until the run closes |
 
 ⌘. and ⇧⌘. take over and hand back a page in the tab you see. A session behind it is not
 meant by them, as nothing would show which one it is. The [list](#the-list-of-workers) has
@@ -533,11 +548,17 @@ meant by them, as nothing would show which one it is. The [list](#the-list-of-wo
 
 These are of all sessions in one engine:
 
-- **Chrome itself ends**, or you clear the [Chrome profile](browser.md#the-chrome-profile). All sessions
-  in Chrome lose their logins, and each is told so. Their next `open` works, in
-  a new Chrome, and they are as far apart there.
+- **Chrome itself ends.** Each session in Chrome is told so. Those with `--isolated` or
+  `--shared-auth` lose their logins, and hear that too. Those with the profile keep
+  theirs, but for a login that a site keeps only "until the browser closes". The next `open` works, in
+  a new Chrome, and each has its logins where it had them.
+- **You clear the [Chrome profile](browser.md#the-chrome-profile).** Chrome stops for that,
+  so it is the same, and those with the profile lose their logins as well.
+- **You clear cookies and site data** in the [history](browser.md#history). Sessions in WebKit with your
+  logins are signed out, as your pages are.
 - **WebKit's network process ends.** WebKit has one for all its pages, and starts it
-  again by itself, but the cookies of all sessions in WebKit were in it: they are
+  again by itself, but the cookies of all isolated sessions in WebKit, and of those with a
+  shared login, were in it: they are
   signed out, and nothing says so. The pages stay as they are until they load again.
 
 ## Who may use a session
@@ -567,8 +588,9 @@ can read the memory or the environment of the others can read their handles.
   are asked about the same things, see what it does and can take over. "Always" counts for
   the sessions of that run, for the same site and the same question. It is not
   stored, and no other run and no other page has it.
-- Nothing of it is kept: it is not in the history, the saved session or the list
-  of downloads, and what you set for a site is not changed by it.
+- NyX keeps nothing of it: it is not in the history, the saved session or the list
+  of downloads, and what you set for a site is not changed by it. What the site itself
+  stores is where its [logins](#cookies-and-logins) are.
 - It has one page. A link that asks for a new window opens in place of the page.
   "Open Link in New Tab" does not open there.
 - Behind another tab it works as if you saw it, also while another window covers NyX:
@@ -618,12 +640,14 @@ The results call them `"mode": "flow"`.
 
 `webview::Apart` in [`src/webview/apart.rs`](../src/webview/apart.rs) is a place for
 what sites keep, which only the pages have that are given it. A page has either that or
-a profile (`webview::Store`), and is told so when it is made. An isolated session
-gets one of its own. Those with `--shared-auth` get the one that `RunShares` in
-[`src/app/swarm/shares.rs`](../src/app/swarm/shares.rs) has for the run. It is let go with the last
-page that has it, or with the run.
+a profile (`webview::Store`), and is told so when it is made. `RunShares::place` in
+[`src/app/swarm/shares.rs`](../src/app/swarm/shares.rs) says which: none for a session with the
+profile, whose page then goes the way of any page of an agent (`Web::store`), one of its own
+for an isolated session, and the one that the run has for those with `--shared-auth`. It is
+let go with the last page that has it, or with the run. That nothing of a session's page is
+remembered does not go by this: `Web::of_run` says that it is one.
 
-| | WebKit | Chrome |
+| A place apart | WebKit | Chrome |
 | --- | --- | --- |
 | What it is | A `WKWebsiteDataStore` that is not persistent | A browser context in the one Chrome of NyX |
 | Made | With the first page | With the first page, and again in a Chrome that was started again |
@@ -669,7 +693,7 @@ What is in the list and which button does what is in
 | --- | --- |
 | `held` | Of this run: open `pages`, `commands` that wait for an answer, and whether there are shared `logins` |
 | `all_runs.running`, `all_runs.most` | Tasks that have a page now, and how many may |
-| `all_runs.stores` | Places for logins in this NyX that belong to a session, or to a page you kept of one |
+| `all_runs.stores` | Places for logins apart in this NyX: those of isolated sessions, of runs with a shared login, and of pages you kept of either. A session with the profile adds none |
 | `all_runs.due_ms` | When a deadline or a wait of a run is next due, `null` when none is |
 | `all_runs.frames`, `all_runs.layouts` | How often the window was drawn, and its bars laid out anew |
 

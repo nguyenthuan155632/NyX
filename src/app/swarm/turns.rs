@@ -60,7 +60,7 @@ impl<V, B> Teardown<'_, V, B> {
     }
 
     /// The page of `session` is the person's from now on, and nothing of the run
-    /// closes it. Its place for cookies and logins is its own and goes with it.
+    /// closes it. Its place for cookies and logins, when it is apart, goes with it.
     /// Which page that is.
     pub(in crate::app) fn gives_page_away(&mut self, session: SessionId) -> Option<u64> {
         let page = self.swarm.page(session)?;

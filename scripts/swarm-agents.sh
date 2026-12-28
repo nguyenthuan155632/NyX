@@ -127,6 +127,7 @@ if [ -n "$jobs" ]; then
     exit
 fi
 is "$(told "$file" 'sorted((r["task"], r["outcome"]) for r in rows)')" "each has the outcome it is to have" "[('double-order', 'failed'), ('login', 'passed'), ('search', 'passed')]"
+is "$(told "$file" '[of(task)["storage"] for task in ("login", "double-order")]')" "the two that sign in as two users have logins of their own" "['isolated', 'isolated']"
 is "$(told "$file" 'at_once()')" "most at once" 2
 t=$(told "$file" 'together()')
 [ "$t" -gt 0 ] && ok "two went on together for $t ms" || no "two went on together" "$t ms"

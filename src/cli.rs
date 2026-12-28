@@ -223,13 +223,15 @@ Usage:
                              what that is to do. It goes on once the tasks it
                              comes --after have passed, for --deadline seconds
                              at most (600). Its cookies, logins and storage are
-                             its own, in memory only (--isolated, which is the
-                             default), or with --shared-auth those of all
-                             sessions of the run that ask for it in the same
-                             engine. It is in WebKit unless --engine says
-                             chrome, whatever the configuration has for the page
-                             of an agent. The reply is blocked when the engine
-                             cannot be used: no other is taken
+                             those that a page of nyx web open has, so it is
+                             signed in where the person is. With --isolated it
+                             has its own, empty and in memory only, and with
+                             --shared-auth those of all sessions of the run that
+                             ask for it in the same engine, in memory too. It is
+                             in WebKit unless --engine says chrome, whatever the
+                             configuration has for the page of an agent. The
+                             reply is blocked when the engine cannot be used: no
+                             other is taken
   nyx web swarm engines      say which engines sessions can use now, or why not
   nyx web --session HANDLE COMMAND...
                              any of the commands above, batch and flow too, in

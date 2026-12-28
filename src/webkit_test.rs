@@ -18,6 +18,7 @@ mod closing;
 mod commands;
 mod config;
 mod confirm;
+mod discards;
 mod editors;
 mod emoji;
 mod files;
@@ -627,8 +628,8 @@ mod real {
     pub fn all() {
         type Test = fn(&mut Rig);
         let flows = testsite::FLOWS.map(|(name, _)| name);
-        let tests: [(&str, Test); 15] =
-            [("apart", apart), ("apart-shared", apart_shared), ("apart-crash", apart_crash), ("apart-person", apart_person), ("apart-gone", apart_gone), ("draws", draws), ("unseen", unseen), ("keys-stay", keys_stay), ("let-go", let_go), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("still", |rig| testsite::tells_of_a_still_page(rig)), ("costs", costs), ("frames", |rig| framecosts::frames(rig))];
+        let tests: [(&str, Test); 16] =
+            [("apart", apart), ("apart-shared", apart_shared), ("apart-profile", apart_profile), ("apart-crash", apart_crash), ("apart-person", apart_person), ("apart-gone", apart_gone), ("draws", draws), ("unseen", unseen), ("keys-stay", keys_stay), ("let-go", let_go), ("many-controls", many_controls), ("reads", reads), ("sees-little", |rig| testsite::sees_little(rig)), ("still", |rig| testsite::tells_of_a_still_page(rig)), ("costs", costs), ("frames", |rig| framecosts::frames(rig))];
         let named: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect();
         let wanted = |name: &str| named.is_empty() || named.iter().any(|n| name.contains(n.as_str()));
         let mut ran = 0;
@@ -802,6 +803,28 @@ mod real {
         assert_eq!(accounts::account(&mut pays, &server), "Signed in as anna");
         drop(pays);
         assert_eq!(accounts::account(&mut of(&one), &server), "Signed in as anna", "the place was held on to");
+    }
+
+    /// A session that asks for nothing has the store of a profile (`Store::Of`), and
+    /// an isolated one has not. The profile is the one of the tests, in memory.
+    fn apart_profile(person: &mut Rig) {
+        let server = Server::start(accounts::site);
+        person.asks = true;
+        accounts::sign_in(person, &server, "anna");
+        let kept = accounts::places(person, &server, Some("anna"));
+        let mut session = Rig::with(Store::Of(Profile::Private));
+        session.asks = true;
+        let mut isolated = of(&Apart::default());
+        assert_eq!(accounts::account(&mut session, &server), "Signed in as anna");
+        assert_eq!(accounts::places(&mut session, &server, None), kept.replace("session=anna", "session=nothing"));
+        assert_eq!(accounts::account(&mut isolated, &server), "Nobody is signed in");
+        assert!(accounts::is_bare(&accounts::places(&mut isolated, &server, None)));
+        // What each signs in to stays where it is: in the profile, or with it alone.
+        accounts::sign_in(&mut isolated, &server, "grace");
+        assert_eq!(accounts::account(person, &server), "Signed in as anna");
+        accounts::sign_in(&mut session, &server, "ben");
+        drop((session, isolated));
+        assert_eq!(accounts::account(person, &server), "Signed in as ben");
     }
 
     /// What the person denies, takes over or is asked is of one page.

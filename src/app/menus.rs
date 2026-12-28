@@ -79,7 +79,7 @@ impl App {
                 };
                 let stays = match () {
                     _ if web.private() => Some(popup::ONLY),
-                    _ if web.apart.is_some() => Some(popup::SESSIONS),
+                    _ if web.of_run => Some(popup::SESSIONS),
                     _ => None,
                 };
                 popup::Popup::engines(id, web.engine, stays, (0.0, 0.0))

@@ -40,7 +40,7 @@ impl Desk {
         let (mut swarm, now) = (crate::swarm::Swarm::default(), Instant::now());
         let (run, _) = swarm.start(self.ids[parent], "shop", Default::default(), now).unwrap();
         let (of, _) = swarm.create(run, "login", Default::default(), Ok(()), now).unwrap();
-        let mut web = Web::of_session(of, Engine::WebKit, "claude".into(), crate::webview::Apart::default(), &Default::default());
+        let mut web = Web::of_session(of, Engine::WebKit, "claude".into(), Some(crate::webview::Apart::default()), &Default::default());
         web.sees.area = Some(band(n));
         self.panes.get_mut(&self.ids[n]).unwrap().web = Some(web);
         self.load(n);

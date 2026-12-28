@@ -108,8 +108,9 @@ the address of the search, up to where the words go. It must start with
 opens. With `"shared"` they are yours: the agent can read and do what you
 can on every site you are signed in to, once that site is allowed. With
 `"separate"` agents have logins of their own (see
-[Logins](browser.md#logins)). A change counts for pages opened after it. The pages of a
-[Browser Swarm](browser-swarm.md#cookies-and-logins) have neither.
+[Logins](browser.md#logins)). A change counts for pages opened after it. It counts for the pages of a
+[Browser Swarm](browser-swarm.md#cookies-and-logins) too, but for those that were made with
+logins of their own.
 
 `agent_engine` says what shows a page that an agent opens with a plain
 `nyx web open`: `"webkit"` or `"chrome"`. **In a Chrome page agents act without

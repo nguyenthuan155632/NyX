@@ -11,7 +11,12 @@ use browsing::{Command, Driver, Engine, Page};
 /// A run with these tasks, which all have a page: their sessions, pages and first
 /// tickets.
 fn roomy(names: &[&str]) -> (Suite, Vec<SessionId>, Vec<u64>, Vec<u64>) {
+    roomy_with(names, Storage::default())
+}
+
+fn roomy_with(names: &[&str], storage: Storage) -> (Suite, Vec<SessionId>, Vec<u64>, Vec<u64>) {
     let mut suite = Suite::new();
+    suite.storage = storage;
     closes(&mut suite, "it is not needed");
     suite.run = starts(&mut suite, 8);
     let sessions: Vec<SessionId> = names.iter().map(|name| suite.adds(name, &[])).collect();
@@ -58,10 +63,12 @@ const WAYS: [(&str, Ends, &str); 5] = [
 
 #[test]
 fn a_page_the_person_took_over_stays_theirs_however_its_attempt_ends() {
-    for (what, ends, outcome) in WAYS {
+    for ((what, ends, outcome), storage) in WAYS.into_iter().flat_map(|way| [(way, Storage::Isolated), (way, Storage::Profile)]) {
+        // With the profile there is no place to let go of.
+        let apart = usize::from(storage == Storage::Isolated);
         assert_eq!(webview::Apart::there(), 0, "{what}");
-        let (mut suite, sessions, pages, tickets) = roomy(&["login", "search"]);
-        assert_eq!(webview::Apart::there(), 2);
+        let (mut suite, sessions, pages, tickets) = roomy_with(&["login", "search"], storage);
+        assert_eq!(webview::Apart::there(), 2 * apart);
         takes(&mut suite, pages[0]);
         assert!(suite.said(tickets[0]).starts_with("paused  the person took over"), "{what}");
         let asks = suite.held.command(pages[0], Command::Read(vec![]));
@@ -74,7 +81,7 @@ fn a_page_the_person_took_over_stays_theirs_however_its_attempt_ends() {
         // It is no page of the run, and the person's to go on with.
         assert!(suite.held.panes.contains_key(&pages[0]) && !suite.held.panes.contains_key(&pages[1]), "{what}");
         let web = suite.held.web(pages[0]);
-        assert!(web.session.is_none() && web.apart.is_some() && !web.kept(), "{what}: with its own logins, kept nowhere");
+        assert!(web.session.is_none() && web.apart.is_some() == (apart == 1) && !web.kept(), "{what}: with the logins it had, kept nowhere");
         assert_eq!((web.owner, web.page.view().driver), (None, &Driver::Person), "{what}");
         assert_eq!(suite.held.swarm.page(sessions[0]), None, "{what}");
         assert_eq!(row(&suite, 0)["outcome"], outcome, "{what}");
@@ -84,7 +91,7 @@ fn a_page_the_person_took_over_stays_theirs_however_its_attempt_ends() {
         assert!(suite.said(tickets[1]).starts_with("cancelled  "), "{what}");
         nothing_is_left(&mut suite, what);
         // Its place for logins is there as long as it is, and no longer.
-        assert_eq!(webview::Apart::there(), 1, "{what}");
+        assert_eq!(webview::Apart::there(), apart, "{what}");
         let _ = suite.held.close(&[pages[0]]);
         assert_eq!(webview::Apart::there(), 0, "{what}");
         assert_eq!(row(&suite, 0)["outcome"], outcome, "{what}: closing it changes no result");

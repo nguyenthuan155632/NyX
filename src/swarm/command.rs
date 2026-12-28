@@ -86,10 +86,10 @@ fn order(group: &str, verb: &str, rest: &[String]) -> Result<Order, String> {
                 Some("chrome") => Engine::Chrome,
                 Some(_) => return Err("--engine takes webkit or chrome".into()),
             };
-            // Isolated is what a session is anyway: the option only says so.
             let storage = match (words.flag("--isolated")?, words.flag("--shared-auth")?) {
                 (true, true) => return Err("--isolated and --shared-auth do not go together: a session has its logins alone or shares them".into()),
-                (_, false) => Storage::Isolated,
+                (false, false) => Storage::Profile,
+                (true, false) => Storage::Isolated,
                 (false, true) => Storage::SharedAuth,
             };
             let viewport = words.option("--viewport")?.map(|text| scenario::viewport(&text)).transpose()?;
@@ -244,9 +244,9 @@ mod tests {
         let plan = Plan { jobs: 3, queue: 9, time: Duration::from_secs(90), suite: Some("orders-v1".into()), seed: Some(47), build: Some("a1b2".into()) };
         assert_eq!(is("swarm start --suite orders-v1 --seed 47 --build a1b2 --deadline 90 --queue 9 --jobs 3 --name a"), Command::Start { name: "a".into(), plan });
         let create = |engine, storage| Command::Create { run: "run_1-x".into(), name: "login".into(), engine, storage, viewport: None, scenario: Scenario::default() };
-        assert_eq!(is("session create --swarm run_1-x --name login"), create(Engine::WebKit, Storage::Isolated));
+        assert_eq!(is("session create --swarm run_1-x --name login"), create(Engine::WebKit, Storage::Profile));
         assert_eq!(is("session create --isolated --name=login --engine chrome --swarm=run_1-x"), create(Engine::Chrome, Storage::Isolated));
-        assert_eq!(is("session create --swarm run_1-x --name login --engine webkit"), create(Engine::WebKit, Storage::Isolated));
+        assert_eq!(is("session create --swarm run_1-x --name login --engine webkit"), create(Engine::WebKit, Storage::Profile));
         assert_eq!(is("session create --swarm run_1-x --shared-auth --name login"), create(Engine::WebKit, Storage::SharedAuth));
         assert_eq!(is("swarm engines"), Command::Engines);
         assert_eq!(is("swarm results --json run_1-x"), Command::Results { run: "run_1-x".into() });

@@ -466,7 +466,8 @@ impl App {
                 browser.dialogs(false);
                 webview::view::View::WebKit(browser)
             }),
-            // It has one profile, which is none of the stores of WebKit's.
+            // It has one profile, which is none of the stores of WebKit's: also for
+            // a session that did not ask for a place apart.
             browsing::Engine::Chrome => webview::chrome::Chrome::new(&content, id, web.apart.as_ref().map(webview::Apart::chrome)).map(webview::view::View::Chrome),
         };
         let Some(browser) = browser else {

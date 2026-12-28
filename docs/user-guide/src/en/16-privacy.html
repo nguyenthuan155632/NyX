@@ -51,7 +51,7 @@
 
 <blockquote><p>A page an agent opens has your logins.</p><footer>NyX documentation, <cite>Browser</cite></footer></blockquote>
 
-<p>On a site where you are signed in, the agent is you. It can read what you can read there. If that is not what you want, sign out of the site, or give agents logins of their own with <code>agent_profile = "separate"</code> in the settings. The pages of a Browser Swarm have neither: each session starts signed in nowhere, and what it signs in to is gone when it closes, unless sessions of a run were made to share a login.</p>
+<p>On a site where you are signed in, the agent is you. It can read what you can read there. If that is not what you want, sign out of the site, or give agents logins of their own with <code>agent_profile = "separate"</code> in the settings. The same holds for the pages of a Browser Swarm, unless the agent made a session isolated: that one starts signed in nowhere, and what it signs in to is gone when it closes.</p>
 <p>The check of a form has a limit too. NyX does not submit a form that changed while you were being asked, but a page can still change what it sends at the last moment, and NyX cannot see what a page’s own script sends in the background. The safest rule is to let agents work on sites where a mistake is acceptable, and to take the page over with <kbd>⌘</kbd><kbd>.</kbd> when something looks wrong.</p>
 
 <h2>Chrome pages and private tabs</h2>

@@ -80,14 +80,16 @@ pub struct Member {
     pub attempt: usize,
 }
 
-/// Who else has the cookies, logins and site data of a session. Never the
-/// person, nor another run.
+/// Where the cookies, logins and site data of a session are. What it asked to
+/// have apart, neither the person nor another run ever has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Storage {
-    /// Nobody.
+    /// Where any other page has them that an agent opens in its engine.
     #[default]
+    Profile,
+    /// With nobody else.
     Isolated,
-    /// The sessions of its run that asked for it too, and are in its engine.
+    /// With the sessions of its run that asked for it too, and are in its engine.
     SharedAuth,
 }
 

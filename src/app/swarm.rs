@@ -168,7 +168,7 @@ impl App {
             Command::Create { run, name, engine, storage, viewport, scenario } => {
                 let run = self.swarm.open_run(&run, terminal)?;
                 let setup = Setup { engine, storage, viewport };
-                let (member, handle) = self.swarm.create(run, &name, (setup, scenario), able(setup.engine).can(), now)?;
+                let (member, handle) = self.swarm.create(run, &name, (setup, scenario), able(setup.engine).can(setup.storage), now)?;
                 Ok(self.swarm.created(member.session, &handle))
             }
             Command::Retry { run, task, build } => {
@@ -176,7 +176,7 @@ impl App {
                 let (setup, mut scenario) = self.swarm.again(run, &task)?;
                 scenario.build = build.or(scenario.build);
                 let held_up = self.swarm.held_up_by(run, &task);
-                let (member, handle) = self.swarm.create(run, &task, (setup, scenario), able(setup.engine).can(), now)?;
+                let (member, handle) = self.swarm.create(run, &task, (setup, scenario), able(setup.engine).can(setup.storage), now)?;
                 Ok(self.swarm.created(member.session, &handle).and_held_up(&held_up))
             }
             Command::CloseSession { session } => {
