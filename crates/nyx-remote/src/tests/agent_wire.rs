@@ -173,8 +173,10 @@ fn requests_about_conversations_are_written_as_the_document_says() {
         (Request::AgentDeny { pane: 7, ask: "a".into() }, r#"{"id":4,"t":"agent_deny","pane":7,"ask":"a"}"#),
         (Request::AgentChoose { pane: 7, ask: "a".into(), index: 1 }, r#"{"id":4,"t":"agent_choose","pane":7,"ask":"a","index":1}"#),
         (Request::AgentRestart { pane: 7 }, r#"{"id":4,"t":"agent_restart","pane":7}"#),
+        (Request::AgentLike { pane: 7 }, r#"{"id":4,"t":"agent_like","pane":7}"#),
     ]);
     let bad = wire::read_call(br#"{"t":"agent_choose","id":4,"pane":7,"ask":"a","index":-1}"#).unwrap().1;
     assert!(bad.unwrap_err().contains("agent_choose"));
-    assert_eq!(json!(crate::feature::AGENT), json!("agent"));
+    assert_eq!(json!([crate::feature::AGENT, crate::feature::AGENT_LIKE]), json!(["agent", "agent_like"]));
+    assert_eq!(json!(crate::AgentStarted { pane: 12 }), json!({ "pane": 12 }));
 }

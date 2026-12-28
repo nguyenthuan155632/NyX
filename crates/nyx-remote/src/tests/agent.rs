@@ -97,6 +97,7 @@ fn what_a_phone_asks_reaches_the_app() {
     assert_eq!(session.agent_detail(7, "4", LONG).unwrap(), *mac.talk.detail.lock().unwrap());
     session.agent_reply(7, "go on", LONG).unwrap();
     session.agent_restart(7, LONG).unwrap();
+    assert_eq!(session.agent_like(7, LONG).unwrap(), crate::AgentStarted { pane: 107 });
     let ask = |id: &str| mac.happen(7, AgentChange { ask: Some(Some(permission(id))), ..change() });
     ask("a");
     session.agent_approve(7, "a", LONG).unwrap();
@@ -121,6 +122,7 @@ fn what_a_phone_asks_reaches_the_app() {
         "detail of 4 in 7",
         "reply of 5 bytes to 7",
         "restart 7",
+        "another like 7",
         "Approve a in 7",
         "Deny b in 7",
         "Choose(2) c in 7",
@@ -129,6 +131,7 @@ fn what_a_phone_asks_reaches_the_app() {
     *mac.host.refusal.lock().unwrap() = Some("not now".into());
     assert_eq!(refused(session.agent_reply(7, "x", LONG)), "not now");
     assert_eq!(refused(session.agent_restart(7, LONG)), "not now");
+    assert_eq!(refused(session.agent_like(7, LONG)), "not now");
     assert_eq!(refused(session.agent_detail(7, "4", LONG)), "not now");
 }
 
@@ -230,6 +233,7 @@ fn an_app_without_conversations_says_that_it_has_none() {
     assert_eq!(refused(session.agent_deny(7, "a", LONG)), no);
     assert_eq!(refused(session.agent_choose(7, "a", 0, LONG)), no);
     assert_eq!(refused(session.agent_restart(7, LONG)), no);
+    assert_eq!(refused(session.agent_like(7, LONG)), "this NyX does not start agents");
     mac.server.agent_changed(7, AgentChange { upserts: vec![message(1, "x")], ..change() });
     assert_eq!(session.next_event(MOMENT), None);
 }

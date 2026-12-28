@@ -71,7 +71,7 @@ mod wire;
 mod tests;
 
 pub use agent::{
-    AgentAsk, AgentChange, AgentChoice, AgentFile, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind, EditLine,
+    AgentAsk, AgentChange, AgentChoice, AgentFile, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentPicture, AgentStarted, AgentStatus, AgentStep, AgentView, AskedBy, EditKind, EditLine,
     PictureSource, StepDetail, StepKind, SubAgent, SubState,
 };
 pub use agent_command::{AgentCommand, AgentCommands, CommandOpens, CommandSource};

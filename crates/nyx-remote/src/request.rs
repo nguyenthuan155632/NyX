@@ -119,6 +119,9 @@ pub enum Request {
     AgentChoose { pane: u64, ask: String, index: u32 },
     /// Start an agent that has stopped again, in the same pane.
     AgentRestart { pane: u64 },
+    /// Start another agent like the one in this pane, in a new tab. The reply has an
+    /// [`AgentStarted`](crate::AgentStarted).
+    AgentLike { pane: u64 },
     /// The repositories of the open tabs. The reply has a list of
     /// [`Repo`](crate::Repo).
     GitRepos,

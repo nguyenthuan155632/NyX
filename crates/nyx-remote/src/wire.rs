@@ -95,6 +95,8 @@ pub mod feature {
     /// The conversations of the agents: every request that begins with
     /// `agent_`.
     pub const AGENT: &str = "agent";
+    /// Starting another agent like one that is there: `agent_like`.
+    pub const AGENT_LIKE: &str = "agent_like";
     /// The repositories: every request that begins with `git_`.
     pub const GIT: &str = "git";
     /// Discarding changes there: `git_discard` and `git_undo_discard`, and the

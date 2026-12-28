@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::error::RequestError;
 use super::session::Session;
-use crate::agent::{AgentPage, AgentView, StepDetail};
+use crate::agent::{AgentPage, AgentStarted, AgentView, StepDetail};
 use crate::agent_command::AgentCommands;
 use crate::picture::Picture;
 use crate::request::Request;
@@ -111,5 +111,11 @@ impl Session {
     /// Start an agent that has stopped again.
     pub fn agent_restart(&self, pane: u64, timeout: Duration) -> Result<(), RequestError> {
         self.tell(Request::AgentRestart { pane }, timeout)
+    }
+
+    /// Start another agent like the one in `pane`, in a new tab: the pane it starts in.
+    /// For a Mac with the feature [`AGENT_LIKE`](crate::feature::AGENT_LIKE).
+    pub fn agent_like(&self, pane: u64, timeout: Duration) -> Result<AgentStarted, RequestError> {
+        self.ask(Request::AgentLike { pane }, timeout)
     }
 }

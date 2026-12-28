@@ -10,6 +10,7 @@ use super::dispatch::Then;
 use super::shared::Shared;
 use super::terminal::{Outcome, value};
 use super::uploads;
+use crate::agent::AgentStarted;
 use crate::clip::check;
 use crate::limits::{MAX_AGENT_ITEMS, MAX_AGENT_SUBS, MAX_AGENTS, MAX_ID, MAX_REPLY};
 use crate::outbox::Outbox;
@@ -37,6 +38,7 @@ pub enum AgentAnswer {
 }
 
 pub(crate) const NO_AGENTS: &str = "this NyX does not show the conversations of agents";
+pub(crate) const NO_LIKE: &str = "this NyX does not start agents";
 
 /// How often a conversation that changes faster than it is read is read again.
 const TRIES: usize = 3;
@@ -135,6 +137,10 @@ pub(crate) fn picture(shared: &Shared, pane: u64, sub: Option<&str>, item: &str,
     let read = sub.map_or_else(|| host.agent_picture(pane, item, id, max), |sub| host.agent_sub_picture(pane, sub, item, id, max))?;
     picture::fits(read.data.len())?;
     value(read)
+}
+
+pub(crate) fn like(shared: &Shared, pane: u64) -> Outcome {
+    value(AgentStarted { pane: shared.host.agent_like(pane)? })
 }
 
 pub(crate) fn reply(shared: &Shared, pane: u64, text: &str, files: &[String]) -> Outcome {

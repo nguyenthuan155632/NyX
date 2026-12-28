@@ -156,6 +156,11 @@ impl Host for Talk {
         self.usual.act(format!("restart {pane}"))
     }
 
+    fn agent_like(&self, pane: u64) -> Result<u64, String> {
+        self.usual.act(format!("another like {pane}"))?;
+        Ok(pane + 100)
+    }
+
     fn notice(&self, what: Notice) {
         self.usual.notice(what);
     }

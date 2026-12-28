@@ -108,6 +108,7 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         Request::AgentDeny { pane, ask } => agent::answer(shared, pane, &ask, AgentAnswer::Deny),
         Request::AgentChoose { pane, ask, index } => agent::answer(shared, pane, &ask, AgentAnswer::Choose(index)),
         Request::AgentRestart { pane } => host.agent_restart(pane).map(Value::from),
+        Request::AgentLike { pane } => agent::like(shared, pane),
         Request::GitRepos => git::repos(shared),
         Request::GitStatus { repo } => git::status(shared, &repo),
         Request::GitRefresh { repo } => git::refresh(shared, &repo),

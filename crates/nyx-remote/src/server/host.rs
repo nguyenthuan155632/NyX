@@ -1,6 +1,6 @@
 //! What the server needs of the app.
 
-use super::agent::{AgentAnswer, AgentGone, NO_AGENTS};
+use super::agent::{AgentAnswer, AgentGone, NO_AGENTS, NO_LIKE};
 use super::findings::{FindingMark, NO_FINDINGS};
 use super::git::NO_GIT;
 use super::look::NO_LOOK;
@@ -157,6 +157,13 @@ pub trait Host: Send + Sync + 'static {
     fn agent_restart(&self, pane: u64) -> Result<(), String> {
         let _ = pane;
         Err(NO_AGENTS.into())
+    }
+    /// Start another agent in a new tab of the same window: the same program with the
+    /// same settings in the same folder, and a conversation of its own. The pane it
+    /// starts in, which need not have it yet.
+    fn agent_like(&self, pane: u64) -> Result<u64, String> {
+        let _ = pane;
+        Err(NO_LIKE.into())
     }
 
     /// The repositories of the open tabs.

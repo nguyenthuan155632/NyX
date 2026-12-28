@@ -57,6 +57,7 @@ const REQUESTS: &[&str] = &[
     r#"{"t":"agent_approve","id":1,"pane":7,"ask":"a"}"#,
     r#"{"t":"agent_choose","id":1,"pane":7,"ask":"a","index":1}"#,
     r#"{"t":"agent_restart","id":1,"pane":7}"#,
+    r#"{"t":"agent_like","id":1,"pane":7}"#,
     r#"{"t":"git_repos","id":1}"#,
     r#"{"t":"git_diff","id":1,"repo":"a","path":"b","staged":true}"#,
     r#"{"t":"git_stage","id":1,"repo":"a","paths":["b","c"]}"#,

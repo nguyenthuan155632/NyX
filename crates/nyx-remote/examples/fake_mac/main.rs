@@ -276,6 +276,10 @@ impl Host for FakeMac {
     }
 
     fn agent_view(&self, pane: u64) -> Result<AgentView, AgentGone> {
+        // One that `agent_like` started, which says nothing.
+        if pane != AGENT && self.with_pane(pane, |pane| pane.kind == Kind::Agent && pane.name == "claude") == Some(true) {
+            return Ok(AgentView { status: AgentStatus::Ready, ..AgentView::default() });
+        }
         if pane != AGENT || self.with_pane(AGENT, |_| ()).is_none() {
             return Err(AgentGone::Closed);
         }
@@ -309,6 +313,22 @@ impl Host for FakeMac {
     fn agent_reply(&self, _: u64, text: &str) -> Result<(), String> {
         println!("request: reply {text:?}");
         self.say(Said::Text(text.into(), Sent::default()))
+    }
+
+    fn agent_like(&self, pane: u64) -> Result<u64, String> {
+        println!("request: another agent like the one in {pane}");
+        if self.with_pane(pane, |pane| pane.kind == Kind::Agent) != Some(true) {
+            return Err("there is no agent in this pane".into());
+        }
+        let id = self.free_id();
+        {
+            let mut workspace = self.workspace.lock().unwrap();
+            let window = workspace.windows.iter_mut().find(|w| w.tabs.iter().any(|t| t.panes.iter().any(|p| p.id == pane))).ok_or(NO_PANE)?;
+            let folder = window.tabs.iter().find(|t| t.panes.iter().any(|p| p.id == pane)).and_then(|t| t.folder.clone()).unwrap_or_else(|| "~".into());
+            window.tabs.push(tab(id, "claude", &folder, None, Layout::Pane { pane: id }, vec![self::pane(id, "claude", Kind::Agent, State::Idle, None)]));
+        }
+        self.wake(Wake::Changed);
+        Ok(id)
     }
 
     fn agent_commands(&self, pane: u64) -> Result<AgentCommands, String> {
@@ -498,8 +518,8 @@ fn main() -> io::Result<()> {
     let host = Arc::new(FakeMac {
         features: match () {
             () if has("--bare") => &[],
-            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
-            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
+            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
+            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
         },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),

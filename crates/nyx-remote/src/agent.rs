@@ -335,6 +335,12 @@ pub struct AgentPage {
     pub more: bool,
 }
 
+/// Where an agent starts that a phone asked for with `agent_like`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentStarted {
+    pub pane: u64,
+}
+
 /// What became different in a conversation. What is `None` or empty stayed as
 /// it was.
 #[derive(Clone, Debug, Default, PartialEq)]
