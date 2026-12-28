@@ -425,3 +425,20 @@ fn codex_says_what_it_may_do_unasked() {
     all.prepend(&[Line { offset: 0, text: turn("never", "user", json!({ "type": "read-only" })).to_string() }]);
     assert_eq!(all.info(), &crate::Info { context_pct: Some(7), ..before });
 }
+
+/// As Codex 0.180 writes them, with other fields than the ones that are read.
+#[test]
+fn codex_asks_meanwhile_and_is_given_a_skill() {
+    let line = |item: Value| Line { offset: 0, text: json!({ "timestamp": "2026-12-28T01:00:00Z", "type": "event_msg", "payload": { "type": "item_completed", "thread_id": "s", "turn_id": "t", "started_at_ms": 1, "completed_at_ms": 2, "item": item } }).to_string() };
+    let mut all = Conversation::new(Agent::Codex);
+    let skill = json!({ "type": "skill", "name": "tidy", "path": "/Users/sam/.codex/skills/tidy/SKILL.md" });
+    all.feed(&line(json!({ "type": "UserMessage", "id": "u", "client_id": "c", "content": [{ "type": "text", "text": "$tidy the cart", "text_elements": [{}] }, skill] })));
+    // What it asks is in the text, too.
+    let questions = json!([{ "title": "Which cart?", "options": ["The old one", "Both"] }]);
+    all.feed(&line(json!({ "type": "AgentMessage", "id": "a", "phase": "final_answer", "delivery": "async", "questions": questions, "content": [{ "type": "Text", "text": "Which cart?\n- The old one\n- Both" }] })));
+    for other in [json!({ "type": "Extension", "id": "z", "kind": "clock.sleep", "durationMs": 5 }), json!({ "type": "ContextCompaction", "id": "k" }), json!({ "type": "Reasoning", "id": "r", "summary_text": ["hm"], "raw_content": [] })] {
+        assert!(all.feed(&line(other)).is_empty());
+    }
+    let [Item::Prompt { text, .. }, Item::Message { markdown, .. }] = all.items() else { panic!("{:?}", all.items()) };
+    assert_eq!((text.as_str(), markdown.as_str()), ("$tidy the cart", "Which cart?\n- The old one\n- Both"));
+}
