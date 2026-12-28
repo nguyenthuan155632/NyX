@@ -58,17 +58,17 @@ pub(super) fn codex(text: &str, edit: impl Fn(&str) -> Result<Edit, String>, rem
 mod tests {
     use nyx_agents::setup::{claude_install, claude_remove};
 
+    use super::super::codex_bar;
     use super::*;
 
     const OWN: &str = "model = \"o\"\n\n[[hooks.Stop]]\n\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"mine\"\n";
-    const STATUS: &str = "/s/codex-nyx-hook.sh";
 
     fn install(text: &str) -> Edit {
-        codex(text, |text| super::super::codex_install(text, STATUS, |c| c == STATUS), false).unwrap()
+        codex(text, |text| codex_bar::install(text, "/n/nyx", |_| false, false), false).unwrap()
     }
 
     fn remove(text: &str) -> Edit {
-        codex(text, |text| super::super::codex_remove(text, |c| c == STATUS), true).unwrap()
+        codex(text, |text| codex_bar::remove(text, |_| false), true).unwrap()
     }
 
     fn changed(edit: Edit) -> (String, String) {
@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn codex_gets_both_and_loses_both() {
         let (text, what) = changed(install(OWN));
-        assert!(what.contains("SessionStart") && what.contains("agent hooks"), "{what}");
+        assert!(what.contains("status line") && what.contains("agent hooks"), "{what}");
         assert!(text.starts_with(OWN), "what was there keeps its place: {text}");
         assert_eq!(install(&text), Edit::Unchanged("already set up".into()));
         assert_eq!(changed(remove(&text)).0.trim_end(), OWN.trim_end());
@@ -89,13 +89,13 @@ mod tests {
     }
 
     #[test]
-    fn a_status_hook_that_comes_later_does_not_get_into_the_block() {
+    fn a_status_line_that_comes_later_does_not_get_into_the_block() {
         let setup::Edit::Changed(only, _) = setup::codex_install(Some(OWN)) else { panic!("not added") };
         let (text, what) = changed(install(&only));
         assert!(what.contains("keep the agent hooks"), "{what}");
         assert_eq!(text, changed(install(OWN)).0, "as if both came at once");
         let setup::Edit::Changed(rest, _) = setup::codex_remove(Some(&text)) else { panic!("not removed") };
-        assert_eq!(rest.matches(STATUS).count(), 3);
+        assert!(rest.contains("status_line_provider") && rest.contains("[mcp_servers.nyx]"), "{rest}");
     }
 
     #[test]

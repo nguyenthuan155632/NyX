@@ -138,20 +138,23 @@ nyx segment tests</code></pre>
 <p>The hook clears the segment when the session ends.</p>
 
 <h2>Codex</h2>
-<p class="src">Source: <code>scripts/codex-nyx-hook.sh</code></p>
-<p><code>nyx setup codex</code> adds <code>codex-nyx-hook.sh</code> as a hook for <code>SessionStart</code>, <code>Stop</code> and <code>SessionEnd</code>. The hook gets the model and the path of the session's transcript. It takes the last <code>token_count</code> event of that file and sets the segment <code>codex</code>, with the model, the use of the context and the limits:</p>
-<pre><code>gpt-5-codex · ctx 5% · 5h 6% · 7d 21%</code></pre>
-<p>The names of the limits come from their length in minutes: whole days as <code>7d</code>, whole hours as <code>5h</code>, others as <code>90m</code>. <code>SessionEnd</code> clears the segment. The format of the transcript is not documented by Codex. If it changes, only the model shows. By hand, in <code>~/.codex/config.toml</code>, and the same for <code>Stop</code> and <code>SessionEnd</code>:</p>
-<pre><code>[[hooks.SessionStart]]
-[[hooks.SessionStart.hooks]]
-type = "command"
-command = "/Users/you/.config/nyx/scripts/codex-nyx-hook.sh"</code></pre>
-<p>Codex runs hooks only when its hooks feature is on (<code>codex features list</code>).</p>
+<p class="src">Source: <code>src/cli/codex_bar.rs</code>, <code>src/setup/codex_bar.rs</code></p>
+<p>Codex 0.180 asks an MCP server for a status line of your own, about once a second, and sends along what it knows of the session. <code>nyx setup codex</code> makes <code>nyx codex-statusline</code> that server. It draws the footer of Codex and sets the segment <code>codex</code>, with the model, how much it reasons and the service tier, the use of the context, the cost and the limits:</p>
+<pre><code>GPT-6.2 Sol · low fast · ctx 14% · $0.32 · 5h 6% · 7d 21%</code></pre>
+<p>The segment is there as soon as Codex is open; <code>ctx</code> starts with the first turn, and the cost is left out when Codex does not tell it, as with a ChatGPT plan. It is cleared about two seconds after Codex ends. The names of the limits come from their length in minutes: whole days as <code>7d</code>, whole hours as <code>5h</code>, others as <code>90m</code>. By hand, in <code>~/.codex/config.toml</code>:</p>
+<pre><code>[tui]
+status_line_provider = { server = "nyx", tool = "statusline" }
+
+[mcp_servers.nyx]
+command = "/Applications/NyX.app/Contents/MacOS/nyx"
+args = ["codex-statusline"]</code></pre>
+<p>Codex does not ask you to trust a status line, as it does for hooks. The footer has the items chosen with <code>/statusline</code>, but for those Codex does not tell a status line about, such as the git branch. <em>Default status line</em> there brings the built-in footer back and ends the segment.</p>
+<p>Codex runs its sessions in a server in the background, whose <code>NYX_PANE</code> is that of the pane it was first started from. NyX therefore looks for the Codex in a terminal that shows the session: by its arguments, its directory, when it started and where something was typed last. While several in one directory leave a doubt, there is no segment.</p>
 
 <h2>nyx-segment.sh</h2>
 <p class="src">Source: <code>scripts/nyx-segment.sh</code>, <code>scripts/test-status-scripts.sh</code></p>
 <pre><code>nyx-segment.sh KEY [TEXT]</code></pre>
-<p>The other two scripts call this one. With no text, or an empty one, it clears the segment. Without a key it prints its usage and ends with 2.</p>
+<p><code>statusline-nyx.sh</code> calls this one. With no text, or an empty one, it clears the segment. Without a key it prints its usage and ends with 2.</p>
 <ol>
 <li>With <code>NYX_PANE</code>, <code>NYX_SOCKET</code> and an executable <code>NYX_BIN</code>, it runs <code>"$NYX_BIN" segment</code>.</li>
 <li>Otherwise, when <code>TERM_PROGRAM</code> is <code>nyx</code>, it writes the escape sequence to <code>/dev/tty</code>. If it has no terminal, as hooks often do, it writes to the terminal of the nearest parent process that has one.</li>

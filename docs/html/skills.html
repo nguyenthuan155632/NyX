@@ -170,8 +170,8 @@ ln -s "$PWD/skills/nyx-web" ~/.cursor/skills/nyx-web</code></pre>
 </table>
 
 <h2>Agents in the status bar</h2>
-<p class="src">Source: <code>scripts/statusline-nyx.sh</code>, <code>scripts/codex-nyx-hook.sh</code>, <code>scripts/nyx-segment.sh</code></p>
-<p>These scripts show the model, the use of the context and the like of an agent's session as a segment of NyX's status bar. They need no skill. The bar itself, and what a segment is, is described in <a href="status-bar.html">Status bar</a>. The first two need <code>jq</code>.</p>
+<p class="src">Source: <code>scripts/statusline-nyx.sh</code>, <code>scripts/nyx-segment.sh</code>, <code>src/cli/codex_bar.rs</code></p>
+<p>These show the model, the use of the context and the like of an agent's session as a segment of NyX's status bar. They need no skill. The bar itself, and what a segment is, is described in <a href="status-bar.html">Status bar</a>. The first needs <code>jq</code>.</p>
 
 <h3>Claude Code: statusline-nyx.sh</h3>
 <p>Claude Code runs this script with the session as JSON on standard input, and shows what it prints in its own status line. The script sends the same text to NyX as the segment <code>claude</code>. Turn it on in <code>~/.claude/settings.json</code>:</p>
@@ -187,19 +187,15 @@ ln -s "$PWD/skills/nyx-web" ~/.cursor/skills/nyx-web</code></pre>
 </table>
 <p>Each field is read on its own. One that is missing or of another type drops out and leaves the rest.</p>
 
-<h3>Codex: codex-nyx-hook.sh</h3>
-<p>Codex runs hooks with a JSON object on standard input that names the model and the session's transcript. The script reads the last <code>token_count</code> event in that transcript and sets the segment <code>codex</code>. Turn it on in <code>~/.codex/config.toml</code>, and do the same for <code>Stop</code> and <code>SessionEnd</code>:</p>
-<pre><code>[[hooks.SessionStart]]
-[[hooks.SessionStart.hooks]]
-type = "command"
-command = "/path/to/nyx/scripts/codex-nyx-hook.sh"</code></pre>
-<table>
-<tr><th>Hook</th><th>Effect</th></tr>
-<tr><td><code>SessionStart</code></td><td>Shows the segment, at first often only the model</td></tr>
-<tr><td><code>Stop</code></td><td>Renews it after each turn</td></tr>
-<tr><td><code>SessionEnd</code></td><td>Clears it</td></tr>
-</table>
-<p>The text is like <code>gpt-5-codex · ctx 5% · 5h 6% · 7d 21%</code>. The names of the limits come from the length of their windows. The format of the transcript is not documented by Codex and may change; then only the model shows.</p>
+<h3>Codex: nyx codex-statusline</h3>
+<p>Codex asks an MCP server for its status line, so this is no script but the <code>nyx</code> of the app. <code>nyx setup codex</code> turns it on; by hand, in <code>~/.codex/config.toml</code>:</p>
+<pre><code>[tui]
+status_line_provider = { server = "nyx", tool = "statusline" }
+
+[mcp_servers.nyx]
+command = "/Applications/NyX.app/Contents/MacOS/nyx"
+args = ["codex-statusline"]</code></pre>
+<p>The text is like <code>GPT-6.2 Sol · low fast · ctx 14% · $0.32 · 5h 6% · 7d 21%</code>. More on it is in <a href="status-bar.html">Status bar</a>.</p>
 
 <h3>Your own: nyx-segment.sh</h3>
 <pre><code>scripts/nyx-segment.sh KEY [TEXT]</code></pre>

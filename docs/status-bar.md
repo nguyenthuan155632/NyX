@@ -149,8 +149,8 @@ the sequence to `/dev/tty`, or, when it runs without a controlling terminal
 (as the status line and hook commands of coding agents do), to the terminal
 of the nearest ancestor process that has one: the pane the agent runs in.
 That fallback can garble the output of a program redrawing in the pane at
-the same moment. Outside NyX it does nothing. The samples below use it and
-need `jq`; `scripts/test-status-scripts.sh` checks them against the data in
+the same moment. Outside NyX it does nothing. The status line of Claude Code
+below uses it and needs `jq`; `scripts/test-status-scripts.sh` checks both against the data in
 `scripts/fixtures/` (it sets `NYX_STATUS_TTY`, which makes the script write
 the sequence to that file).
 
@@ -164,10 +164,10 @@ nyx setup --dry-run    # show what would change
 nyx setup --remove     # undo
 ```
 
-It installs the three scripts (built into the app) in
+It installs the two scripts (built into the app) in
 `~/.config/nyx/scripts`, sets them as the Claude Code status line in
 `~/.claude/settings.json` (with a `SessionEnd` hook that clears the segment
-when a session ends) and adds the three Codex hooks to
+when a session ends) and makes NyX the status line of Codex in
 `~/.codex/config.toml`, changing nothing else in those files. Claude Code
 and Codex are skipped when their directory does not exist; name targets to
 do only some of it (`nyx setup claude`). Run it again after updating NyX to
@@ -177,7 +177,7 @@ update the installed scripts.
 |---|---|
 | `scripts` | install or update the scripts in `~/.config/nyx/scripts` |
 | `claude` | `statusLine` and a `SessionEnd` hook in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`), and the [hooks that tell NyX what the agent does](agents.md#setting-it-up) |
-| `codex` | `SessionStart`, `Stop`, `SessionEnd` hooks in `~/.codex/config.toml` (or `$CODEX_HOME`), and those that tell NyX what the agent does |
+| `codex` | the MCP server `nyx` and `tui.status_line_provider` in `~/.codex/config.toml` (or `$CODEX_HOME`), and the hooks that tell NyX what the agent does |
 | `zsh` | the OSC 133 marks above, in a marked block of `~/.zshrc`; not by default |
 | `path` | a `nyx` link to the app's binary in `~/.local/bin`; not by default |
 
@@ -196,9 +196,9 @@ in one step, only if nothing else changed it meanwhile; a symlinked file
 read-only file or a directory where a file belongs is reported and left
 alone. An existing status line other than NyX's is kept unless you pass
 `--force`; setup then remembers it in `~/.config/nyx/setup-state.json`, and
-`--remove` puts it back. It warns when `jq`, which the
+`--remove` puts it back. Another status line provider of Codex is kept in the
+same way, but `--force` leaves it in the backup only. It warns when `jq`, which the
 scripts need, is not on `PATH`, and when the bin directory is not on `PATH`.
-Codex runs hooks only when its hooks feature is on (see `codex features list`).
 
 The entries setup writes are the ones below, with the scripts' full path;
 use them to set things up by hand.
@@ -227,24 +227,53 @@ Claude Code ends otherwise; without it the last status stays in the bar.
 
 ## Codex
 
-[`scripts/codex-nyx-hook.sh`](../scripts/codex-nyx-hook.sh) is a
-[Codex hook](https://learn.chatgpt.com/docs/hooks). Codex passes it the model
-and the session's rollout file; from the last `token_count` event there it
-shows the model, context use and the rate-limit windows in the segment
-`codex`, e.g. `gpt-6-luna · ctx 4% · 5h 6% · 7d 21%`. It updates when a
-session starts and after each turn, and clears when the session ends.
-`nyx setup codex` adds the hooks; by hand, in `~/.codex/config.toml`, this
-and the same for `Stop` and `SessionEnd`:
+The segment `codex` has the model, how much it reasons with the service tier
+(as in Codex's own footer), context use, session cost and the use of the
+rate-limit windows, e.g.
+`GPT-6.2 Sol · low fast · ctx 14% · $0.32 · 5h 6% · 7d 21%`. It is there as soon
+as Codex is open, then without `ctx`, which starts with the first turn. It
+follows a change of model, a turn and `/new` within about two seconds, and is
+cleared as soon after Codex ends. The cost is left out when Codex does not
+tell it, as with a ChatGPT plan.
+
+Codex 0.180 asks an MCP server for a status line of your own, about
+once a second. `nyx setup codex` makes the `nyx` of the app that server; by
+hand, in `~/.codex/config.toml`:
 
 ```toml
-[[hooks.SessionStart]]
-[[hooks.SessionStart.hooks]]
-type = "command"
-command = "/Users/you/.config/nyx/scripts/codex-nyx-hook.sh"
+[tui]
+status_line_provider = { server = "nyx", tool = "statusline" }
+
+[mcp_servers.nyx]
+command = "/Applications/NyX.app/Contents/MacOS/nyx"
+args = ["codex-statusline"]
 ```
 
-The rollout format is not documented by Codex; if it changes, the segment
-falls back to the model name alone.
+It is no hook, so Codex does not ask you to trust it. The hooks that tell NyX
+what the agent does, which setup adds to the same file, are: Codex asks about
+them at its next start, and again when they change or move in the file. The
+segment does not depend on them.
+
+What this changes in Codex:
+
+- NyX draws the footer. It has the items chosen with `/statusline`, but for
+  those Codex does not tell a status line about, such as the git branch, the
+  pull request and the progress of a task. To have the built-in footer back,
+  and no segment, choose *Default status line* in `/statusline`.
+- `/mcp` lists the server `nyx`, and the model sees its name. Its only tool
+  does nothing.
+- A Codex that was open before setup has to be started again.
+
+Codex runs its sessions in a server in the background, which goes on when the
+terminal is closed and has the environment of the pane it was first started
+from. So NyX does not go by `NYX_PANE` there, but looks for the Codex in a
+terminal that shows the session: by its arguments, its directory, when it
+started and in which terminal something was typed last. When several in the same
+directory leave a doubt, no segment is shown until one of them is typed in.
+Hooks run in that server, too, which is why the hook script of earlier versions,
+`codex-nyx-hook.sh`, set the segment of another pane or of none. Setup
+takes its hooks out of the file. The script stays in `~/.config/nyx/scripts` for
+sessions that are still open; `nyx setup --remove` deletes it.
 
 ---
 

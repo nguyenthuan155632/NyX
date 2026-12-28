@@ -237,8 +237,7 @@ cargo fuzz run advance</code></pre>
 <tr><td><code>compare-web.sh</code></td><td>Compares <code>nyx web</code> with automation by screenshots</td></tr>
 <tr><td><code>nyx-segment.sh</code></td><td>Sets or clears a segment of the status bar</td></tr>
 <tr><td><code>statusline-nyx.sh</code></td><td>Claude Code's status line, also shown in NyX's</td></tr>
-<tr><td><code>codex-nyx-hook.sh</code></td><td>A Codex hook that shows its session in the status bar</td></tr>
-<tr><td><code>test-status-scripts.sh</code></td><td>Checks the three above</td></tr>
+<tr><td><code>test-status-scripts.sh</code></td><td>Checks the two above</td></tr>
 </table>
 
 <h3>make-icon.swift</h3>
@@ -255,7 +254,7 @@ NYX_COMPARE_RUNS=1 scripts/compare-web.sh DIR   # a quick look</code></pre>
 <p>It builds in release with 4 jobs, runs each part, keeps its numbers in <code>DIR/parts</code> and its log in <code>DIR/logs</code>, and writes <code>report.html</code>, <code>results.json</code> and <code>results.md</code>. It removes <code>NYX_BIN</code> and <code>NYX_PANE</code> from its environment, so the NyX it is typed in is not touched. Method and results are on the <a href="performance.html">Performance</a> page.</p>
 
 <h3>Status segment scripts</h3>
-<p class="src">Source: <code>scripts/nyx-segment.sh</code>, <code>scripts/statusline-nyx.sh</code>, <code>scripts/codex-nyx-hook.sh</code></p>
+<p class="src">Source: <code>scripts/nyx-segment.sh</code>, <code>scripts/statusline-nyx.sh</code></p>
 <p><code>nyx-segment.sh KEY [TEXT]</code> sets a segment for the pane it runs in; without text it clears it.</p>
 <ul>
 <li>In a pane of a NyX that sets <code>NYX_PANE</code>, <code>NYX_SOCKET</code> and <code>NYX_BIN</code>, it runs <code>$NYX_BIN segment</code>, which hands the text over by the app's socket.</li>

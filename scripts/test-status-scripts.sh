@@ -64,36 +64,12 @@ out=$(echo 'not json' | "$dir/statusline-nyx.sh")
 check "claude: input not JSON" "$out" ""
 
 : >"$NYX_STATUS_TTY"
-printf '{"hook_event_name":"Stop","model":"gpt-6-luna","transcript_path":"%s"}' \
-  "$fx/codex-rollout.jsonl" | "$dir/codex-nyx-hook.sh"
-check "codex: stop" "$(segment)" "gpt-6-luna · ctx 4% · 5h 6% · 7d 21%"
-
-: >"$NYX_STATUS_TTY"
-echo '{"hook_event_name":"SessionStart","model":"gpt-6-luna","transcript_path":null}' |
-  "$dir/codex-nyx-hook.sh"
-check "codex: no transcript yet" "$(segment)" "gpt-6-luna"
-
-: >"$NYX_STATUS_TTY"
-printf '{"hook_event_name":"Stop","model":"gpt-6-luna","transcript_path":"%s"}' \
-  "$fx/codex-rollout-odd-types.jsonl" | "$dir/codex-nyx-hook.sh"
-check "codex: odd field types" "$(segment)" "gpt-6-luna · ctx 5% · 5h 6%"
-
-: >"$NYX_STATUS_TTY"
-printf '{"hook_event_name":"Stop","model":"gpt-6-luna","transcript_path":"%s"}' \
-  "$fx/codex-rollout-truncated.jsonl" | "$dir/codex-nyx-hook.sh"
-check "codex: event cut short keeps the model" "$(segment)" "gpt-6-luna"
-
-: >"$NYX_STATUS_TTY"
-echo '{"hook_event_name":"Stop","model":{"id":"x"},"transcript_path":7}' | "$dir/codex-nyx-hook.sh"
-check "codex: odd input types" "$(segment)" ""
-
-: >"$NYX_STATUS_TTY"
-echo '{"hook_event_name":"SessionEnd"}' | "$dir/codex-nyx-hook.sh"
-check "codex: session end clears" "$(cat "$NYX_STATUS_TTY")" "$(printf '\033]1337;SetUserVar=nyx_status_codex=\007')"
-
-: >"$NYX_STATUS_TTY"
 "$dir/nyx-segment.sh" build "a b"
 check "nyx-segment" "$(segment)" "a b"
+
+: >"$NYX_STATUS_TTY"
+"$dir/nyx-segment.sh" build ""
+check "nyx-segment clears" "$(cat "$NYX_STATUS_TTY")" "$(printf '\033]1337;SetUserVar=nyx_status_build=\007')"
 
 # Outside NyX nothing is written.
 unset NYX_STATUS_TTY

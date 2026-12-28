@@ -279,7 +279,7 @@ VERBOSE = true</code></pre>
 <pre><code>nyx setup [TARGET ...] [--dry-run] [--remove] [--force] [--bin-dir DIR]</code></pre>
 <table>
 <tr><th>Target</th><th>What it installs</th><th>Where</th><th>By default</th></tr>
-<tr><td><code>scripts</code></td><td><code>nyx-segment.sh</code>, <code>statusline-nyx.sh</code>, <code>codex-nyx-hook.sh</code></td><td><code>~/.config/nyx/scripts</code></td><td>yes</td></tr>
+<tr><td><code>scripts</code></td><td><code>nyx-segment.sh</code>, <code>statusline-nyx.sh</code></td><td><code>~/.config/nyx/scripts</code></td><td>yes</td></tr>
 <tr><td><code>claude</code></td><td>A status line and a <code>SessionEnd</code> hook; also the scripts</td><td><code>settings.json</code> in <code>$CLAUDE_CONFIG_DIR</code> or <code>~/.claude</code></td><td>yes</td></tr>
 <tr><td><code>codex</code></td><td><code>SessionStart</code>, <code>Stop</code> and <code>SessionEnd</code> hooks; also the scripts</td><td><code>config.toml</code> in <code>$CODEX_HOME</code> or <code>~/.codex</code></td><td>yes</td></tr>
 <tr><td><code>zsh</code></td><td>Prompt marks (OSC 133)</td><td><code>.zshrc</code> in <code>$ZDOTDIR</code> or your home</td><td>no</td></tr>
@@ -305,13 +305,13 @@ VERBOSE = true</code></pre>
 </ul>
 
 <h3>scripts</h3>
-<p>The three scripts are built into the binary and written with mode 0755. <code>--remove</code> deletes them; one that you have changed is backed up first. The directory goes too when it is empty. What the scripts do is in <a href="status-bar.html">Status bar</a>.</p>
+<p>The two scripts are built into the binary and written with mode 0755. <code>--remove</code> deletes them; one that you have changed is backed up first. The directory goes too when it is empty. What the scripts do is in <a href="status-bar.html">Status bar</a>.</p>
 
 <h3>claude</h3>
 <p>Sets <code>statusLine</code> to the script <code>statusline-nyx.sh</code> and adds a <code>SessionEnd</code> hook that clears the segment. If you have another status line, it is kept, unless you pass <code>--force</code>. Then the old one is stored in <code>~/.config/nyx/setup-state.json</code> (<code>replaced_claude_status_lines</code>), and <code>--remove</code> puts it back. The target is skipped when the directory of Claude Code does not exist.</p>
 
 <h3>codex</h3>
-<p>Adds three hooks that run <code>codex-nyx-hook.sh</code>. The file is edited in place, with its comments kept. When the hooks in the file are not lists of tables (<code>[[hooks.Stop]]</code>), setup refuses to change them. Hooks must be turned on in Codex for this to work; setup says so.</p>
+<p>Adds the MCP server <code>nyx</code> and makes it the status line of Codex (<code>tui.status_line_provider</code>). The file is edited in place, with its comments kept. Another status line provider is kept, unless you pass <code>--force</code>. The hooks of earlier versions, which ran <code>codex-nyx-hook.sh</code>, are taken out. The hooks that tell NyX what the agent does are added too; Codex runs those once you trust them with <code>/hooks</code>.</p>
 
 <h3>zsh</h3>
 <p>Adds this block to the end of <code>.zshrc</code>:</p>

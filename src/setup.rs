@@ -1,5 +1,5 @@
-//! `nyx setup`: installs the status segment scripts and turns them on in
-//! Claude Code and Codex, replacing the manual steps in the README, and adds the
+//! `nyx setup`: installs the status segment scripts, turns them on in Claude
+//! Code, makes NyX the status line of Codex (`codex_bar`), replacing the manual steps in the README, and adds the
 //! hooks that tell NyX what an agent does (`hooks`, and `docs/agents.md`).
 //!
 //! Every change is planned first, as a list of file operations, and only
@@ -15,6 +15,7 @@
 //!
 //! All paths come in through `Env`, so tests run against temp directories.
 
+mod codex_bar;
 mod hooks;
 
 use std::ffi::{OsStr, OsString};
@@ -23,7 +24,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
+use toml_edit::{DocumentMut, Item};
 
 pub const HELP: &str = "\
 Set up NyX's status bar integrations
@@ -35,8 +36,9 @@ Targets (default: scripts claude codex):
   scripts   install the status segment scripts in ~/.config/nyx/scripts
   claude    use them as the Claude Code status line, and add the hooks that tell
             NyX what the agent does (~/.claude/settings.json)
-  codex     the same for Codex, as hooks (~/.codex/config.toml); Codex runs
-            them only once you trusted them with /hooks
+  codex     make NyX the status line of Codex, and add the same hooks
+            (~/.codex/config.toml); Codex runs those only once you trusted
+            them with /hooks
   zsh       mark commands with OSC 133 in ~/.zshrc (exit code and duration)
   path      link `nyx` into ~/.local/bin so it can be run from a shell
 
@@ -53,16 +55,17 @@ Options:
 
 /// The scripts, built in so a copied NyX.app is enough. `scripts/` is the
 /// source.
-pub const SCRIPTS: [(&str, &str); 3] = [
+pub const SCRIPTS: [(&str, &str); 2] = [
     ("nyx-segment.sh", include_str!("../scripts/nyx-segment.sh")),
     ("statusline-nyx.sh", include_str!("../scripts/statusline-nyx.sh")),
-    ("codex-nyx-hook.sh", include_str!("../scripts/codex-nyx-hook.sh")),
 ];
 
 const STATUS_LINE: &str = "statusline-nyx.sh";
 const SEGMENT: &str = "nyx-segment.sh";
+/// The hook that showed Codex before `codex_bar` did. Setup takes it out of the
+/// configuration, but leaves the script for sessions that still run it.
 const CODEX_HOOK: &str = "codex-nyx-hook.sh";
-const CODEX_EVENTS: [&str; 3] = ["SessionStart", "Stop", "SessionEnd"];
+const CODEX_HOOK_EVENTS: [&str; 3] = ["SessionStart", "Stop", "SessionEnd"];
 
 const ZSH_BEGIN: &str = "# >>> nyx shell integration >>>";
 const ZSH_END: &str = "# <<< nyx shell integration <<<";
@@ -109,17 +112,15 @@ pub struct Args {
 }
 
 impl Args {
-    /// The targets to work on, in a fixed order. Installing Claude Code or
-    /// Codex support also installs the scripts they run.
+    /// The targets to work on, in a fixed order. Installing Claude Code
+    /// support also installs the scripts it runs.
     fn chosen(&self) -> Vec<Target> {
         let wanted = |t: Target| {
             if self.targets.is_empty() {
                 self.remove || matches!(t, Target::Scripts | Target::Claude | Target::Codex)
             } else {
                 self.targets.contains(&t)
-                    || (t == Target::Scripts
-                        && !self.remove
-                        && self.targets.iter().any(|t| matches!(t, Target::Claude | Target::Codex)))
+                    || (t == Target::Scripts && !self.remove && self.targets.contains(&Target::Claude))
             }
         };
         ALL.into_iter().filter(|&t| wanted(t)).collect()
@@ -387,7 +388,7 @@ pub fn run(args: &Args, env: &Env, out: &mut impl io::Write) -> i32 {
         && args
             .chosen()
             .iter()
-            .any(|t| matches!(t, Target::Scripts | Target::Claude | Target::Codex));
+            .any(|t| matches!(t, Target::Scripts | Target::Claude));
     if needs_jq && !env.find_program("jq") {
         report.push_str("warning: jq is not on PATH; the scripts need it (brew install jq)\n");
     }
@@ -624,6 +625,10 @@ fn remove_scripts(env: &Env) -> Step {
             path,
         })
         .collect();
+    let hook = env.script(CODEX_HOOK);
+    if hook.symlink_metadata().is_ok() {
+        ops.push(Op::Remove { path: hook, backup: false });
+    }
     if ops.is_empty() {
         return Step::new(Target::Scripts, "not installed");
     }
@@ -951,105 +956,29 @@ fn codex(env: &Env, args: &Args) -> Step {
         Ok(text) => text,
         Err(err) => return Step::failed(Target::Codex, format!("{}: {err}", env.show(&path))),
     };
-    let command = env.script(CODEX_HOOK);
-    let ours = |c: &str| env.runs(c, &command);
+    let hook = env.script(CODEX_HOOK);
+    let old = |c: &str| env.runs(c, &hook);
+    let Some(program) = env.exe.as_ref().and_then(|exe| exe.to_str()).or(args.remove.then_some("")) else {
+        return Step::failed(Target::Codex, "cannot tell where the nyx binary is");
+    };
     let current = text.as_deref().unwrap_or_default();
-    let status = |text: &str| if args.remove { codex_remove(text, ours) } else { codex_install(text, &shell_word(&command), ours) };
+    let status = |text: &str| if args.remove { codex_bar::remove(text, old) } else { codex_bar::install(text, program, old, args.force) };
     let edit = hooks::codex(current, status, args.remove);
+    let agents_new = matches!(&edit, Ok(Edit::Changed(_, what)) if what.contains("add the agent hooks") || what.contains("replace the agent hooks"));
     let mut step = step_for(Target::Codex, &path, env, text.as_deref(), edit);
-    if !args.remove && !step.ops.is_empty() {
-        step.note.push_str(" (Codex runs none of them until you allow it: start codex, type /hooks and trust them)");
+    if agents_new && !args.remove && !step.ops.is_empty() {
+        step.note.push_str(" (Codex runs the agent hooks only once you allow it: start codex, type /hooks and trust them)");
     }
     step
-}
-
-/// Commands of the hooks in one `[[hooks.<Event>]]` entry.
-fn hook_commands(entry: &Table) -> Vec<String> {
-    let command = |t: &dyn toml_edit::TableLike| t.get("command").and_then(|c| c.as_str()).map(str::to_string);
-    match entry.get("hooks") {
-        Some(Item::ArrayOfTables(hooks)) => hooks.iter().filter_map(|h| command(h)).collect(),
-        Some(Item::Value(toml_edit::Value::Array(hooks))) => hooks
-            .iter()
-            .filter_map(|h| h.as_inline_table().and_then(|t| command(t)))
-            .collect(),
-        _ => Vec::new(),
-    }
 }
 
 fn parse_toml(text: &str) -> Result<DocumentMut, String> {
     text.parse::<DocumentMut>().map_err(|e| format!("not valid TOML ({})", e.to_string().trim()))
 }
 
-/// Add a command hook running `command` for each of the events, unless one
-/// is there. Comments, order and other hooks stay as they are.
-pub fn codex_install(text: &str, command: &str, ours: impl Fn(&str) -> bool) -> Result<Edit, String> {
-    let mut doc = parse_toml(text)?;
-    let hooks = doc.entry("hooks").or_insert_with(|| {
-        let mut table = Table::new();
-        table.set_implicit(true);
-        Item::Table(table)
-    });
-    let Some(hooks) = hooks.as_table_mut() else {
-        return Ok(Edit::Refused("skipped: `hooks` is not a plain table; add the hooks by hand".into()));
-    };
-    let (mut added, mut quoted) = (Vec::new(), Vec::new());
-    for event in CODEX_EVENTS {
-        let entries = hooks.entry(event).or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()));
-        let Some(entries) = entries.as_array_of_tables_mut() else {
-            return Ok(Edit::Refused(format!(
-                "skipped: hooks.{event} is not written as [[hooks.{event}]]; add the hooks by hand"
-            )));
-        };
-        if entries.iter().any(|e| hook_commands(e).iter().any(|c| ours(c))) {
-            // Quote a path that older versions wrote bare.
-            let mut changed = false;
-            for entry in entries.iter_mut() {
-                if let Some(Item::ArrayOfTables(inner)) = entry.get_mut("hooks") {
-                    for hook in inner.iter_mut() {
-                        let old = hook.get("command").and_then(|c| c.as_str()).filter(|c| ours(c) && unquoted(c, command));
-                        if old.is_some() {
-                            hook["command"] = value(command);
-                            changed = true;
-                        }
-                    }
-                }
-            }
-            if changed {
-                quoted.push(event);
-            }
-            continue;
-        }
-        let mut hook = Table::new();
-        hook.decor_mut().set_prefix("");
-        hook["type"] = value("command");
-        hook["command"] = value(command);
-        let mut inner = ArrayOfTables::new();
-        inner.push(hook);
-        let mut entry = Table::new();
-        entry.insert("hooks", Item::ArrayOfTables(inner));
-        // A blank line before it, as people write them.
-        entry.decor_mut().set_prefix("\n");
-        entries.push(entry);
-        added.push(event);
-    }
-    if added.is_empty() && quoted.is_empty() {
-        return Ok(Edit::Unchanged("already set up".into()));
-    }
-    let out = doc.to_string();
-    let out = out.strip_prefix('\n').map(str::to_string).unwrap_or(out);
-    let mut what = Vec::new();
-    if !added.is_empty() {
-        what.push(format!("add {} hooks", added.join(", ")));
-    }
-    if !quoted.is_empty() {
-        what.push(format!("quote the path in {} hooks", quoted.join(", ")));
-    }
-    Ok(Edit::Changed(out, what.join(", ")))
-}
-
-/// Remove the hooks that run NyX's command, and entries and tables left
+/// Remove the hooks whose command is `ours`, and entries and tables left
 /// empty by that.
-pub fn codex_remove(text: &str, ours: impl Fn(&str) -> bool) -> Result<Edit, String> {
+fn codex_hooks_remove(text: &str, ours: impl Fn(&str) -> bool) -> Result<Edit, String> {
     if text.is_empty() {
         return Ok(Edit::Unchanged("not set up".into()));
     }
@@ -1058,7 +987,7 @@ pub fn codex_remove(text: &str, ours: impl Fn(&str) -> bool) -> Result<Edit, Str
         return Ok(Edit::Unchanged("not set up".into()));
     };
     let mut removed = Vec::new();
-    for event in CODEX_EVENTS {
+    for event in CODEX_HOOK_EVENTS {
         let Some(entries) = hooks.get_mut(event).and_then(Item::as_array_of_tables_mut) else {
             continue;
         };
@@ -1287,6 +1216,7 @@ mod tests {
         assert_eq!(a.targets, [Target::Claude, Target::Codex]);
         assert!(a.dry_run && a.force && !a.remove);
         assert_eq!(a.chosen(), [Target::Scripts, Target::Claude, Target::Codex]);
+        assert_eq!(args(&["codex"]).chosen(), [Target::Codex], "it needs no script");
         assert_eq!(args(&[]).chosen(), [Target::Scripts, Target::Claude, Target::Codex]);
         assert_eq!(args(&["--remove"]).chosen(), ALL);
         assert_eq!(args(&["--remove", "claude"]).chosen(), [Target::Claude]);
@@ -1367,12 +1297,6 @@ mod tests {
         assert!(matches!(claude_remove(None, &nyx(), None), Ok(Edit::Unchanged(_))));
     }
 
-    const HOOK: &str = "/h/.config/nyx/scripts/codex-nyx-hook.sh";
-
-    fn hook(c: &str) -> bool {
-        c == HOOK
-    }
-
     const CODEX_CONFIG: &str = r#"# My Codex settings
 model = "gpt-5" # inline comment
 
@@ -1388,64 +1312,6 @@ command = "notify-send done"
 [mcp_servers.docs]
 command = "docs-mcp"
 "#;
-
-    #[test]
-    fn codex_hooks_are_added_once_and_keep_the_rest() {
-        let Ok(Edit::Changed(text, what)) = codex_install(CODEX_CONFIG, HOOK, hook) else {
-            panic!()
-        };
-        assert_eq!(what, "add SessionStart, Stop, SessionEnd hooks");
-        // Everything that was there is still there, unchanged and in order.
-        let mut rest = text.as_str();
-        for line in CODEX_CONFIG.lines() {
-            let at = rest.find(line).unwrap_or_else(|| panic!("lost {line:?} in\n{text}"));
-            rest = &rest[at + line.len()..];
-        }
-        let doc: DocumentMut = text.parse().unwrap();
-        for event in CODEX_EVENTS {
-            let entries = doc["hooks"][event].as_array_of_tables().unwrap();
-            let commands: Vec<String> = entries.iter().flat_map(hook_commands).collect();
-            assert_eq!(commands.iter().filter(|c| *c == HOOK).count(), 1, "{event}");
-        }
-        assert_eq!(doc["hooks"]["Stop"].as_array_of_tables().unwrap().len(), 2);
-        assert!(text.contains(&format!("\n\n[[hooks.SessionEnd]]\n[[hooks.SessionEnd.hooks]]\ntype = \"command\"\ncommand = \"{HOOK}\"\n")), "{text}");
-        assert_eq!(codex_install(&text, HOOK, hook), Ok(Edit::Unchanged("already set up".into())));
-
-        // And taken out again, leaving the file as it was.
-        let Ok(Edit::Changed(removed, _)) = codex_remove(&text, hook) else {
-            panic!()
-        };
-        assert_eq!(removed, CODEX_CONFIG);
-        assert!(matches!(codex_remove(&removed, hook), Ok(Edit::Unchanged(_))));
-    }
-
-    #[test]
-    fn codex_hooks_in_an_empty_file() {
-        let Ok(Edit::Changed(text, _)) = codex_install("", HOOK, hook) else {
-            panic!()
-        };
-        let one = |e: &str| format!("[[hooks.{e}]]\n[[hooks.{e}.hooks]]\ntype = \"command\"\ncommand = \"{HOOK}\"\n");
-        assert_eq!(text, format!("{}\n{}\n{}", one("SessionStart"), one("Stop"), one("SessionEnd")));
-        let Ok(Edit::Changed(removed, _)) = codex_remove(&text, hook) else {
-            panic!()
-        };
-        assert_eq!(removed.trim(), "");
-    }
-
-    #[test]
-    fn codex_hand_written_setup_is_recognised() {
-        // As the README told people to write it, with `~`.
-        let text = ["SessionStart", "Stop", "SessionEnd"]
-            .map(|e| format!("[[hooks.{e}]]\n[[hooks.{e}.hooks]]\ntype = \"command\"\ncommand = \"~/.config/nyx/scripts/codex-nyx-hook.sh\"\n"))
-            .join("\n");
-        let (_s, env) = scratch("codex-tilde");
-        let command = env.script(CODEX_HOOK);
-        let ours = |c: &str| env.runs(c, &command);
-        assert_eq!(codex_install(&text, "x", ours), Ok(Edit::Unchanged("already set up".into())));
-        assert!(matches!(codex_install("hooks = 1\n", HOOK, hook), Ok(Edit::Refused(_))));
-        assert!(matches!(codex_install("[hooks]\nStop = []\n", HOOK, hook), Ok(Edit::Refused(_))));
-        assert!(codex_install("[[broken", HOOK, hook).is_err());
-    }
 
     #[test]
     fn zsh_block() {
@@ -1556,18 +1422,23 @@ command = "docs-mcp"
             ),
         )
         .unwrap();
-        let hook = env.script(CODEX_HOOK).display().to_string();
-        let toml = CODEX_EVENTS
-            .map(|e| format!("[[hooks.{e}]]\n[[hooks.{e}.hooks]]\ntype = \"command\"\ncommand = \"{hook}\"\n"))
+        // And the hooks that Codex had before it had a status line, with `~`.
+        let toml = CODEX_HOOK_EVENTS
+            .map(|e| format!("[[hooks.{e}]]\n[[hooks.{e}.hooks]]\ntype = \"command\"\ncommand = \"~/.config/nyx/scripts/codex-nyx-hook.sh\"\n"))
             .join("\n");
         std::fs::write(home.join(".codex/config.toml"), format!("model = \"x\"\n\n{toml}")).unwrap();
+        std::fs::write(env.script(CODEX_HOOK), "old").unwrap();
         env.path = Some(OsString::from("/nowhere"));
-        // Only the agent hooks are new, after what was there.
+        // For Claude Code only the agent hooks are new.
         let (code, out) = setup(&env, &[]);
         assert_eq!(code, 0);
-        assert!(out.contains("claude   add the agent hooks") && out.contains("codex    add the agent hooks"), "{out}");
+        assert!(out.contains("claude   add the agent hooks") && out.contains("remove the status hooks of before, add the agent hooks"), "{out}");
+        assert!(out.contains("type /hooks and trust them"), "{out}");
         let text = |file: &str| std::fs::read_to_string(home.join(file)).unwrap();
-        assert!(text(".codex/config.toml").starts_with(&format!("model = \"x\"\n\n{toml}")));
+        let codex = text(".codex/config.toml");
+        assert!(codex.starts_with("model = \"x\"\n") && !codex.contains(CODEX_HOOK), "{codex}");
+        assert!(codex.contains(&format!("command = \"{}\"\nargs = [\"codex-statusline\"]", env.exe.as_ref().unwrap().display())), "{codex}");
+        assert!(env.script(CODEX_HOOK).exists(), "a session that runs it still can");
         assert_eq!(text(".claude/settings.json").matches(&line).count(), 1);
         let before = snapshot(&home);
         let (code, out) = setup(&env, &[]);
@@ -1788,14 +1659,14 @@ command = "docs-mcp"
         let settings = home.join(".claude/settings.json");
         let config = home.join(".codex/config.toml");
         let status = shell_word(&env.script(STATUS_LINE));
-        let hook = shell_word(&env.script(CODEX_HOOK));
-        assert!(status.starts_with('\'') && hook.starts_with('\''));
+        assert!(status.starts_with('\''));
         let (code, out) = setup(&env, &[]);
         assert_eq!(code, 0, "{out}");
         let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
         assert_eq!(value["statusLine"]["command"], status.as_str());
         let doc: toml::Table = std::fs::read_to_string(&config).unwrap().parse().unwrap();
-        assert_eq!(doc["hooks"]["Stop"][0]["hooks"][0]["command"].as_str(), Some(hook.as_str()));
+        // Not a shell command: the path as it is.
+        assert_eq!(doc["mcp_servers"]["nyx"]["command"].as_str(), env.exe.as_ref().unwrap().to_str());
         let before = snapshot(&home);
         let (_, out) = setup(&env, &[]);
         assert!(out.contains("claude   already set up") && out.contains("codex    already set up"), "{out}");
@@ -1804,26 +1675,20 @@ command = "docs-mcp"
         // As older versions wrote them, without quotes: recognised, and
         // quoted on the next run.
         let bare_status = env.script(STATUS_LINE).display().to_string();
-        let bare_hook = env.script(CODEX_HOOK).display().to_string();
         let text = std::fs::read_to_string(&settings).unwrap().replace(&status, &bare_status);
         std::fs::write(&settings, &text).unwrap();
-        let toml = std::fs::read_to_string(&config).unwrap().replace(&hook, &bare_hook);
-        std::fs::write(&config, &toml).unwrap();
         let (code, out) = setup(&env, &[]);
         assert_eq!(code, 0, "{out}");
         assert!(out.contains("quote the statusLine path"), "{out}");
-        assert!(out.contains("quote the path in SessionStart, Stop, SessionEnd hooks"), "{out}");
         let value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&settings).unwrap()).unwrap();
         assert_eq!(value["statusLine"]["command"], status.as_str());
-        assert!(!std::fs::read_to_string(&config).unwrap().contains(&format!("\"{bare_hook}\"")));
 
         // The old form is removed as well.
         std::fs::write(&settings, &text).unwrap();
-        std::fs::write(&config, &toml).unwrap();
         let (code, out) = setup(&env, &["--remove"]);
         assert_eq!(code, 0, "{out}");
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), "{}\n");
-        assert!(!std::fs::read_to_string(&config).unwrap().contains("hooks"));
+        assert_eq!(std::fs::read_to_string(&config).unwrap().trim(), "");
     }
 
     #[test]
