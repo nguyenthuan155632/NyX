@@ -190,3 +190,15 @@ fn a_config_whose_hooks_are_values_is_left() {
         assert!(matches!(codex_install(Some(&odd)), Edit::Refused(_)) && matches!(codex_remove(Some(&odd)), Edit::Refused(_)), "{odd}");
     }
 }
+
+#[test]
+fn what_codex_writes_into_the_block_is_kept() {
+    let trust = "[hooks.state]\n\n[hooks.state.\"/c/config.toml:stop:0:0\"]\ntrusted_hash = \"sha256:0f3a\"\n";
+    let (text, _) = changed(codex_install(Some("model = \"x\"\n")));
+    let written = text.replace(CODEX_END, &format!("\n{trust}{CODEX_END}"));
+    assert_ne!(written, text);
+    assert_eq!(changed(codex_remove(Some(&written))).0, format!("model = \"x\"\n\n{trust}"));
+    let (new, _) = changed(codex_install(Some(&written)));
+    assert_eq!(new, format!("model = \"x\"\n\n{trust}\n{}", &text["model = \"x\"\n\n".len()..]));
+    assert_eq!(codex_install(Some(&new)), Edit::Unchanged);
+}

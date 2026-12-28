@@ -51,6 +51,28 @@ fn found(text: &str) -> Result<Option<(usize, usize)>, String> {
     }
 }
 
+/// The tables in NyX's block that are not NyX's. Codex adds what it was told at
+/// the end of the file, before the comment that closes the block: so what the
+/// person trusts (`[hooks.state…]`) gets into it, and is not to go with it.
+fn of_others(block: &str) -> String {
+    let mut others = String::new();
+    let mut keep = false;
+    for line in block.split_inclusive('\n') {
+        let word = line.trim();
+        if word == CODEX_END {
+            break;
+        }
+        if word.starts_with('[') {
+            let event = word.strip_prefix("[[hooks.").and_then(|rest| rest.strip_suffix("]]")).map(|name| name.strip_suffix(".hooks").unwrap_or(name));
+            keep = !event.is_some_and(|event| CODEX_EVENTS.contains(&event));
+        }
+        if keep {
+            others.push_str(line);
+        }
+    }
+    others
+}
+
 /// The reason `[[hooks.<Event>]]` tables cannot be added to `text`, which is
 /// the file without NyX's block: `hooks`, or the hooks of an event, are written
 /// as a value there.
@@ -93,7 +115,11 @@ pub fn codex_install(text: Option<&str>) -> Edit {
     }
     let block = block();
     let new = match place {
-        Some(_) => format!("{before}{block}\n{after}"),
+        // What is of others goes before it, where a later one leaves it alone.
+        Some((begin, end)) => match of_others(&text[begin..end]) {
+            others if others.is_empty() => format!("{before}{block}\n{after}"),
+            others => format!("{before}{}\n\n{block}\n{after}", others.trim_end()),
+        },
         None if text.trim().is_empty() => format!("{block}\n"),
         None => {
             let gap = if text.ends_with("\n\n") { "" } else if text.ends_with('\n') { "\n" } else { "\n\n" };
@@ -108,15 +134,17 @@ pub fn codex_install(text: Option<&str>) -> Edit {
 }
 
 /// `config.toml` without NyX's block, and without the empty line that was put
-/// before it. Everything else stays, byte for byte.
+/// before it. Everything else stays, byte for byte, also what Codex wrote into
+/// the block.
 pub fn codex_remove(text: Option<&str>) -> Edit {
     let text = text.unwrap_or_default();
     match found(text) {
         Ok(None) => Edit::Unchanged,
         Ok(Some((begin, end))) => {
             let before = &text[..begin];
-            let before = if before.ends_with("\n\n") { &before[..before.len() - 1] } else { before };
-            Edit::Changed(format!("{before}{}", &text[end..]), "remove the agent hooks".into())
+            let others = of_others(&text[begin..end]);
+            let before = if others.is_empty() && before.ends_with("\n\n") { &before[..before.len() - 1] } else { before };
+            Edit::Changed(format!("{before}{others}{}", &text[end..]), "remove the agent hooks".into())
         }
         Err(why) => Edit::Refused(format!("skipped: {why}; remove the hooks by hand")),
     }
