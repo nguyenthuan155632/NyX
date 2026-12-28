@@ -1,7 +1,7 @@
 //! Facts about processes the UI shows: working directory and name. Each is a
 //! system call or two, cheap enough for the UI thread.
 
-use std::ffi::{CStr, OsStr};
+use std::ffi::{CStr, OsStr, OsString};
 use std::mem::{MaybeUninit, size_of};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
@@ -29,6 +29,9 @@ pub fn process_path(pid: libc::pid_t) -> Option<PathBuf> {
 /// A buffer smaller than this is one tried first, which may be too small.
 const SMALL_ARGS_LIMIT: usize = 64 << 10;
 
+/// The buffer tried first.
+const SMALL_ARGS: usize = 16 << 10;
+
 /// Most arguments read by [`process_args`].
 const MAX_ARGS: usize = 64;
 
@@ -36,11 +39,13 @@ const MAX_ARGS: usize = 64;
 /// at most 64. `None` if the process is gone or belongs to another user.
 /// Cheap enough for the UI thread: a small buffer is tried first.
 pub fn process_args(pid: libc::pid_t) -> Option<Vec<String>> {
+    procargs(pid, SMALL_ARGS).or_else(|| procargs(pid, arg_max()))
+}
+
+/// The most bytes that the arguments and variables of a process take.
+fn arg_max() -> usize {
     static ARG_MAX: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    if let Some(args) = procargs(pid, 16 << 10) {
-        return Some(args);
-    }
-    let size = *ARG_MAX.get_or_init(|| {
+    *ARG_MAX.get_or_init(|| {
         let mut mib = [libc::CTL_KERN, libc::KERN_ARGMAX];
         let mut max: libc::c_int = 0;
         let mut len = size_of::<libc::c_int>();
@@ -56,13 +61,17 @@ pub fn process_args(pid: libc::pid_t) -> Option<Vec<String>> {
             )
         } == 0;
         if ok && max > 0 { max as usize } else { 1 << 20 }
-    });
-    procargs(pid, size)
+    })
 }
 
 /// [`process_args`] with a buffer of `size` bytes; `None` too when that is
 /// too small.
 fn procargs(pid: libc::pid_t, size: usize) -> Option<Vec<String>> {
+    parse_procargs(&procargs_raw(pid, size)?)
+}
+
+/// What `KERN_PROCARGS2` says of process `pid`, as for [`procargs`].
+fn procargs_raw(pid: libc::pid_t, size: usize) -> Option<Vec<u8>> {
     let mut buf = vec![0u8; size];
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
     let mut len = buf.len();
@@ -84,23 +93,50 @@ fn procargs(pid: libc::pid_t, size: usize) -> Option<Vec<String>> {
     if !ok || (len >= size && size < SMALL_ARGS_LIMIT) {
         return None;
     }
-    parse_procargs(buf.get(..len)?)
+    buf.truncate(len);
+    Some(buf)
+}
+
+/// The variables called `names` that process `pid` was started with, in their
+/// order. `None` if the process is gone or belongs to another user; the system
+/// says of none of its own programs, as `/bin/zsh`, what theirs are.
+pub fn process_env<const N: usize>(pid: libc::pid_t, names: [&str; N]) -> Option<[Option<OsString>; N]> {
+    let buf = procargs_raw(pid, SMALL_ARGS).or_else(|| procargs_raw(pid, arg_max()))?;
+    parse_procenv(&buf, names)
+}
+
+/// The variables called `names` in a `KERN_PROCARGS2` buffer, where they come
+/// after the arguments as `NAME=value`, each ending in a NUL.
+fn parse_procenv<const N: usize>(buf: &[u8], names: [&str; N]) -> Option<[Option<OsString>; N]> {
+    let (argc, args) = procargs_start(buf)?;
+    let vars: Vec<&[u8]> = args.split(|&b| b == 0).skip(argc).take_while(|var| !var.is_empty()).collect();
+    Some(names.map(|name| {
+        let value = vars.iter().find_map(|var| var.strip_prefix(name.as_bytes())?.strip_prefix(b"="))?;
+        Some(OsStr::from_bytes(value).to_os_string())
+    }))
 }
 
 /// The arguments in a `KERN_PROCARGS2` buffer: the count, the executable's
 /// path, NUL padding, then the arguments, each ending in a NUL.
 fn parse_procargs(buf: &[u8]) -> Option<Vec<String>> {
-    let argc = i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?);
-    let argc = usize::try_from(argc).ok()?;
-    let rest = &buf[4..];
-    let exe_end = rest.iter().position(|&b| b == 0)?;
-    let start = exe_end + rest[exe_end..].iter().position(|&b| b != 0)?;
-    let args = rest[start..]
+    let (argc, args) = procargs_start(buf)?;
+    let args = args
         .split(|&b| b == 0)
         .take(argc.min(MAX_ARGS))
         .map(|a| String::from_utf8_lossy(a).into_owned())
         .collect();
     Some(args)
+}
+
+/// How many arguments there are in a `KERN_PROCARGS2` buffer, and the buffer
+/// from the first of them on.
+fn procargs_start(buf: &[u8]) -> Option<(usize, &[u8])> {
+    let argc = i32::from_ne_bytes(buf.get(..4)?.try_into().ok()?);
+    let argc = usize::try_from(argc).ok()?;
+    let rest = &buf[4..];
+    let exe_end = rest.iter().position(|&b| b == 0)?;
+    let start = exe_end + rest[exe_end..].iter().position(|&b| b != 0)?;
+    Some((argc, &rest[start..]))
 }
 
 /// Current working directory of process `pid`. `None` if the process is gone
@@ -229,6 +265,25 @@ pub fn process_parent(pid: libc::pid_t) -> Option<libc::pid_t> {
     bsd_info(pid).map(|info| info.pbi_ppid as libc::pid_t)
 }
 
+/// The device number of the terminal of process `pid`, if it has one.
+pub fn process_terminal(pid: libc::pid_t) -> Option<u64> {
+    bsd_info(pid).map(|info| info.e_tdev).filter(|&dev| dev != u32::MAX).map(u64::from)
+}
+
+/// All processes there are.
+pub fn all_pids() -> Vec<libc::pid_t> {
+    // SAFETY: with no buffer it only says how many there are.
+    let most = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+    // Some more, for those that start meanwhile.
+    let mut pids = vec![0 as libc::pid_t; most.max(0) as usize + 64];
+    // SAFETY: the buffer is valid for its size in bytes; the call returns how
+    // many pids it wrote.
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size_of_val(pids.as_slice()) as libc::c_int) };
+    pids.truncate(n.max(0) as usize);
+    pids.retain(|&pid| pid > 0);
+    pids
+}
+
 fn bsd_info(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
     let mut info = MaybeUninit::<libc::proc_bsdinfo>::zeroed();
     let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
@@ -253,6 +308,21 @@ fn bsd_info(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variables_and_terminal_of_a_process() {
+        let pid = std::process::id() as libc::pid_t;
+        let set = std::env::vars_os().find(|(name, _)| name == "PATH").unwrap().1;
+        assert_eq!(process_env(pid, ["PATH", "NYX_NOT_SET"]), Some([Some(set), None]));
+        assert!(all_pids().contains(&pid));
+        assert_eq!(process_env(99_999_999, ["PATH"]), None);
+        assert_eq!(process_terminal(99_999_999), None);
+        // An argument that looks like one is none, and the strings that the
+        // kernel has after the variables are not read.
+        let mut buf = 2i32.to_ne_bytes().to_vec();
+        buf.extend(b"/bin/x\0\0\0x\0A=argument\0A=b c=d\0AB=2\0\0B=kernel\0");
+        assert_eq!(parse_procenv(&buf, ["A", "AB", "B"]), Some([Some("b c=d".into()), Some("2".into()), None]));
+    }
 
     #[test]
     fn own_arguments() {
