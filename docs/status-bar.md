@@ -252,17 +252,20 @@ args = ["codex-statusline"]
 It is no hook, so Codex does not ask you to trust it. The hooks that tell NyX
 what the agent does, which setup adds to the same file, are: Codex asks about
 them at its next start, and again when they change or move in the file. The
-segment does not depend on them.
+segment does not depend on them. They depend on the status line: without it NyX
+does not know which pane they are of.
 
 What this changes in Codex:
 
 - NyX draws the footer. It has the items chosen with `/statusline`, but for
   those Codex does not tell a status line about, such as the git branch, the
   pull request and the progress of a task. To have the built-in footer back,
-  and no segment, choose *Default status line* in `/statusline`.
+  and no segment, choose *Default status line* in `/statusline`. NyX then does not
+  know the conversation either.
 - `/mcp` lists the server `nyx`, and the model sees its name. Its only tool
   does nothing.
-- A Codex that was open before setup has to be started again.
+- A Codex that was open before setup, or before NyX was updated, has to be started
+  again. The server in the background can stay.
 
 Codex runs its sessions in a server in the background, which goes on when the
 terminal is closed and has the environment of the pane it was first started
@@ -270,7 +273,8 @@ from. So NyX does not go by `NYX_PANE` there, but looks for the Codex in a
 terminal that shows the session: by its arguments, its directory, when it
 started and in which terminal something was typed last. When several in the same
 directory leave a doubt, no segment is shown until one of them is typed in.
-Hooks run in that server, too, which is why the hook script of earlier versions,
+The same tells NyX [which agent the pane has](agents.md#which-pane-a-codex-is-in), and
+where its hooks go. Hooks run in that server, too, which is why the hook script of earlier versions,
 `codex-nyx-hook.sh`, set the segment of another pane or of none. Setup
 takes its hooks out of the file. The script stays in `~/.config/nyx/scripts` for
 sessions that are still open; `nyx setup --remove` deletes it.

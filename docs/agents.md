@@ -19,6 +19,7 @@ is under [In NyX](#in-nyx).
 - [Answering](#answering)
 - [What it runs with](#what-it-runs-with)
 - [The conversation](#the-conversation)
+- [Which pane a Codex is in](#which-pane-a-codex-is-in)
 - [Setting it up](#setting-it-up)
 - [The `nyx agent` command](#the-nyx-agent-command)
 - [In NyX](#in-nyx)
@@ -34,6 +35,7 @@ is under [In NyX](#in-nyx).
 | Hooks | Claude Code, Codex | Every step: a prompt, a tool, a question, the end of a turn, with the session and its transcript | Always, once [set up](#setting-it-up) |
 | `~/.claude/sessions/<pid>.json` | Claude Code | `idle`, `busy` or `waiting`, and what it waits for | Where no hook spoke |
 | `OSC 7501` | Codex, in its terminal | `idle`, `working`, `blocked` with a kind, `done` | Where no hook spoke |
+| The status line | Codex | Which session is on the screen, where its transcript is, and whether a turn runs | From the moment Codex is open: [Which pane a Codex is in](#which-pane-a-codex-is-in) |
 | The transcript | Both | What was said and done | For the conversation, never for the state |
 
 A hook is a command the agent runs with a JSON object on its standard input.
@@ -79,7 +81,7 @@ status, the question, the session, what it runs with, its subagents), so only th
 | `Stop` | `Finished`, with the last message |
 | `SubagentStart`, `SubagentStop` | Only the subagent works, or is done |
 | `StopFailure`, `Interrupt` | `Idle`, questions forgotten. Claude Code sends `Interrupt` and no `Stop` when a permission is denied at the Mac |
-| `SessionEnd` | `Stopped` |
+| `SessionEnd` | `Stopped`. That of Codex is [not told](#which-pane-a-codex-is-in) |
 | Anything else | Nothing |
 
 - An event of a session other than the bound one binds that one. So hooks that
@@ -108,6 +110,10 @@ so **a hook goes first**:
   is how an answer given at the Mac is noticed while a long command still runs
   and no hook has come yet.
 - The next hook is believed again, whatever was seen.
+
+`shown(shown, now)` takes in what the status line of Codex shows. It binds the session, and another one than
+before begins with nothing asked. Whether a turn runs counts as above, but takes no question away: a status line
+does not say that Codex asks something.
 
 Without hooks the state is these signals alone: the status and `waiting_for`,
 and no question a phone could answer.
@@ -346,7 +352,8 @@ name of its file for a `title` if it has one, a `media_type` and its `place`.
   are left out.
 
 A hook says where the transcript is. Where none spoke, `claude_transcript` gives
-the path Claude Code uses for a directory and a session.
+the path Claude Code uses for a directory and a session, and the status line of Codex
+[says where it is](#which-pane-a-codex-is-in).
 
 ### Subagents
 
@@ -383,6 +390,33 @@ Those that a subagent starts are in the same folder. The step that started one s
   are passed over. No session looked at had any, so what form they have is not known.
 - **Codex has none here**: no rollout file looked at has a line about one.
 
+## Which pane a Codex is in
+
+Codex 0.180 runs its sessions in a server in the background that all of them share, and the hooks too. It goes on when
+the terminal is closed, and has the variables of the pane it was first started from. So `NYX_PANE` in a hook of Codex is
+that of any pane, or of a NyX that is gone, and what sends the hook does not run in the pane. Nor do hooks say when Codex
+is opened or closed: `SessionStart` comes with the first prompt, and `SessionEnd` about a minute after Codex is gone.
+
+Its [status line](status-bar.md#codex) does better. `nyx codex-statusline` is asked about once a second, and finds the
+Codex in a terminal that shows the session
+([`src/cli/codex_bar/clients.rs`](../src/cli/codex_bar/clients.rs)). It keeps that in
+`~/Library/Caches/nyx/codex-panes`, in a file for each Codex, and in one more, `….sure`, while there is no doubt.
+
+- **It tells NyX itself** which session the pane has, where the rollout is, and whether a turn runs, once there is no
+  doubt. So the pane has an agent as soon as Codex is open. What changes is told at once, the session again every 5
+  seconds.
+- **A hook looks up its session there** (`showing`) and goes to the pane of that Codex, whatever `NYX_PANE` says. Only a
+  Codex that runs in a terminal without the server is found as what started the hook.
+- **What cannot be told apart is dropped.** That is so for two Codex that were opened in one folder at almost the same
+  time, until something is typed in one; for a session of another program, such as an editor; and for hooks in the
+  second before the status line is asked first. Nothing waits for that, as Codex waits for its hooks. Of a hook that was
+  dropped the session, its rollout and that it works are told by the status line then; a question is not.
+- **Before the first prompt there is no rollout.** The conversation is empty then, not one that cannot be read.
+- **It ends with its process.** The status line takes its segment away within a second or two, and NyX looks at once
+  which agents have ended. `nyx agent codex SessionEnd` does nothing: by then the pane may have another session.
+- **Without the status line**, as with *Default status line* chosen in `/statusline`, no hook finds its pane unless Codex
+  runs without the server. Then only what is seen of the pane is known.
+
 ## Setting it up
 
 `setup` has the text to put into each agent's configuration. It reads and writes
@@ -396,6 +430,9 @@ sh -c '[ -x "$NYX_BIN" ] || exit 0; exec "$NYX_BIN" agent <claude|codex> <Event>
 
 `NYX_BIN` is set in every shell of a pane. Anywhere else the hook ends at once
 and prints nothing, so the hooks can stay when the agent runs in another terminal.
+For Codex it is the one that its server was started with. When that was in another
+terminal the hooks do nothing, and only the status line tells NyX of its sessions,
+until the server is started again from a pane.
 
 - **Claude Code**, `~/.claude/settings.json`: `claude_install` adds one hook for
   each of `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`,
@@ -429,17 +466,23 @@ refused with the reason, and left as it is.
 for what is sent).
 
 1. Read the standard input to its end, at most 4 MiB. Take `NYX_PANE` and
-   `NYX_SOCKET` from the environment. Without them, or when the socket does not
-   answer within 200 ms: exit.
+   `NYX_SOCKET` from the environment, for Codex from that of the Codex which
+   [shows the session](#which-pane-a-codex-is-in). Without them, or when nobody
+   listens there: exit.
 2. Send one request, as the [other commands](command-line.md) do:
    `nyx 1 agent <pane> <claude|codex> sent=<ms>` and a newline, then
    `hook::slim` of the input, for which it reads the small file about a subagent when one
    did it. When that is still longer than a request may be
    (64 KiB): send nothing and exit.
+   For a Codex whose server ran the hook, `shows=<pid>` stands before `sent`: the
+   process of the Codex in the terminal.
 3. The app checks that the sender runs in that pane, as it does for `nyx pilot`,
    reads the body with `hook::parse`, and applies it to the state of the pane. An
    agent that runs under the agent of the pane, such as a `claude -p` that it
-   started, says nothing of the pane and is not heard.
+   started, says nothing of the pane and is not heard. With `shows` the sender has to
+   be started by a Codex without a terminal, and the process it names has to be a Codex
+   that runs in the pane. So a command that Codex runs there can speak for any Codex that
+   has its sessions in the same server, as one in a pane can for the agent of that pane.
 4. The app answers `ok` and an empty body, and the command exits. That is all
    for every event of Codex and for every event of Claude Code but one.
 5. For Claude Code's `PermissionRequest` with a question that can be answered,
@@ -465,6 +508,10 @@ It never writes to the terminal of the pane: a hook has none.
 Times: a hook that only tells has to be done within a second (Claude Code gives
 `SessionEnd` 1.5 seconds in all). Codex waits for each of its hooks before it goes
 on, and shows its question only when the hook of `PermissionRequest` is over.
+
+The status line of Codex sends `nyx 1 agent <pane> codex shows=<pid>` with the body
+`{"shown":{"session":"…","transcript":"…","cwd":"…","works":true}}`, of which all but the
+session can be `null`. It is checked in the same way.
 
 On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
 `claude_output` and keep it for the command to fetch (Claude Code), or `may_type`,
@@ -542,7 +589,8 @@ has several lines, and pictures and files come after the text instead of before 
 
 | What | What happens |
 |---|---|
-| The hooks are not set up, or Codex was not allowed to run them | The state comes from the session file or `OSC 7501`: the status, and no question to answer |
+| The hooks are not set up, or Codex was not allowed to run them | The state comes from the session file, `OSC 7501` or the status line of Codex: the status, and no question to answer |
+| It is not certain which pane a session of Codex is in | Its hooks are dropped. Something typed in its terminal settles it |
 | NyX is not running, or the agent runs in another terminal | The hooks do nothing. The agent asks in its terminal as always |
 | The hook waits and the person answers at the Mac | The answer at the Mac counts. The next event takes the question away and the waiting command is told `gone` |
 | The phone answers a question that is gone | Refused, by its id. Nothing is typed, nothing is printed |
@@ -593,9 +641,13 @@ What the state is made of is handed to it.
 These were built from the documentation or from memory, not from a run:
 
 - Approving `ExitPlanMode` from a hook.
-- Everything of Codex in NyX: it was tried with recorded hooks and a program that stands
-  in for it, not with Codex. Only the command that starts [another like
-  it](remote.md#another-agent-like-it) was run with Codex 0.180.0, up to its first screen.
+- Questions of Codex, and answers to it: they were tried with recorded hooks and a program that
+  stands in for it. With Codex 0.180.0 itself a session was opened, prompted and closed, two of
+  them in one folder and with the `NYX_PANE` of a NyX that is gone, and rollouts of 0.172 to 0.180
+  were read ([`src/agents/live.rs`](../src/agents/live.rs), with a stand-in for the windows of NyX).
+  The command that starts [another like it](remote.md#another-agent-like-it) was run up to its first
+  screen.
+- Whether Codex asks for its status line while it shows a question. NyX does not depend on it.
 - Codex: Escape for *No*, and a text typed after it. Only `y` was tried.
 - Codex's own question tools. They are marked `needs_terminal`.
 - Whether a Claude Code older than the one tried (2.1.358) accepts settings that
@@ -621,6 +673,7 @@ within the turn, taken back, after Escape, with a picture, a file and a command,
 | What is typed for a phone, and when | [`src/app/remote/agents.rs`](../src/app/remote/agents.rs) | The check and the write are one step | `tests/remote_live/agents.rs` |
 | Which commands are offered, and how one is typed | [`src/agents/commands.rs`](../src/agents/commands.rs), and `src/commands.rs` in the crate | Nothing of what a command tells the agent leaves the Mac, and no link is followed | `cargo test commands`, and `agents::commands` of `tests/remote_live.rs` |
 | What `nyx agent` sends and prints | [`src/cli/agent.rs`](../src/cli/agent.rs) | It ends with 0, and prints nothing but a decision | `cargo test -p nyx --bin nyx agent` |
+| Which pane a session of Codex is in | [`src/cli/codex_bar/clients.rs`](../src/cli/codex_bar/clients.rs), and `From::runs` in [`src/instance/agent.rs`](../src/instance/agent.rs) for who is believed | Where there is a doubt nothing is told. `NYX_PANE` of a hook of Codex is not used | `cargo test -p nyx --bin nyx -- codex_bar instance::agent cli::agent`, and by hand `codex_live` of [`src/agents/live.rs`](../src/agents/live.rs), which sends two prompts |
 | What a hook event means | `crates/nyx-agents/src/hook.rs` | Unknown input never fails: it is `Other`, or ignored | `cargo test -p nyx-agents hook::` |
 | What is known of the model, the context, the mode | `src/info.rs` in the crate, and `runs` in `src/transcript/claude.rs` and `src/transcript/codex.rs` | What nobody says is left out, never counted or guessed | `cargo test -p nyx-agents info`, `runs_with` |
 | What is known of subagents | `src/transcript/subagent.rs` and `src/state/subs.rs` in the crate, joined in [`src/agents/subs.rs`](../src/agents/subs.rs) | Whoever said something last is right. No file of a subagent is read that nobody needs | `cargo test -p nyx-agents subagent`, `cargo test -p nyx --bin nyx agents::subs` |
