@@ -20,6 +20,7 @@ import dev.nyx.android.link.TermShot
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.Upload
 import dev.nyx.android.link.pane
+import dev.nyx.android.link.Pane
 import dev.nyx.android.link.panes
 import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.words.phoneWords
@@ -32,6 +33,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -143,6 +145,17 @@ class EndToEndTest {
             val added = link.workspace.until { it.panes().size == 6 }.panes().last { it.id > 100 }.id
             assertEquals(CloseAnswer.Closed, terminals.open(added).closePane(force = false))
             assertEquals(CloseAnswer.Running("pnpm dev"), terminals.open(12).closePane(force = false))
+
+            // Another agent like one that is there, and none like a shell.
+            val like = agents.startLike(11)!!
+            link.workspace.until { it.pane(like)?.kind == Pane.Kind.Agent }
+            agents.open(like).run {
+                status.until { it == AgentStatus.Ready }
+                close()
+            }
+            assertEquals(null, agents.startLike(31))
+            withTimeout(5_000) { while (problems.isEmpty()) delay(10) }
+            assertEquals("Couldn’t start a new session: there is no agent in this pane.", problems.removeAt(0))
 
             // The conversation.
             val talk = agents.open(11)
