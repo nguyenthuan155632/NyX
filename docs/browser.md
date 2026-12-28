@@ -719,9 +719,11 @@ the address says so while it drives. In WebKit pages every prompt stays, whateve
   `file:`, not `chrome:`, not links to other apps such as `mailto:`, for you as
   well.
 - A window the page opens comes in the same pane.
-- A message or question of the page (alert, confirm, prompt) is dismissed while
-  an agent drives, and the agent is told what it said. While you drive it is
-  yours to answer.
+- A message or question of the page (alert, confirm, prompt) is answered with
+  Cancel while an agent drives. Only a step that
+  [says so itself](command-line.md#answering-a-question-of-a-chrome-page), with
+  `--accept-dialog`, answers OK, for that one step. The agent is told what the page
+  said and what the answer was. While you drive it is yours to answer.
 - **Take over** and **Hand back** work as in any other page.
 
 ### The Chrome profile

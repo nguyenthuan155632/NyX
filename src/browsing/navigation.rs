@@ -41,9 +41,11 @@ impl Page {
                 reply(&mut out, &[ticket], &text);
             }
             command => {
-                let (command, More { reads, until, files, .. }) = command.first();
+                let (command, More { reads, until, files, dialogs, .. }) = command.first();
                 if let Driver::Paused(_) = self.driver {
                     reply(&mut out, &[ticket], THEIRS);
+                } else if let Some(dialogs) = dialogs.as_ref().filter(|_| !self.free()) {
+                    reply(&mut out, &[ticket], &dialogs.not_here());
                 } else if let Some(act) = Act::of(command).map(|act| act.with(files)) {
                     self.reads.extend(reads.map(|show| (ticket, show)));
                     let by = match act {
@@ -53,7 +55,7 @@ impl Page {
                         _ if until.is_some() => now + timeout.unwrap_or(PATIENCE).clamp(ONE_LOOK, MOST_PATIENCE),
                         _ => now + timeout.unwrap_or(PATIENCE).min(MOST_PATIENCE).saturating_sub(IN_TIME),
                     };
-                    self.queue.push_back((ticket, name.to_string(), act, patience, by, until));
+                    self.queue.push_back((ticket, name.to_string(), act, (patience, by, until, dialogs)));
                 }
             }
         }

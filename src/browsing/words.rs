@@ -1,3 +1,4 @@
+use super::dialogs::ONLY_CHROME;
 use super::mouse::told;
 use super::*;
 use crate::pagescript::mouse as script;
@@ -45,7 +46,7 @@ pub fn wanted(ask: &Ask) -> String {
 pub fn undone(reply: &str) -> bool {
     let mut lines = reply.lines();
     let head = lines.next().unwrap_or_default();
-    head.starts_with(NOTHING) || [THEIRS, NOT_YOURS, GOES_ON].contains(&head) || lines.any(|l| l == NOT_DONE)
+    head.starts_with(NOTHING) || head.ends_with(ONLY_CHROME) || [THEIRS, NOT_YOURS, GOES_ON].contains(&head) || lines.any(|l| l == NOT_DONE)
 }
 
 /// `give “a.png”, “b.png” to docs.rs`.

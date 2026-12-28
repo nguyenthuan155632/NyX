@@ -69,6 +69,7 @@ impl Page {
             if let Some(told) = &job.told {
                 text.push_str(&format!("\nnote  the step before that was done: {}", told.lines().next().unwrap_or_default()));
             }
+            self.tell_cut(&job, &mut text);
             if let Some(line) = job.line {
                 let note = match begun {
                     _ if halted => UNSURE,

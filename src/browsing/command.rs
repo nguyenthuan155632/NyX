@@ -1,3 +1,4 @@
+use super::dialogs::{can_ask, is_option, takes};
 use super::*;
 use crate::pagescript::mouse::{Goal, How, Spot};
 
@@ -49,6 +50,8 @@ pub enum Command {
     AndUntil(Box<Command>, Until),
     /// A click, with files for the page should it ask for some because of it.
     AndFiles(Box<Command>, Vec<PathBuf>),
+    /// One that says this to what the page asks because of it.
+    AndSays(Box<Command>, Dialogs),
     /// An `Open` in a page of this engine.
     In(Box<Command>, Engine),
     /// A step of a flow, whose element is to be found first.
@@ -64,6 +67,7 @@ pub struct More {
     pub(super) reads: Option<Show>,
     pub(super) until: Option<Until>,
     pub(super) files: Vec<PathBuf>,
+    pub(super) dialogs: Option<Dialogs>,
     /// The engine an `open` names.
     pub engine: Option<Engine>,
 }
@@ -113,7 +117,7 @@ impl Command {
             Command::Click(_) | Command::Type(..) | Command::Press(..) | Command::Back | Command::Forward | Command::Reload => true,
             Command::ClickAt(..) | Command::ClickAs(..) | Command::Hover(_) | Command::Drag(..) | Command::Scroll(..) => true,
             Command::Flow(order) => !order.looks,
-            Command::AndRead(command) | Command::AndShow(command, _) | Command::AndUntil(command, _) | Command::AndFiles(command, _) | Command::In(command, _) => command.acts(),
+            Command::AndRead(command) | Command::AndShow(command, _) | Command::AndUntil(command, _) | Command::AndFiles(command, _) | Command::AndSays(command, _) | Command::In(command, _) => command.acts(),
             _ => false,
         }
     }
@@ -137,6 +141,10 @@ impl Command {
                 let (command, more) = command.first();
                 (command, More { files, ..more })
             }
+            Command::AndSays(command, dialogs) => {
+                let (command, more) = command.first();
+                (command, More { dialogs: Some(dialogs), ..more })
+            }
             Command::In(command, engine) => {
                 let (command, more) = command.first();
                 (command, More { engine: Some(engine), ..more })
@@ -149,6 +157,7 @@ impl Command {
     pub fn and(self, more: More) -> Command {
         let command = if let Some(engine) = more.engine { Command::In(Box::new(self), engine) } else { self };
         let command = if more.files.is_empty() { command } else { Command::AndFiles(Box::new(command), more.files) };
+        let command = if let Some(dialogs) = more.dialogs { Command::AndSays(Box::new(command), dialogs) } else { command };
         let command = match more.until {
             Some(until) => Command::AndUntil(Box::new(command), until),
             None => command,
@@ -168,7 +177,8 @@ pub(super) const ONE_SHOW: &str = "one of --find, --changes and --main is given,
 const ACTS: [&str; 10] = ["open", "click", "hover", "drag", "press", "type", "back", "forward", "reload", "scroll"];
 
 /// Which of `words` is a text that may look like a flag but is none, by where
-/// it stands: what `type` types, what is waited for, and the files of `click`.
+/// it stands: what `type` types, what is waited for, the files of `click`, and
+/// what is said to a dialog.
 pub fn is_text(words: &[String], at: usize) -> bool {
     if words.first().is_some_and(|w| w == "flow") {
         let mut text = false;
@@ -204,6 +214,8 @@ pub fn is_text(words: &[String], at: usize) -> bool {
                 || words[0] == "wait" && i == 1 && matches!(word.as_str(), "--text" | "--gone"))
         {
             text = true;
+        } else if !typed && can_ask(&words[0]) && is_option(word) {
+            text = takes(word, words.get(i + 1));
         } else if typed || !matches!(word.as_str(), "--read" | "--changes" | "--main") && !["--until-", "--find=", "--changes="].iter().any(|flag| word.starts_with(flag)) {
             plain += 1;
         }
@@ -259,6 +271,11 @@ fn without_more(args: &[String]) -> Result<(Vec<String>, More), String> {
                     return Err("one of --chrome and --webkit goes with open, once".into());
                 }
                 more.engine = Some(if name == "--chrome" { Engine::Chrome } else { Engine::WebKit });
+            }
+            "--accept-dialog" | "--dialog-answer" => {
+                let next = args.get(at + 1).filter(|_| given.is_none() && takes(name, args.get(at + 1)));
+                at += usize::from(next.is_some());
+                more.dialogs = Some(Dialogs::option(more.dialogs.take(), &args[0], name, given, next.cloned())?);
             }
             "--file" if args[0] != "click" => return Err("--file goes with click only".into()),
             "--file" => {
@@ -530,7 +547,8 @@ fn parse_alone(word: &String, rest: &[String]) -> Result<Command, String> {
             let mut order = webflow::Order::parse(json)?;
             let files = std::mem::take(&mut order.files);
             let until = if order.step.does == Does::Wait { None } else { order.step.until.as_ref().and_then(Until::of) };
-            Ok(Command::Flow(Box::new(order)).and(More { files, until, ..More::default() }))
+            let dialogs = order.step.dialogs.clone();
+            Ok(Command::Flow(Box::new(order)).and(More { files, until, dialogs, ..More::default() }))
         }
         webflow::RECORDED => match rest {
             [last, done] => {

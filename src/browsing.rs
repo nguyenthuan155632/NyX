@@ -37,6 +37,7 @@ mod act;
 mod address;
 mod cancelling;
 mod command;
+mod dialogs;
 mod handover;
 mod mouse;
 mod navigation;
@@ -58,6 +59,7 @@ pub use act::*;
 pub use address::*;
 pub use cancelling::{Cut, Sent};
 pub use command::*;
+pub use dialogs::Dialogs;
 use numbers::{Gives, Numbers, number_of};
 pub use pointing_out::Point;
 use pointing_out::Pointing;
@@ -252,6 +254,10 @@ enum Stage {
     Point(u64),
 }
 
+/// How long a step is waited for, when it had better be answered, what the page
+/// is to be like by then, and what the step says to what the page asks.
+type Terms = (Duration, Instant, Option<Until>, Option<Dialogs>);
+
 /// The step under way.
 #[derive(Debug)]
 struct Job {
@@ -326,6 +332,10 @@ struct Job {
     /// It as a step of a flow, once that is known.
     record: Option<Box<Recorded>>,
     flow: Option<Box<Flowing>>,
+    /// What it says to what the page asks, and why that was no OK to something
+    /// it asked (see `Page::answers`).
+    dialogs: Option<Dialogs>,
+    wrong: Option<String>,
 }
 
 /// The step of a flow that a step carries out.
@@ -511,6 +521,8 @@ impl Job {
             late: false,
             record: None,
             flow: None,
+            dialogs: None,
+            wrong: None,
         }
     }
 
@@ -704,9 +716,8 @@ pub struct Page {
     ready: bool,
     /// An agent was told of the page that is there while it still loaded.
     early: bool,
-    /// Ticket, agent, step, how long the step is waited for, when it had better
-    /// be answered, and what the page is to be like by then.
-    queue: VecDeque<(u64, String, Act, Duration, Instant, Option<Until>)>,
+    /// Ticket, agent, step, and what goes with that.
+    queue: VecDeque<(u64, String, Act, Terms)>,
     /// The last step that acted in the page that is there.
     after: Option<After>,
     /// The steps that were done, for a flow to be made of them.
@@ -757,6 +768,8 @@ pub struct Page {
     /// What else it is to hear with its next reply, whatever page is there
     /// then.
     news: VecDeque<String>,
+    /// The same of what the page said and asked in its dialogs.
+    asks: VecDeque<String>,
     late: Option<Late>,
     /// The guard as the web view has it.
     guard: Option<Vec<String>>,
@@ -840,6 +853,7 @@ impl Page {
             told: BTreeSet::new(),
             untold: None,
             news: VecDeque::new(),
+            asks: VecDeque::new(),
             late: None,
             guard: None,
             form: None,

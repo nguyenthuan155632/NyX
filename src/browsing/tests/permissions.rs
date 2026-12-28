@@ -70,24 +70,6 @@ fn in_chrome_only_what_the_agent_does_counts() {
     assert_eq!(p.said(5).lines().filter(|l| l.starts_with("note")).count(), 1, "{}", p.said(5));
 }
 
-#[test]
-fn in_chrome_a_dialog_is_dismissed_and_told_only_while_an_agent_drives() {
-    use crate::webview::browser::Dialog;
-    let mut p = in_chrome();
-    assert!(p.page.dismisses(Dialog::Confirm, "Delete\nit?"));
-    assert!(!p.page.dismisses(Dialog::Leave, "x"), "its own page goes on");
-    p.run(2, Command::Status);
-    assert!(p.said(2).contains("\nnote  the page asked “Delete it?”, and was answered Cancel"), "{}", p.said(2));
-    p.take_over();
-    assert!(!p.page.dismisses(Dialog::Confirm, "Yours?"), "the person's to answer");
-    p.run(3, Command::Read(vec![]));
-    assert_eq!(p.said(3), "paused  the person has the page");
-    p.run(4, Command::Click(1));
-    assert!(p.said(4).starts_with("paused"));
-    // In WebKit it is the person's, whoever drives.
-    assert!(!Pane::open().page.dismisses(Dialog::Confirm, "Sure?"));
-}
-
 /// The prompts of WebKit's pages go by the page, and by nothing else: there
 /// is no setting a page could be made with, or be given later.
 #[test]

@@ -523,7 +523,7 @@ Each of these is of one session. The others, and the page of the terminal, go on
 | You are asked about something | Waits for your answer | Go on. An answer counts for the session whose page asked |
 | You choose Don’t allow | Its command is answered with `denied` | Hear nothing of it |
 | You take over its page | Its commands are answered with `paused`, until you hand it back | Go on, driven by their agents |
-| Its page shows a message, such as `confirm()` | In WebKit it stands still until you answer. In Chrome the message is dismissed while an agent drives | Go on |
+| Its page shows a message, such as `confirm()` | In WebKit it stands still until you answer. In Chrome it is answered with Cancel while an agent drives, or with OK if the step has `--accept-dialog` | Go on |
 | Its page crashes | In WebKit the page loads again. In Chrome the reply is `error  The page crashed; it can be loaded again`. It is still signed in | Go on, also with a login in common |
 | It is closed | Its logins are gone | Keep theirs. Shared logins stay until the run closes |
 

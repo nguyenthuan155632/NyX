@@ -291,9 +291,9 @@ impl App {
                         webview::browser::dialog_answer(id, webview::browser::Answer::Ok);
                         continue;
                     }
-                    if web.page.dismisses(kind, &message) {
-                        webview::browser::dialog_answer(id, webview::browser::Answer::Cancel);
-                        self.web_redraw(pane);
+                    if let Some((answer, effects)) = web.page.answers(kind, &message, &default, Instant::now()) {
+                        webview::browser::dialog_answer(id, answer);
+                        self.web_effects(pane, effects);
                         continue;
                     }
                     if !web.page.view().loading {

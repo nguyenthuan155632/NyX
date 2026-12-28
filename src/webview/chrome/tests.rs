@@ -14,6 +14,8 @@ use crate::webview::testsite::{self, Drives, Folder, Request, Server, html};
 
 #[path = "tests_apart.rs"]
 mod apart;
+#[path = "tests_dialogs.rs"]
+mod dialogs;
 #[path = "tests_more.rs"]
 mod more;
 #[path = "tests_pilot.rs"]
@@ -269,15 +271,20 @@ impl Rig {
             },
             Event::DownloadDone { id, path, .. } => self.page.downloaded(id, Ok(&path), now),
             Event::DownloadFailed { id, why, .. } => self.page.downloaded(id, Err(&why), now),
-            Event::DialogAsked { id, kind, message, .. } => {
-                if kind == Dialog::Leave || self.page.dismisses(kind, &message) {
-                    let answer = if kind == Dialog::Leave { Answer::Ok } else { Answer::Cancel };
-                    self.send(Msg::DialogAnswer { id, answer });
-                } else {
-                    self.dialogs.push((id, message));
-                }
+            Event::DialogAsked { id, kind: Dialog::Leave, .. } => {
+                self.send(Msg::DialogAnswer { id, answer: Answer::Ok });
                 vec![]
             }
+            Event::DialogAsked { id, kind, message, default, .. } => match self.page.answers(kind, &message, &default, now) {
+                Some((answer, effects)) => {
+                    self.send(Msg::DialogAnswer { id, answer });
+                    effects
+                }
+                None => {
+                    self.dialogs.push((id, message));
+                    vec![]
+                }
+            },
             Event::Shot { tag, taken, .. } => self.page.shot(tag, taken, now),
             Event::Moved { tag, moved, .. } => self.page.moved(tag, moved, now),
             Event::FilesAsked { id, host, many, folders, .. } => self.page.files_asked(id, &host, many, folders, crate::browsing::sendable, now),
@@ -635,11 +642,11 @@ fn dialogs_do_not_hold_an_agent_up_and_wait_for_the_person() {
     let server = Server::start(site);
     let mut rig = Rig::new();
     rig.web(&["open", &server.url("/dialogs")]);
-    has(&rig.click("confirm"), "the page asked “Delete everything?”, and was answered Cancel");
+    has(&rig.click("confirm"), "the page asked “Delete everything?”; cancelled");
     has(&rig.web(&["read"]), "got false");
     has(&rig.click("alert"), "the page said “Hello there”");
     has(&rig.web(&["read"]), "after alert");
-    has(&rig.click("prompt"), "the page asked “Your name?”");
+    has(&rig.click("prompt"), "the page asked “Your name?”; cancelled");
     has(&rig.web(&["read"]), "got null");
     // Taken over, the person answers.
     let effects = rig.page.take_over(Instant::now());

@@ -1,3 +1,4 @@
+use super::dialogs::wronged;
 use super::mouse::End;
 use super::*;
 
@@ -236,13 +237,13 @@ impl Page {
     pub(super) fn finish(&mut self, mut text: String, out: &mut Vec<Effect>) {
         let Some(mut job) = self.job.take() else { return };
         let word = text.split_whitespace().next().unwrap_or_default().to_string();
-        let word = word.as_str();
+        let mut word = word.as_str();
         if word == "ok" && matches!(job.act, Act::Click { .. } | Act::Press { .. } | Act::Hover(_) | Act::Drag { .. }) && !job.arrived && !job.late {
             self.late = Some(Late { form: job.sends.take(), until: None });
         }
         // Also one that did what it does though its page took too long.
         let cut = text.contains("\nnote  the step itself was done");
-        if word == "ok" || cut || (word == "loading" && job.begun()) {
+        if job.wrong.is_none() && (word == "ok" || cut || (word == "loading" && job.begun())) {
             self.recorded(job.record.take(), cut || (word != "ok" && job.expects.is_some()));
         }
         self.early |= word == "ok" && (job.came || job.stage == Stage::Watch) && self.state.loading;
@@ -276,12 +277,16 @@ impl Page {
         if let Some(told) = job.told.take() {
             text = with_page(&told, &text);
         }
+        if let Some(wrong) = &job.wrong {
+            text = wronged(wrong, &text);
+            word = "error";
+        }
         // The page is read next, before anything else in line, and told with
         // this result. The step is over for all but the reply.
         let reads = self.reads.iter().find(|(t, _)| job.tickets.contains(t)).cloned().filter(|_| word == "ok");
         self.reads.retain(|(t, _)| !job.tickets.contains(t));
         if let (Some((ticket, show)), Driver::Agent(name)) = (reads, &self.driver) {
-            self.queue.push_front((ticket, name.clone(), Act::Show(show), job.patience, job.by, None));
+            self.queue.push_front((ticket, name.clone(), Act::Show(show), (job.patience, job.by, None, None)));
             self.result = Some(text.clone());
             job.tickets.retain(|t| *t != ticket);
         } else {
@@ -311,6 +316,7 @@ impl Page {
             for text_of in std::mem::take(&mut self.news) {
                 text.push_str(&format!("\nnote  {text_of}"));
             }
+            self.tell_asked(text);
         }
     }
 

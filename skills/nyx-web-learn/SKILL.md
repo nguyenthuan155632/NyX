@@ -10,7 +10,8 @@ replies hold here; this skill adds what to do before and after.
 
 **Always Chrome** (`nyx web open --chrome`): nothing stops for a prompt, so a flow
 runs through in one call. That puts the care on you: before a step that buys, sends,
-publishes or deletes, ask the user, unless it is what they told you to do. Use WebKit
+publishes or deletes, ask the user, unless it is what they told you to do. The same holds
+for `--accept-dialog`, also in a script: give it the words of the question. Use WebKit
 only when the user asks for it, by hand with `nyx-web`: a bug of Safari does not show
 in Chrome, so say so when a pass in Chrome proves nothing about it.
 

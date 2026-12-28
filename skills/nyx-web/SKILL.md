@@ -18,8 +18,8 @@ Read these only when you need them; they stand beside this file:
 - [workflows.md](workflows.md): before you use `batch` or `flow`: steps in one call,
   a login or search that comes again, a run that stopped.
 - [pictures.md](pictures.md): before `shot`, `click --at` or `wait --changed`.
-- [chrome.md](chrome.md): when a `note` says that the page is in Chrome, or the
-  person asks for it.
+- [chrome.md](chrome.md): when a `note` says that the page is in Chrome or that a
+  question was `cancelled`, or the person asks for Chrome.
 - [uploads.md](uploads.md): before you give a page a file, or when it asked for one.
 - [waiting.md](waiting.md): before `wait --text`, `--gone` or `--quiet`, and when a
   `note` says `not settled` or `nothing on the page
@@ -59,6 +59,10 @@ nyx web flow list               # the saved workflows, and what each needs
 
 `click` also takes `--double`, `--right` (for the page's own menu) and
 `--with shift` (or `command`, `option`, `control`; to choose a range or several).
+
+In a Chrome page the alert, confirm or prompt that a step opens is answered Cancel. With
+`click`, `press` and `type`, `--accept-dialog "TEXT"` answers OK if TEXT is in its message, and
+`--dialog-answer "TEXT"` fills in a prompt. Read [chrome.md](chrome.md) before you use them.
 
 `--read` with `open`, `click`, `hover`, `drag`, `type`, `press`, `scroll`, `back`, `forward` or
 `reload` gives the page's text in the same reply; `--find TEXT`, `--changes` or
@@ -211,7 +215,8 @@ end of a later `read` or `status`), or which part of a long page this is.
 | `error` | The reason follows. Fix the command or report it. |
 
 `ok` for a click means it was clicked, not that its result is there: read the
-`note` lines. `error  e14 is covered by e30 “Accept”`, `is disabled`, `is hidden now`
+`note` lines. With `note  the page asked “…”; cancelled` the page was told no, so what it
+asked about was not done. `error  e14 is covered by e30 “Accept”`, `is disabled`, `is hidden now`
 and `keeps moving` mean that nothing was done: deal with what is in the way first.
 `error  no page is open` means this pane has no page of yours yet: `open` one.
 
@@ -231,8 +236,8 @@ and `keeps moving` mean that nothing was done: deal with what is in the way firs
   `shot` end with `error` and quote it. Ask them, then `nyx web wait`.
 - In a Chrome page the person is asked nothing. Before what cannot be undone or
   matters to others (buying, deleting, sending, publishing), also in a saved flow,
-  ask them yourself, unless it is what they told you to do. Type only passwords they
-  gave you for that site. Do not suggest accounts of value.
+  ask them yourself, unless it is what they told you to do. The same holds for
+  `--accept-dialog`. Type only passwords they gave you for that site. Do not suggest accounts of value.
 - Only give files the person wants on that site.
 - Secrets for a flow go on standard input, not on the command line.
 - A step that may have sent a form is not repeated before you know that it did not.

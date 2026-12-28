@@ -100,7 +100,23 @@ $ nyx web click e6 --until-text "Welcome" --read</code></pre>
 <p>NyX cannot see what a page's own script sends in the background without going to another page. It neither asks about that nor stops it.</p>
 
 <h3>Messages of the page</h3>
-<p>An alert, a question or a text prompt that a WebKit page puts up is for you to answer. Until then <code>read</code>, <code>click</code>, <code>type</code>, <code>press</code> and <code>shot</code> end with <code>error</code> and quote the message. In a Chrome page NyX dismisses the message, which means Cancel, and tells the agent what it said.</p>
+<p>An alert, a question or a text prompt that a WebKit page puts up is for you to answer. Until then <code>read</code>, <code>click</code>, <code>type</code>, <code>press</code> and <code>shot</code> end with <code>error</code> and quote the message. In a Chrome page NyX answers at once, with Cancel, and tells the agent what the message said.</p>
+<p>Only a step that says so itself is answered OK, and only that one step. These go with <code>click</code>, <code>press</code> and <code>type</code>, also in a batch or a flow, after the element and after the text of <code>type</code>:</p>
+<table>
+<tr><th>Option</th><th>Effect in a Chrome page</th></tr>
+<tr><td><code>--accept-dialog</code></td><td>Every alert, confirm and prompt that this step opens is answered OK. A prompt keeps its default text</td></tr>
+<tr><td><code>--accept-dialog TEXT</code></td><td>OK only if the message has TEXT in it. Any other is cancelled, and the reply is an <code>error</code> that quotes it</td></tr>
+<tr><td><code>--dialog-answer TEXT</code></td><td>Enters TEXT in a prompt and answers OK. Alone it is for prompts only: a confirm still needs <code>--accept-dialog</code></td></tr>
+</table>
+<pre><code>$ nyx web click e5
+ok  “Orders”, clicked e5 “Delete”
+note  the page asked “Sure?”; cancelled
+$ nyx web click e5 --accept-dialog "Sure?"
+ok  “Orders”, clicked e5 “Delete”
+note  the page asked “Sure?”; answered OK
+$ nyx web click e5 --accept-dialog "Other"
+error  the page asked “Sure?”, which does not have “Other” in it; cancelled</code></pre>
+<p>For an alert the note is <code>note  the page said “…”</code>. The question whether to leave a page is not covered: an agent's page is left without it. In a WebKit page the reply is <code>error  --accept-dialog works in a Chrome page only: in WebKit the person answers what the page asks</code>.</p>
 
 <h2>Take over and hand back</h2>
 <p class="src">Source: <code>src/browsing/handover.rs</code></p>
@@ -127,7 +143,7 @@ resumed  the person edited no field and opened no page; what else they did is no
 <tr><th></th><th>WebKit</th><th>Chrome</th></tr>
 <tr><td>Prompts</td><td>All of the above</td><td>None. The agent opens sites, sends forms, types passwords, downloads and gives files without a question</td></tr>
 <tr><td>Clicks, keys, typing</td><td>Events made by a script, in the order real ones come. A page can tell them from yours and may ignore them</td><td>Those of a real mouse and keyboard, sent by Chrome</td></tr>
-<tr><td>Messages of the page</td><td>You answer</td><td>Dismissed; the agent is told</td></tr>
+<tr><td>Messages of the page</td><td>You answer</td><td>Cancel, or OK for a step with <code>--accept-dialog</code>; the agent is told</td></tr>
 <tr><td>Camera, microphone, location</td><td>You are asked</td><td>Refused</td></tr>
 <tr><td>Downloads and file requests</td><td>You are asked</td><td>Only those the agent's own command causes; what the page starts by itself is refused</td></tr>
 <tr><td>Logins</td><td>Yours, or separate ones (<code>agent_profile</code>)</td><td>Those of NyX's Chrome profile</td></tr>
@@ -182,6 +198,7 @@ error  another NyX uses the Chrome profile: close its Chrome pages, or use a Web
 <tr><td><code>hover REF</code>, <code>hover --at X,Y</code></td><td>Moves the mouse there and leaves it</td></tr>
 <tr><td><code>drag REF --to REF</code>, <code>--to X,Y</code>, <code>--by DX,DY</code></td><td>Drags an element onto another one, to a point, or so far. <code>--at X,Y</code> in place of the first REF</td></tr>
 <tr><td><code>click … --file PATH</code></td><td>Clicks and gives the page this file when it asks for one. Repeat for more files</td></tr>
+<tr><td><code>click … --accept-dialog [TEXT]</code>, <code>--dialog-answer TEXT</code></td><td>Answers OK to what the page asks because of this step, in a Chrome page. Also with <code>type</code> and <code>press</code></td></tr>
 <tr><td><code>type REF TEXT</code></td><td>Puts TEXT into a field, or chooses it in a list</td></tr>
 <tr><td><code>press KEY [REF]</code></td><td>Presses a key on an element, or where the focus is</td></tr>
 <tr><td><code>scroll [up|down|top|bottom] [N] [REF]</code></td><td>Scrolls the page, or the box around an element</td></tr>
@@ -552,7 +569,7 @@ step 5  click button “Pay”, row “8842” (Order): ok</code></pre>
 <tr><th>Command</th><th>What it does</th></tr>
 <tr><td><code>flow save NAME</code></td><td>Keeps the steps since the last <code>open</code>. <code>--last N</code>: only the last N. <code>--done-text TEXT</code>: this text is there once all worked; it has to be there now. <code>--replace</code>: in place of the flow of that name</td></tr>
 <tr><td><code>flow run NAME [KEY=VALUE…]</code></td><td>Runs it. <code>-</code> reads <code>KEY=VALUE</code> lines from standard input. <code>--from STEP</code> begins there. <code>--wait pN</code> waits for your answer first. <code>--read</code>, <code>--main</code> or <code>--find TEXT</code> gives the page at the end. <code>--timeout</code> is for all of it</td></tr>
-<tr><td><code>flow list</code></td><td>The flows, with their parameters</td></tr>
+<tr><td><code>flow list</code></td><td>The flows, with their parameters. The line of a flow that has such a step ends with <code>, with --accept-dialog</code></td></tr>
 <tr><td><code>flow show NAME</code></td><td>Its steps, and the command that runs it</td></tr>
 <tr><td><code>flow delete NAME</code></td><td>Removes it</td></tr>
 </table>
@@ -586,7 +603,7 @@ step 4: not run
 nearest  e5 button “Count letters”, under “Shop”
 note  do step 3 by hand, then nyx web flow run shop --from 4; nyx web flow save shop --replace after that keeps it as it is now</code></pre>
 <p>Nothing goes on by itself. Up to three <code>nearest</code> lines name what comes close, and the note has the way on. When all steps are done, the text of <code>--done-text</code> has to be there, or without one the page has to be the last one of before; otherwise the result is not <code>ok</code>. <code>--from</code> with the number after the last step only looks at that end.</p>
-<p>Each step is held to what the same command alone is. In WebKit you are asked the same questions, and the run ends at each. A flow holds no permission and cannot choose the engine.</p>
+<p>Each step is held to what the same command alone is. In WebKit you are asked the same questions, and the run ends at each. A flow holds no permission and cannot choose the engine. A step saved with <code>--accept-dialog</code> answers OK in each run.</p>
 
 <h3>Files and limits</h3>
 <p>Each flow is a JSON file, <code>~/Library/Application Support/Nyx/web-flows/NAME.json</code>. The folder has mode 0700 and the file 0600. A file is checked in full before anything runs. One that is damaged, of a newer NyX, not yours, or that others can write is refused by name and left as it is.</p>

@@ -31,7 +31,7 @@ impl Page {
             {
                 self.ask_download(id, name, from, true, &mut out);
             }
-            let Some((ticket, name, act, patience, by, expects)) = self.queue.pop_front() else { break };
+            let Some((ticket, name, act, terms)) = self.queue.pop_front() else { break };
             // Set only for the reading that comes right after its step.
             let told = self.result.take();
             if let Some(asked) = &self.asked {
@@ -40,7 +40,7 @@ impl Page {
                 reply(&mut out, &[ticket], &told.map_or_else(|| format!("{text}\n{NOT_DONE}"), |told| with_page(&told, &text)));
             } else {
                 self.result = told;
-                self.start(ticket, name, act, (patience, by, expects), now, &mut out);
+                self.start(ticket, name, act, terms, now, &mut out);
             }
         }
         if self.job.is_none() && self.queue.is_empty() {
@@ -110,10 +110,8 @@ impl Page {
     }
 
     /// Starts a command of the agent `name`, which drives from now on.
-    /// It is waited for as long as the first of `most` and had better be
-    /// answered by the second, or once the page is like the third.
-    fn start(&mut self, ticket: u64, name: String, mut act: Act, most: (Duration, Instant, Option<Until>), now: Instant, out: &mut Vec<Effect>) {
-        let (patience, by, expects) = most;
+    fn start(&mut self, ticket: u64, name: String, mut act: Act, terms: Terms, now: Instant, out: &mut Vec<Effect>) {
+        let (patience, by, expects, dialogs) = terms;
         if self.driver == Driver::Person {
             self.records.clear();
             self.theirs = self.shown != Shown::Blank;
@@ -140,6 +138,7 @@ impl Page {
         job.line = Some(line);
         job.told = self.result.take();
         job.expects = expects;
+        job.dialogs = dialogs;
         job.rest.loaded = self.state.loading;
         self.job = Some(job);
         // One that failed to open for it can be tried again, and says why.
@@ -187,6 +186,7 @@ impl Page {
                 let kept = job.expects.as_ref().and_then(|until| until.kept(Some(seconds)));
                 record.step.until = kept.or(record.step.until.take().map(|w| webflow::Wait { seconds: Some(seconds), ..w }));
                 record.step.page = (record.step.does != Does::Open).then_some(page);
+                record.step.dialogs.clone_from(&job.dialogs);
                 if let Some(flow) = &job.flow {
                     (record.step.value, record.step.files) = (flow.step.value.clone(), flow.step.files.clone());
                 }

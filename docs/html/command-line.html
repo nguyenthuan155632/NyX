@@ -194,6 +194,7 @@ nyx setup --remove           # undo everything</code></pre>
 <tr><td><code>--read</code></td><td>commands that act or load</td><td>Prints the page's text after it.</td></tr>
 <tr><td><code>--find TEXT</code>, <code>--changes[=N]</code>, <code>--main</code></td><td>the same</td><td>Prints only that part of it. N is the number of the text the program still has.</td></tr>
 <tr><td><code>--until-text TEXT</code>, <code>--until-gone TEXT</code></td><td>the same</td><td>Answers as soon as the text is there, or gone.</td></tr>
+<tr><td><code>--accept-dialog [TEXT]</code>, <code>--dialog-answer TEXT</code></td><td><code>click</code>, <code>press</code>, <code>type</code></td><td>In a Chrome page: answers OK to what the page asks because of this step, if TEXT is in it; enters TEXT in a prompt. Without them the answer is Cancel.</td></tr>
 </table>
 <p>Exit status: 0 for every reply, also for one that starts with <code>error</code>; read its first word. 1 when the app cannot be reached, or outside a NyX pane (<code>run it in a NyX pane</code>). 2 for a <code>--timeout</code> that is not a whole number, and for words that are not UTF-8.</p>
 <h3>How a reply is waited for</h3>

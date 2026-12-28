@@ -167,6 +167,8 @@ nyx web click e8 --file logo.png     # click, and give the page this file when i
 nyx web click e3 --double            # double-click
 nyx web click e3 --right             # right-click, for the page's own menu
 nyx web click e6 --with shift        # click with a key held
+nyx web click e5 --accept-dialog "Sure?"    # in Chrome: answer OK if the page asks this
+nyx web click e5 --dialog-answer "Anna"     # in Chrome: enter this when the page asks for a text
 nyx web hover e14                    # move the mouse there, and leave it
 nyx web drag e5 --to e9              # drag one thing onto another
 nyx web drag e7 --by 40,0            # drag it 40 px to the right
@@ -583,7 +585,7 @@ step 5  click button “Pay”, row “8842” (Order): ok
 | --- | --- |
 | `flow save NAME` | Keeps the steps since the last `open`. `--last N`: the last N. `--done-text TEXT`: this text, up to 500 characters in one line, is there once all worked; it has to be there now. `--replace`: in place of the flow of that name. |
 | `flow run NAME KEY=VALUE…` | Runs it. `-` reads `KEY=VALUE` lines from standard input. `--from STEP` begins there. `--wait PROMPT` waits for your answer first. `--read`, `--main` or `--find TEXT` gives the page at the end. `--timeout` is for all of it together. |
-| `flow list` | The flows, with their parameters. |
+| `flow list` | The flows, with their parameters. The line of a flow that has such a step ends with `, with --accept-dialog`. |
 | `flow show NAME` | Its steps, and the command that runs it. |
 | `flow delete NAME` | Removes it. |
 
@@ -646,7 +648,9 @@ before the step.
 
 **Rules.** Each step is held to what the same command alone is. In a WebKit page
 you are asked the same questions, and the run ends at each; in Chrome it runs
-through. A flow holds no permission and cannot choose the engine.
+through. A flow holds no permission and cannot choose the engine. A step that was
+saved with [`--accept-dialog`](#answering-a-question-of-a-chrome-page) answers OK in
+each run, and `flow list` says so.
 
 **When it stops**, nothing goes on by itself. The first word is the result of the
 last step, then come a line for each step, the elements that are nearest to the one
@@ -848,7 +852,9 @@ ok  saved /Users/me/Downloads/report.pdf
 A message or a question a page puts up (an alert) is for you to answer. Until
 then the page answers nothing: `read`, `click`, `type`, `press` and `shot` end
 with `error` and say so with the message's text, and so does `status`. Going to
-another address closes it.
+another address closes it. That is so in a WebKit page. In a Chrome page NyX
+answers at once, with Cancel unless
+[the step says otherwise](#answering-a-question-of-a-chrome-page).
 
 A click on a button that asks for a file ends with `error`, unless the files
 come with it. `--file PATH`, once for each file, goes with `click REF` and
@@ -899,6 +905,39 @@ is 1 when NyX cannot be reached or the command cannot be sent (more than
 is not UTF-8 text, with the reason on standard error. `nyx web` works only
 in a shell NyX started, and never starts NyX. `nyx web help` lists the
 commands.
+
+### Answering a question of a Chrome page
+
+`click`, `press` and `type` take these, also as a step of a `batch` or a flow:
+
+| Option | What it does |
+| --- | --- |
+| `--accept-dialog` | Every alert, confirm and prompt that this step opens is answered OK. A prompt keeps its default text. |
+| `--accept-dialog "TEXT"` | OK only if the message has TEXT in it. Any other is cancelled, and the reply is an `error` that quotes it. |
+| `--dialog-answer "TEXT"` | Enters TEXT in a prompt and answers OK. Alone it is for prompts only: a confirm still needs `--accept-dialog`. |
+
+```
+$ nyx web click e5
+ok  “Orders”, clicked e5 “Delete”
+note  the page asked “Sure?”; cancelled
+$ nyx web click e5 --accept-dialog "Sure?"
+ok  “Orders”, clicked e5 “Delete”
+note  the page asked “Sure?”; answered OK
+$ nyx web click e5 --accept-dialog "Other"
+error  the page asked “Sure?”, which does not have “Other” in it; cancelled
+```
+
+- They go after the element, and after the text of `type`. `--accept-dialog=TEXT`
+  works too, and is needed for a TEXT that looks like an element (`e5`) or an
+  option (`--x`).
+- They hold for that one step. The next one is answered Cancel again.
+- The reply always says what became of a message. For an alert it is
+  `note  the page said “…”`. `ok` with `cancelled` means that the click was made and
+  the page was told no.
+- The question whether to leave a page (`beforeunload`) is not covered: an agent's
+  page is left without it.
+- In a WebKit page you answer, so there the reply is
+  `error  --accept-dialog works in a Chrome page only: in WebKit the person answers what the page asks`.
 
 ### Hovering, dragging and other clicks
 

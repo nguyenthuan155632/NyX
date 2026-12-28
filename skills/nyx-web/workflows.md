@@ -33,6 +33,8 @@ STEPS
   by itself. Go by the `note`: a step that met an older prompt was not done and is
   in it again.
 - `--timeout` after `batch` is for all steps together.
+- `--accept-dialog` goes in the step it is for, and holds for that one:
+  `'click e5 --accept-dialog "Sure?"'`. See [chrome.md](chrome.md).
 
 ## Workflows: what worked once, in one call
 
@@ -54,6 +56,8 @@ VALUES
   already, so it was not pressed`: a box that was ticked stays ticked.
 - In Chrome it runs through without a question. Before a flow that buys, sends or
   deletes, ask the person as you would before the step itself.
+- A step saved with `--accept-dialog` answers OK in each run. `flow list` says so:
+  look at `flow show NAME`, and run it only if the person told you to do that action.
 
 Save one after a task with several steps that will come again: a login, a search, a
 report. Do the task, check that it worked, then

@@ -219,24 +219,6 @@ impl Page {
         self.news.push_back(text);
     }
 
-    /// What a page says or asks in a dialog of `kind` while an agent drives
-    /// one where nobody is asked: it is answered with Cancel at once, and the
-    /// agent hears what it said. False when the person is to answer.
-    pub fn dismisses(&mut self, kind: Dialog, says: &str) -> bool {
-        if !self.free() || !matches!(self.driver, Driver::Agent(_)) || kind == Dialog::Leave {
-            return false;
-        }
-        let says: String = tidy(says).chars().take(MOST_DIALOG).collect();
-        self.write(Verb::Ask, quoted(&says), if kind == Dialog::Alert { "closed" } else { "answered Cancel" });
-        if !self.theirs {
-            self.news(match kind {
-                Dialog::Alert => format!("the page said {}", quoted(&says)),
-                _ => format!("the page asked {}, and was answered Cancel", quoted(&says)),
-            });
-        }
-        true
-    }
-
     /// The same for a file that no agent led to. `free`: it needs no click
     /// when it is the page's first.
     fn sends(&mut self, id: u64, name: &str, from: &str, clicked: bool, free: bool, now: Instant) -> Option<Vec<Effect>> {

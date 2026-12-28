@@ -138,7 +138,7 @@ impl Act {
             }
             Command::Scroll(way, screens, id) => Act::Scroll { way, screens, id },
             Command::Show(show) => Act::Show(show),
-            Command::AndRead(command) | Command::AndShow(command, _) | Command::AndUntil(command, _) | Command::In(command, _) => return Act::of(*command),
+            Command::AndRead(command) | Command::AndShow(command, _) | Command::AndUntil(command, _) | Command::AndSays(command, _) | Command::In(command, _) => return Act::of(*command),
             Command::AndFiles(command, files) => return Act::of(*command).map(|act| act.with(files)),
             Command::Part(n) => Act::Part(n),
             Command::Until(until) => Act::Until(until),

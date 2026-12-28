@@ -242,11 +242,14 @@ mod tests {
             ("", "no command given"),
             ("open file:///etc/hosts", "only http and https"),
             ("click e1 --file /no/such/file", "there is no such file"),
+            ("press Return --accept-dialog e5", "comes after the element"),
+            ("back --accept-dialog", "go with click, press and type only"),
         ] {
             let e = step(line).unwrap_err();
             assert!(e.contains(why), "{e}");
         }
         assert!(step("open localhost:3000").is_ok());
+        assert_eq!(step("click e1 --accept-dialog 'Are you sure?'").unwrap().words, ["click", "e1", "--accept-dialog", "Are you sure?"]);
     }
 
     #[test]

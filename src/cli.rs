@@ -289,6 +289,13 @@ Usage:
   --until-text TEXT          with the same: answer as soon as TEXT is on the
                              page after the command did what it does
   --until-gone TEXT          the same once TEXT is not on it any more
+  --accept-dialog [TEXT]     with click, press and type, after the element, in
+                             a page of Chrome: answer OK to what the page asks
+                             in a confirm or prompt dialog because of this one
+                             step; with TEXT only when its message has TEXT in
+                             it. Without this all of them are cancelled
+  --dialog-answer TEXT       with the same: enter TEXT in a prompt dialog and
+                             answer OK. A confirm still needs --accept-dialog
 
 A command that loads or changes the page answers once what it started is done,
 not once the whole page is silent. When that takes too long, a line starting
@@ -1649,6 +1656,10 @@ mod tests {
             assert_eq!(parse(&args(&["web", "type", "e4", text]), SHELL), web(&["type", "e4", text], None));
             assert_eq!(parse(&args(&["web", "type", "e4", text, "--timeout", "9"]), SHELL), web(&["type", "e4", text], Some(9)));
         }
+        // The text of this one may be left out, that of the other not.
+        assert_eq!(parse(&args(&["web", "click", "e4", "--accept-dialog", "--timeout", "9"]), SHELL), web(&["click", "e4", "--accept-dialog"], Some(9)));
+        assert_eq!(parse(&args(&["web", "click", "e4", "--accept-dialog", "Sure?", "--timeout=9"]), SHELL), web(&["click", "e4", "--accept-dialog", "Sure?"], Some(9)));
+        assert_eq!(parse(&args(&["web", "click", "e4", "--dialog-answer", "--timeout"]), SHELL), web(&["click", "e4", "--dialog-answer", "--timeout"], None));
         assert_eq!(parse(&args(&["web", "type", "--timeout", "9", "e4", "x"]), SHELL), web(&["type", "e4", "x"], Some(9)));
         assert_eq!(parse(&args(&["web", "type", "--read", "e4", "--timeout"]), SHELL), web(&["type", "--read", "e4", "--timeout"], None));
         for bad in [

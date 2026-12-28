@@ -60,7 +60,7 @@ fn steps(n: usize) -> String {
 fn list(store: &Store) -> String {
     let names = store.names();
     let one = |name: &String| match store.load(name) {
-        Ok(flow) => format!("\n{name}  {}, {}", steps(flow.steps.len()), flow.params()),
+        Ok(flow) => format!("\n{name}  {}, {}{}", steps(flow.steps.len()), flow.params(), flow.says()),
         Err(why) => format!("\n{name}  error: {why}"),
     };
     format!("ok  {} {}{}", names.len(), if names.len() == 1 { "flow" } else { "flows" }, names.iter().map(one).collect::<String>())
@@ -133,7 +133,7 @@ fn save(args: &[String], store: &Store, send: &mut Send) -> Result<Result<String
     }
     Ok(store.save(&name, &flow, replace).map(|_| {
         let notes: String = notes.iter().map(|n| format!("\nnote  {n}")).collect();
-        format!("ok  saved {name}, {}, {}\nrun  {}{kept}{notes}", steps(flow.steps.len()), flow.params(), command(&name, &flow, 1, ""))
+        format!("ok  saved {name}, {}, {}{}\nrun  {}{kept}{notes}", steps(flow.steps.len()), flow.params(), flow.says(), command(&name, &flow, 1, ""))
     }))
 }
 
@@ -597,6 +597,29 @@ mod tests {
         // The last step was asked about: only the end is left.
         let (said, sent) = against(&["run", "login", "--wait", "p2", "--from", "5"], "", None, &["ok", "ok  “Home”"]);
         assert!(said == "ok  the end of login is as it was saved" && sent.len() == 2, "{said}");
+    }
+
+    #[test]
+    fn the_list_tells_which_flows_say_ok_to_the_page() {
+        let mut flow = login();
+        flow.steps[3].dialogs = Some(browsing::Dialogs { accept: true, ..browsing::Dialogs::default() });
+        let draft = serde_json::to_string(&Draft { flow: flow.clone(), notes: Vec::new() }).unwrap();
+        let (said, _) = against(&["save", "again"], "", None, &[&format!("ok\n{draft}")]);
+        assert!(said.starts_with("ok  saved again, 4 steps, next, token (secret), email, password (secret), with --accept-dialog\nrun  "), "{said}");
+        let dir = std::env::temp_dir().join(format!("nyx-flowlist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        Store::new(&dir).save("login", &login(), false).unwrap();
+        Store::new(&dir).save("pay", &flow, false).unwrap();
+        let said = list(&Store::new(&dir));
+        std::fs::remove_dir_all(dir).unwrap();
+        let params = "4 steps, next, token (secret), email, password (secret)";
+        assert_eq!(said, format!("ok  2 flows\nlogin  {params}\npay  {params}, with --accept-dialog"));
+    }
+
+    #[test]
+    fn a_step_that_webkit_does_not_do_was_not_begun() {
+        let (said, _) = against(&ALL, "", None, &["ok", "ok", "ok", "error  --accept-dialog works in a Chrome page only: in WebKit the person answers what the page asks"]);
+        assert!(said.contains("note  step 4 was not begun; once the page is as it should be: nyx web flow run login --from 4"), "{said}");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::browsing;
+use crate::browsing::{self, Dialogs};
 use crate::pagescript::mouse::How;
 use crate::pagescript::{Key, Way};
 use crate::webfit::Element;
@@ -121,6 +121,9 @@ pub struct Step {
     /// It sends a form: to this site, empty for what is none of the web.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub submits: Option<String>,
+    /// For `click`, `press` and `type`: what is said to what the page asks then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dialogs: Option<Dialogs>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<Wait>,
     /// The page that was there after it.
@@ -343,7 +346,7 @@ impl std::fmt::Debug for Recorded {
 
 impl Step {
     pub fn new(does: Does) -> Step {
-        Step { does, url: None, page: None, element: None, how: How::default(), to: None, by: None, value: None, files: Vec::new(), key: None, way: None, on: None, submits: None, until: None, leads: None }
+        Step { does, url: None, page: None, element: None, how: How::default(), to: None, by: None, value: None, files: Vec::new(), key: None, way: None, on: None, submits: None, dialogs: None, until: None, leads: None }
     }
 
     /// Every text of it that may name parameters.
@@ -360,6 +363,7 @@ impl Step {
         if let Some(until) = &mut self.until {
             all.extend([&mut until.text, &mut until.gone].into_iter().flatten());
         }
+        all.extend(self.dialogs.iter_mut().flat_map(Dialogs::texts));
         all
     }
 
@@ -388,6 +392,10 @@ impl Step {
             *text = composed(&filled(text, value)).split_whitespace().collect::<Vec<_>>().join(" ");
         }
         step.url = step.url.map(|url| address(&url, value));
+        // Entered as it is, spaces and all.
+        if let (Some(dialogs), Some(own)) = (&mut step.dialogs, &self.dialogs) {
+            dialogs.answer = own.answer.as_ref().map(|text| filled(text, value));
+        }
         step
     }
 
@@ -458,6 +466,12 @@ impl Step {
         }
         if self.on.is_some() && (self.element.is_none() || !matches!(self.does, Does::Click | Does::Press)) {
             return Err("it turns on what it does not name".into());
+        }
+        if let Some(dialogs) = &self.dialogs {
+            dialogs.check()?;
+            if !matches!(self.does, Does::Click | Does::Press | Does::Type) {
+                return Err("it says something to a dialog that it cannot open".into());
+            }
         }
         let on_element = matches!(self.does, Does::Click | Does::Hover | Does::Drag | Does::Type);
         let element = match (&self.element, self.does) {
@@ -627,6 +641,15 @@ impl Flow {
         if self.params.is_empty() { "no parameters".into() } else { self.params.iter().map(one).collect::<Vec<_>>().join(", ") }
     }
 
+    /// What of it says something to what the page asks, for a person:
+    /// `, with --accept-dialog`.
+    pub fn says(&self) -> String {
+        let all = self.steps.iter().filter_map(|s| s.dialogs.as_ref());
+        let both = all.fold(Dialogs::default(), |all, one| Dialogs { accept: all.accept || one.accept, only: None, answer: all.answer.or(one.answer.clone()) });
+        let names = both.names();
+        if names.is_empty() { names } else { format!(", with {names}") }
+    }
+
     /// The text that is to be there at its end.
     pub fn done_text(&self, value: &impl Fn(&str) -> Option<String>) -> Option<String> {
         self.done.text.as_ref().map(|text| composed(&filled(text, value)))
@@ -644,7 +667,8 @@ impl Flow {
                 _ => step.label(),
             };
             let files: String = step.files.iter().map(|f| format!(", gives {{{f}}}")).collect();
-            out.push_str(&format!("step {}  {label}{files}{form}{on}\n", n + 1));
+            let says = step.dialogs.as_ref().map(|d| format!(", {}", d.words())).unwrap_or_default();
+            out.push_str(&format!("step {}  {label}{files}{says}{form}{on}\n", n + 1));
         }
         let done = match &self.done {
             Done { text: Some(text), .. } => format!("“{text}” is on the page"),
@@ -669,13 +693,14 @@ impl Unsaid {
             let Some(at) = typed.at else { return HashSet::new() };
             let mut texts: Vec<String> = Vec::new();
             for record in records.iter().take(at) {
-                let mut step = record.step.clone();
+                // What was said to a dialog is the agent's, not the page's.
+                let mut step = Step { dialogs: None, ..record.step.clone() };
                 texts.extend(step.texts().into_iter().map(|t| t.clone()));
                 texts.extend([step.url, step.page, step.leads].into_iter().flatten());
             }
             // Its own field was there before it as well, but not what followed.
             if let Some(own) = records.get(at).filter(|r| r.typed.as_ref() == Some(&typed.value)) {
-                let mut step = Step { until: None, ..own.step.clone() };
+                let mut step = Step { until: None, dialogs: None, ..own.step.clone() };
                 texts.extend(step.texts().into_iter().map(|t| t.clone()));
                 texts.extend(step.page);
             }
@@ -757,6 +782,9 @@ pub fn draft(records: &[Recorded], typed: &[Typed], last: Option<usize>, done: O
         }
         if record.cut {
             notes.push(format!("what step {n} waited for did not come then, so it waits for nothing"));
+        }
+        if let Some(text) = record.step.dialogs.as_ref().and_then(|d| d.answer.as_ref()) {
+            notes.push(format!("step {n} enters “{text}” when the page asks for a text; that is kept in the flow as it is"));
         }
         if record.step.element.iter().chain(&record.step.to).any(Element::alike) {
             notes.push(format!("nothing tells the element of step {n} from its equals, so a run stops there"));
@@ -1095,6 +1123,40 @@ pub mod tests {
         let dir = std::env::temp_dir().join(format!("nyx-webflow-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn what_a_step_says_to_a_dialog_is_kept_and_checked() {
+        let mut delete = done(Does::Click, Some(element("Delete")), None);
+        delete.step.dialogs = Some(Dialogs { accept: true, only: Some("Delete Anna Smith?".into()), answer: None });
+        let mut name = done(Does::Press, None, None);
+        (name.step.key, name.step.dialogs) = (Some("Return".into()), Some(Dialogs { answer: Some("a  b".into()), ..Dialogs::default() }));
+        let typed = done(Does::Type, Some(field("Name", false)), Some("Anna Smith"));
+        let flow = drafted(&[open("https://a.test/"), typed, delete.clone(), name], None, None).unwrap().flow;
+        // What was typed is a parameter in it, as in every text.
+        assert_eq!(flow.steps[2].dialogs.as_ref().unwrap().only.as_deref(), Some("Delete {name}?"));
+        let run = |step: &Step| step.resolved(&|key| (key == "name").then(|| "Bo".into())).dialogs.unwrap();
+        assert_eq!((run(&flow.steps[2]).only.as_deref(), run(&flow.steps[3]).answer.as_deref()), (Some("Delete Bo?"), Some("a  b")));
+        assert_eq!(flow.says(), ", with --accept-dialog and --dialog-answer");
+        assert!(flow.show().contains(", --accept-dialog “Delete {name}?”, on a.test") && flow.show().contains(", --dialog-answer “a b”"), "{}", flow.show());
+        let json = serde_json::to_string(&flow).unwrap();
+        assert!(json.contains(r#""dialogs":{"accept":true,"only":"Delete {name}?"}"#), "{json}");
+        assert_eq!(serde_json::from_str::<Flow>(&json).unwrap(), flow);
+        // A secret does not get into it that way.
+        let secret = done(Does::Type, Some(field("Password", true)), Some("Anna Smith"));
+        assert!(drafted(&[open("https://a.test/"), secret, delete], None, None).is_err());
+        let bad: [(Does, Dialogs); 5] = [
+            (Does::Click, Dialogs::default()),
+            (Does::Click, Dialogs { only: Some("x".into()), ..Dialogs::default() }),
+            (Does::Click, Dialogs { only: Some("x".into()), answer: Some("x".into()), ..Dialogs::default() }),
+            (Does::Click, Dialogs { accept: true, only: Some(" ".into()), answer: None }),
+            (Does::Hover, Dialogs { accept: true, ..Dialogs::default() }),
+        ];
+        for (does, dialogs) in bad {
+            let mut step = flow.steps[2].clone();
+            (step.does, step.dialogs) = (does, Some(dialogs));
+            assert!(step.check(Some(&flow.params)).is_err(), "{step:?}");
+        }
     }
 
     #[test]
