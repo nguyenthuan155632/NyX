@@ -18,9 +18,10 @@ class NamedThemesTest {
         return (light + 0.05f) / (dark + 0.05f)
     }
 
-    private fun check(least: Float, pairs: (NyxPalette) -> Map<String, Pair<Color, Color>>) {
+    private fun check(least: Float, except: Set<String> = emptySet(), pairs: (NyxPalette) -> Map<String, Pair<Color, Color>>) {
         val poor = themes.flatMap { (choice, palette) ->
-            pairs(palette).mapValues { contrast(it.value.first, it.value.second) }.filterValues { it < least }.map { "$choice, ${it.key}: ${it.value}" }
+            pairs(palette).mapValues { contrast(it.value.first, it.value.second) }.filterValues { it < least }.filterKeys { "$choice, $it" !in except }
+                .map { "$choice, ${it.key}: ${it.value}" }
         }
         assertEquals(emptyList<String>(), poor)
     }
@@ -32,8 +33,21 @@ class NamedThemesTest {
     }
 
     @Test
-    fun `there are four`() = assertEquals(
-        listOf(ThemeChoice.LastWash to true, ThemeChoice.Radar to true, ThemeChoice.Aisle to false, ThemeChoice.Clothesline to false),
+    fun `there are twelve`() = assertEquals(
+        listOf(
+            ThemeChoice.LastWash to true,
+            ThemeChoice.Radar to true,
+            ThemeChoice.Aisle to false,
+            ThemeChoice.Clothesline to false,
+            ThemeChoice.Foil to true,
+            ThemeChoice.Mac to true,
+            ThemeChoice.TwoInks to false,
+            ThemeChoice.Teams to true,
+            ThemeChoice.LowWater to true,
+            ThemeChoice.Candle to true,
+            ThemeChoice.Thaw to true,
+            ThemeChoice.Shift to true,
+        ),
         themes.map { (choice, palette) -> choice to palette.colors.isDark },
     )
 
@@ -75,6 +89,14 @@ class NamedThemesTest {
     @Test
     fun `the colours of a terminal can be read in it`() = check(4.5f) { palette ->
         with(palette.terminal) { ansi.withIndex().drop(1).associate { (index, color) -> "colour $index" to (color to background) } }
+    }
+
+    /** The links, and the cards of the pane and the choice in use, which the rules above do not name. */
+    @Test
+    fun `text can be read where the soft accent stands`() = check(4.5f) {
+        with(it.colors) {
+            mapOf("onTint on background" to (onTint to background), "onTint on card" to (onTint to card), "ink on tint" to (ink to tint))
+        }
     }
 
     @Test

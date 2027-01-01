@@ -9,5 +9,13 @@
     <color name="start_radar">#0B100E</color>
     <color name="start_aisle">#D9D8D3</color>
     <color name="start_clothesline">#DCE3D6</color>
+    <color name="start_foil">#140A10</color>
+    <color name="start_mac">#0A0E1C</color>
+    <color name="start_two_inks">#F4F7FA</color>
+    <color name="start_teams">#1F2623</color>
+    <color name="start_low_water">#17191B</color>
+    <color name="start_candle">#070503</color>
+    <color name="start_thaw">#0F141A</color>
+    <color name="start_shift">#2A1A30</color>
     <color name="launcher_background">#08080D</color>
 </resources>

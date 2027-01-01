@@ -4,6 +4,8 @@ import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasText
@@ -14,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.core.app.ApplicationProvider
 import dev.nyx.android.MainActivity
 import dev.nyx.android.NyxApplication
@@ -102,6 +105,19 @@ class SettingsFlowTest {
         tap("Clothesline")
         compose.onNode(hasText("Clothesline") and isSelected()).assertExists()
         assertEquals(ThemeChoice.Clothesline, stored.theme)
+    }
+
+    @Test
+    fun `the last of the themes is reached by scrolling`() {
+        openSettings()
+        tap("Theme")
+        compose.onNodeWithText("Shift").assertIsNotDisplayed()
+        compose.onNodeWithText("Clothesline").performTouchInput { swipe(center, center - Offset(0f, 1_000f)) }
+        settle()
+        compose.onNodeWithText("Shift").assertIsDisplayed()
+        tap("Shift")
+        compose.onNode(hasText("Shift") and isSelected()).assertIsDisplayed()
+        assertEquals(ThemeChoice.Shift, stored.theme)
     }
 
     @Test

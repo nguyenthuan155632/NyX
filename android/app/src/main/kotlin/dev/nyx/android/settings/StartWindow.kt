@@ -15,6 +15,14 @@ internal val ThemeChoice.startStyle: Int
         ThemeChoice.Radar -> R.style.Theme_Nyx_Start_Radar
         ThemeChoice.Aisle -> R.style.Theme_Nyx_Start_Aisle
         ThemeChoice.Clothesline -> R.style.Theme_Nyx_Start_Clothesline
+        ThemeChoice.Foil -> R.style.Theme_Nyx_Start_Foil
+        ThemeChoice.Mac -> R.style.Theme_Nyx_Start_Mac
+        ThemeChoice.TwoInks -> R.style.Theme_Nyx_Start_TwoInks
+        ThemeChoice.Teams -> R.style.Theme_Nyx_Start_Teams
+        ThemeChoice.LowWater -> R.style.Theme_Nyx_Start_LowWater
+        ThemeChoice.Candle -> R.style.Theme_Nyx_Start_Candle
+        ThemeChoice.Thaw -> R.style.Theme_Nyx_Start_Thaw
+        ThemeChoice.Shift -> R.style.Theme_Nyx_Start_Shift
     }
 
 /** From the next start on. The system keeps it. Before Android 12 there is no way to tell it. */

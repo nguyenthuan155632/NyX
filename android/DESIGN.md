@@ -43,7 +43,7 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 
 ### Themes with a name
 
-Beside light and dark, which **Same as phone** goes between, there are four themes that stay as they are whatever the phone
+Beside light and dark, which **Same as phone** goes between, there are twelve themes that stay as they are whatever the phone
 is set to. Each is a `NyxPalette` in a file of its own in `design/themes/`, and an entry of `ThemeChoice`.
 
 | Theme | | What is its own |
@@ -52,6 +52,14 @@ is set to. Each is a `NyxPalette` in a file of its own in `design/themes/`, and 
 | Radar | dark | Near black, with signal colours and a pink accent. |
 | Aisle | light | Grey, with the states on plates in full colour. |
 | Clothesline | light | Pale green and ink blue, with a red accent. |
+| Foil | dark | Hibiscus, with a lavender accent and the states in the colours of a hologram. |
+| Mac | dark | The colours of NyX on the Mac, with its mint. |
+| Two Inks | light | Paper and black, with black lines, and a fluorescent red only for what waits and for a problem. |
+| Teams | dark | A blackboard with warm chalks. No state is blue or green. |
+| Low Water | dark | Greys, with one warm colour for what waits and a paler one for a problem. |
+| Candle | dark | Amber on black. The states differ in how bright they are, and a problem is nearly white. |
+| Thaw | dark | Colour is temperature: hot waits, warm works, lukewarm runs, and frozen is finished. |
+| Shift | dark | Violet dusk, with an orange accent. |
 
 - Only colours differ. Nothing may ask for the name of a theme, and what asks whether it is dark asks `Nyx.colors.isDark`.
 - A terminal that is set to dark or light has the colours of the theme when that is of the same kind, and the standard ones
@@ -60,7 +68,12 @@ is set to. Each is a `NyxPalette` in a file of its own in `design/themes/`, and 
 - The window that Android shows while the app starts takes its background from `start_…` in `res/values/colors.xml`, the same
   as `background`. `StartWindow.kt` tells the system which; before Android 12 it can only follow the phone.
 - `NamedThemesTest` holds the contrast of each: 7 to 1 for `ink`, 4.5 to 1 for the rest. `accent` is for text on a `card` and
-  not on the `background`, where `onTint` is used; in the two light ones it would be just below 4.5 to 1 there.
+  not on the `background`, where `onTint` is used; in the three light ones it would be just below 4.5 to 1 there.
+- In Two Inks, Teams, Low Water and Candle some states have the same colour, or nearly so. There the icon and the word tell them
+  apart, as they have to in any theme.
+- `onTint` is also for links and quiet buttons on a `card` or the `background`, and `ink` stands on `tint` in the card of the
+  pane in use. So `tint` is never the dark one of the two in a light theme.
+- The terminal of Mac has the sixteen colours that `src/config.rs` starts with. Its grey (8) is below 4.5 to 1, there as here.
 - To add one: its file, an entry of `ThemeChoice`, its name in `strings.xml`, and a colour and a style for the start.
 
 ## Components

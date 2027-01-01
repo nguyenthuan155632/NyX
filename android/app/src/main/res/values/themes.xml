@@ -26,4 +26,29 @@
         <item name="android:windowBackground">@color/start_clothesline</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+    <style name="Theme.Nyx.Start.Foil" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_foil</item>
+    </style>
+    <style name="Theme.Nyx.Start.Mac" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_mac</item>
+    </style>
+    <style name="Theme.Nyx.Start.TwoInks" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/start_two_inks</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Theme.Nyx.Start.Teams" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_teams</item>
+    </style>
+    <style name="Theme.Nyx.Start.LowWater" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_low_water</item>
+    </style>
+    <style name="Theme.Nyx.Start.Candle" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_candle</item>
+    </style>
+    <style name="Theme.Nyx.Start.Thaw" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_thaw</item>
+    </style>
+    <style name="Theme.Nyx.Start.Shift" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_shift</item>
+    </style>
 </resources>

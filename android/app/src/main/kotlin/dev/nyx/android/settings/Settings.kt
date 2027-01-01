@@ -5,9 +5,17 @@ import dev.nyx.android.R
 import dev.nyx.android.design.NyxPalette
 import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.design.themes.AislePalette
+import dev.nyx.android.design.themes.CandlePalette
 import dev.nyx.android.design.themes.ClotheslinePalette
+import dev.nyx.android.design.themes.FoilPalette
 import dev.nyx.android.design.themes.LastWashPalette
+import dev.nyx.android.design.themes.LowWaterPalette
+import dev.nyx.android.design.themes.MacPalette
 import dev.nyx.android.design.themes.RadarPalette
+import dev.nyx.android.design.themes.ShiftPalette
+import dev.nyx.android.design.themes.TeamsPalette
+import dev.nyx.android.design.themes.ThawPalette
+import dev.nyx.android.design.themes.TwoInksPalette
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -60,6 +68,14 @@ enum class ThemeChoice(@StringRes val label: Int, val named: NyxPalette? = null)
     Radar(R.string.settings_theme_radar, RadarPalette),
     Aisle(R.string.settings_theme_aisle, AislePalette),
     Clothesline(R.string.settings_theme_clothesline, ClotheslinePalette),
+    Foil(R.string.settings_theme_foil, FoilPalette),
+    Mac(R.string.settings_theme_mac, MacPalette),
+    TwoInks(R.string.settings_theme_two_inks, TwoInksPalette),
+    Teams(R.string.settings_theme_teams, TeamsPalette),
+    LowWater(R.string.settings_theme_low_water, LowWaterPalette),
+    Candle(R.string.settings_theme_candle, CandlePalette),
+    Thaw(R.string.settings_theme_thaw, ThawPalette),
+    Shift(R.string.settings_theme_shift, ShiftPalette),
     ;
 
     /** The colours to draw with, on a phone that is set to dark or not. */

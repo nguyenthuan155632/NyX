@@ -211,6 +211,14 @@
     <string name="settings_theme_radar">Radar</string>
     <string name="settings_theme_aisle">Aisle</string>
     <string name="settings_theme_clothesline">Clothesline</string>
+    <string name="settings_theme_foil">Foil</string>
+    <string name="settings_theme_mac">Mac</string>
+    <string name="settings_theme_two_inks">Two Inks</string>
+    <string name="settings_theme_teams">Teams</string>
+    <string name="settings_theme_low_water">Low Water</string>
+    <string name="settings_theme_candle">Candle</string>
+    <string name="settings_theme_thaw">Thaw</string>
+    <string name="settings_theme_shift">Shift</string>
     <string name="settings_follow_theme">Follow theme</string>
     <string name="settings_terminal_text">Terminal text</string>
     <string name="settings_key_row">Key row</string>
