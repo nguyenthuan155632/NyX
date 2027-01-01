@@ -25,6 +25,7 @@ mod changes;
 mod commands;
 mod gallery;
 mod helper;
+mod projects;
 mod sessions;
 mod shell;
 mod sights;
@@ -43,7 +44,7 @@ use serde_json::Value;
 use nyx_remote::{
     AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, Closing, CommitAnswer, FileDiff, FindingLines,
     FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, NewSession, Note, Notice, Options, Pane, Picture, Repo, Review, Server, SessionOptions, Shot, State, StepDetail, Tab, TabCloseAnswer, TermColor, TermGone,
-    TermHistory, TermInput, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
+    TermHistory, TermInput, TermScreen, TermStatus, Upload, Window, Workspace, Workspaces, feature, pairing_link,
 };
 
 use album::Album;
@@ -85,6 +86,7 @@ struct FakeMac {
     shells: Mutex<BTreeMap<u64, Shell>>,
     talk: Mutex<Talk>,
     started: sessions::Started,
+    projects: projects::Projects,
     /// To the agent.
     said: Mutex<Sender<Said>>,
     changes: Mutex<Changes>,
@@ -215,7 +217,22 @@ impl Host for FakeMac {
 
     fn session_options(&self) -> Result<SessionOptions, String> {
         println!("request: what a session can be made of");
-        Ok(sessions::options())
+        Ok(sessions::options(&self.projects))
+    }
+
+    fn workspaces(&self) -> Result<Workspaces, String> {
+        println!("request: the folders with projects");
+        Ok(self.projects.all())
+    }
+
+    fn workspace_add(&self, path: &str) -> Result<Workspaces, String> {
+        println!("request: add the projects in {path:?}");
+        self.projects.add(path)
+    }
+
+    fn workspace_remove(&self, workspace: &str) -> Result<Workspaces, String> {
+        println!("request: take out the projects of {workspace}");
+        self.projects.remove(workspace)
     }
 
     fn new_session(&self, new: &NewSession) -> Result<u64, String> {
@@ -546,13 +563,14 @@ fn main() -> io::Result<()> {
     let host = Arc::new(FakeMac {
         features: match () {
             () if has("--bare") => &[],
-            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
-            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
+            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
+            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
         },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),
         talk: Mutex::new(Talk::new()),
         started: sessions::Started::default(),
+        projects: projects::Projects::default(),
         said: Mutex::new(said),
         changes: Mutex::new(Changes::new()),
         reviews: Arc::new(Mutex::new(Reviews::new())),

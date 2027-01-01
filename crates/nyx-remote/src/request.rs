@@ -37,6 +37,14 @@ pub enum Request {
     /// Open a tab with this in it. The reply has an
     /// [`AgentStarted`](crate::AgentStarted), once the tab is open.
     NewSession(NewSession),
+    /// The folders whose projects are among those options. This and the next two have
+    /// [`Workspaces`](crate::Workspaces) in the reply.
+    Workspaces,
+    /// Add one. The only request with a path that a person typed; what the host asks of
+    /// it is in `docs/remote.md`.
+    WorkspaceAdd { path: String },
+    /// Take out the one with this id, which a phone added.
+    WorkspaceRemove { workspace: String },
     /// Give the tab with this id a name; an empty one takes it away again.
     RenameTab { tab: u64, name: String },
     /// Close this tab with all its panes. Without `force`, not when something runs in

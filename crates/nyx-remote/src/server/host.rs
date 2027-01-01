@@ -5,6 +5,7 @@ use super::findings::{FindingMark, NO_FINDINGS};
 use super::git::NO_GIT;
 use super::look::NO_LOOK;
 use super::tabs::{NO_SESSIONS, NO_TAB_MENU};
+use super::workspaces::NO_WORKSPACES;
 use super::terminal::{NO_PICTURES, TermGone, TermInput, UNSUPPORTED};
 use super::uploads::{NO_UPLOAD, Upload};
 use super::Notice;
@@ -21,6 +22,7 @@ use crate::picture::{self, Mime, Picture};
 use crate::closing::Closing;
 use crate::tabs::{NewSession, SessionOptions, TabCloseAnswer};
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
+use crate::workspaces::Workspaces;
 
 /// NyX, as the server needs it. Everything here is called on a thread of the
 /// server, never on the one that calls a method of [`Server`], so a host may
@@ -59,6 +61,27 @@ pub trait Host: Send + Sync + 'static {
     fn new_session(&self, new: &NewSession) -> Result<u64, String> {
         let _ = new;
         Err(NO_SESSIONS.into())
+    }
+
+    /// The folders whose projects are among those options. This and the next two are on a
+    /// thread of their own, as those are.
+    ///
+    /// A host that does them has [`feature::WORKSPACES`](crate::feature::WORKSPACES).
+    fn workspaces(&self) -> Result<Workspaces, String> {
+        Err(NO_WORKSPACES.into())
+    }
+
+    /// Add the one at `path`, which a person typed on a phone: nothing of it is checked
+    /// but its length. All of them then.
+    fn workspace_add(&self, path: &str) -> Result<Workspaces, String> {
+        let _ = path;
+        Err(NO_WORKSPACES.into())
+    }
+
+    /// Take out the one with this id, if a phone added it. Those that are left.
+    fn workspace_remove(&self, workspace: &str) -> Result<Workspaces, String> {
+        let _ = workspace;
+        Err(NO_WORKSPACES.into())
     }
     /// Call the tab with the id `tab` so, or as it calls itself when nothing is left of
     /// `name`, which is as the phone sent it.

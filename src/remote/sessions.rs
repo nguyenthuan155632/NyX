@@ -1,26 +1,31 @@
 //! A new session from a phone: what it can choose, and what its choice comes to. The tab
 //! is opened in `app::remote::sessions`.
 //!
-//! A phone names a folder by an id, which is looked for among those that are open right
-//! then: no text of a phone is ever a path.
+//! A phone names a folder by an id, which is looked for among those that are offered right
+//! then: those that are open, and those in the folders with projects (see `workspaces`). No
+//! text of a phone for a session is ever a path.
 
-use std::path::PathBuf;
-use std::time::Instant;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime};
 
 use nyx_agents::{Agent, offer, start};
-use nyx_remote::{NewSession, SessionFolder, SessionModel, SessionOptions, SessionProgram};
+use nyx_remote::{NewSession, SessionFolder, SessionOptions, SessionProgram, WorkspaceParent};
 
 use super::host::{Event, Link, OPENING};
+use super::models::{self, Models, Named, is_offered};
 use super::repos::id;
 use super::saying::clean;
 use super::starting::Start;
-use crate::agents::commands::Place;
+use super::workspaces::{self, Parent, looking::Looking};
+use crate::agents::commands::Place as At;
+use crate::config::OwnModels;
 use crate::instance;
 
 const SHELL: &str = "shell";
-const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
+pub const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
 
-const NO_FOLDER: &str = "this folder is not open on the Mac any more: choose another one";
+const NO_FOLDER: &str = "this folder is not offered any more: choose another one";
 const NO_PROGRAM: &str = "NyX does not start this program: choose one that it offers";
 const NO_MODEL: &str = "NyX does not offer this model for a new session";
 const NO_EFFORT: &str = "NyX does not offer this effort for a new session";
@@ -29,46 +34,8 @@ const PLAIN: &str = "a shell takes no model, no effort and no mode";
 const NO_PROMPT: &str = "a shell takes no prompt: it would run it";
 const NO_COMMAND: &str = "the agent would run what begins with ! in a shell: say it in words, or type it in the conversation";
 
-/// Most models of one agent that are remembered.
-const MODELS: usize = 20;
-
-/// The models that agents ran with since NyX started, the newest first. There is no list
-/// of those an agent has: what was not seen is not offered.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Models(Vec<(Agent, String)>);
-
-impl Models {
-    /// `agent` runs with the model `id`.
-    pub fn saw(&mut self, agent: Agent, id: &str) {
-        let is = |(of, known): &(Agent, String)| *of == agent && known == id;
-        // Said with everything that an agent does.
-        if self.0.iter().find(|(of, _)| *of == agent).is_some_and(is) {
-            return;
-        }
-        self.0.retain(|known| !is(known));
-        self.0.insert(0, (agent, id.into()));
-        let mut left = MODELS;
-        self.0.retain(|(of, _)| *of != agent || left.checked_sub(1).inspect(|less| left = *less).is_some());
-    }
-
-    /// Those of `read` that are not known come after those that are: nothing says when an
-    /// agent ran with them last.
-    pub fn add(&mut self, read: impl IntoIterator<Item = (Agent, String)>) {
-        for (agent, id) in read {
-            if self.of(agent).count() < MODELS && !self.has(agent, &id) {
-                self.0.push((agent, id));
-            }
-        }
-    }
-
-    fn has(&self, agent: Agent, id: &str) -> bool {
-        self.of(agent).any(|known| known == id)
-    }
-
-    fn of(&self, agent: Agent) -> impl Iterator<Item = &str> {
-        self.0.iter().filter(move |(of, _)| *of == agent).map(|(_, id)| id.as_str())
-    }
-}
+/// Most folders that are offered, those that are open first.
+pub const FOLDERS: usize = nyx_remote::limits::MAX_FOLDERS;
 
 /// What the windows know of it at this moment.
 #[derive(Clone, Debug, Default)]
@@ -78,6 +45,32 @@ pub struct Open {
     pub models: Models,
     /// The panes of agents that do not say their model: their transcripts may.
     pub unsaid: Vec<(u64, Agent)>,
+    /// The models that the person wrote into the config file.
+    pub own: OwnModels,
+    /// Where the files of Codex are, and the sessions in it that are kept on the Mac.
+    pub codex_home: Option<PathBuf>,
+    pub kept: Vec<String>,
+    /// What those files name, once they were read.
+    pub codex: Vec<Named>,
+    /// The folders with projects.
+    pub parents: Vec<Parent>,
+    /// The folder of the person: a phone names none outside it.
+    pub home: PathBuf,
+    /// Where phones began a session, and when, in seconds since 1970.
+    pub used: Vec<(PathBuf, u64)>,
+}
+
+/// A folder in which a session can begin.
+struct Place {
+    id: String,
+    path: PathBuf,
+    open: bool,
+}
+
+/// All of them, and what came of the folders with projects.
+pub struct Places {
+    all: Vec<Place>,
+    pub parents: Vec<WorkspaceParent>,
 }
 
 /// What a tab is opened with.
@@ -95,37 +88,54 @@ pub struct First {
     pub text: String,
 }
 
-/// The folders in which a session can begin, by their ids: those that are open, and above
-/// each the top of its repository.
-fn places(open: &[PathBuf]) -> Vec<(String, PathBuf)> {
-    let mut places: Vec<(String, PathBuf)> = Vec::new();
-    for folder in open {
-        for place in [Some(folder.clone()), crate::gitpanel::root_of(folder)].into_iter().flatten() {
-            if place.is_dir() && places.iter().all(|(_, known)| *known != place) {
-                places.push((id(&place), place));
+/// The folders in which a session can begin: those that are open, above each the top of its
+/// repository, and then what is in the folders with projects. Each once, however it is
+/// spelled.
+pub fn places(open: &Open, looking: &Looking) -> Places {
+    let (mut all, mut known) = (Vec::new(), HashSet::new());
+    let mut take = |path: PathBuf, real: PathBuf, open: bool| {
+        if !known.contains(&real) {
+            if all.len() >= FOLDERS {
+                return false;
             }
+            known.insert(real);
+            all.push(Place { id: id(&path), path, open });
+        }
+        true
+    };
+    for folder in &open.folders {
+        for place in [Some(folder.clone()), crate::gitpanel::root_of(folder)].into_iter().flatten().filter(|place| place.is_dir()) {
+            let real = place.canonicalize().unwrap_or_else(|_| place.clone());
+            take(place, real, true);
         }
     }
-    places
+    let seen = looking.look(&open.parents, &open.home);
+    let parents = open.parents.iter().zip(seen).map(|(parent, seen)| {
+        let offered = seen.as_ref().map_or(0, |found| found.names.iter().take_while(|name| take(parent.path.join(name), found.real.join(name), false)).count());
+        workspaces::told(parent, &seen, offered)
+    });
+    let parents = parents.collect();
+    Places { all, parents }
 }
 
-pub fn options(open: &Open) -> SessionOptions {
+/// `path` as a phone shows it: on one line, whatever its name has in it.
+pub fn label(path: &Path) -> String {
+    crate::app::tilde(path).chars().map(|c| if c.is_control() { '\u{fffd}' } else { c }).collect()
+}
+
+pub fn options(open: &Open, looking: &Looking) -> SessionOptions {
     let words = |all: &[&str]| all.iter().map(|word| word.to_string()).collect();
-    let agents = AGENTS.map(|agent| SessionProgram {
-        program: agent.program().into(),
-        models: open.models.of(agent).map(|id| SessionModel { id: id.into(), name: offer::model_name(id) }).collect(),
-        efforts: words(offer::efforts()),
-        modes: words(&offer::modes(agent)),
-    });
-    let folders = places(&open.folders).into_iter().map(|(id, path)| SessionFolder { id, label: crate::app::tilde(&path) });
+    let agents = AGENTS.map(|agent| SessionProgram { program: agent.program().into(), models: models::offered(agent, open), efforts: words(offer::efforts()), modes: words(&offer::modes(agent)) });
+    let used = |path: &Path| open.used.iter().find(|(folder, _)| folder == path).map(|(_, at)| *at);
+    let folders = places(open, looking).all.into_iter().map(|place| SessionFolder { label: label(&place.path), open: place.open, used: used(&place.path), id: place.id });
     let shell = SessionProgram { program: SHELL.into(), ..SessionProgram::default() };
     SessionOptions { folders: folders.collect(), programs: [shell].into_iter().chain(agents).collect() }
 }
 
 /// What `new` comes to, or why there is no such session. Everything in it has to be among
 /// the [`options`] of this moment.
-pub fn wanted(new: &NewSession, open: &Open) -> Result<Session, String> {
-    let folder = places(&open.folders).into_iter().find(|(id, _)| *id == new.folder).map(|(_, path)| path).ok_or(NO_FOLDER)?;
+pub fn wanted(new: &NewSession, open: &Open, looking: &Looking) -> Result<Session, String> {
+    let folder = places(open, looking).all.into_iter().find(|place| place.id == new.folder).map(|place| place.path).ok_or(NO_FOLDER)?;
     let prompt = new.prompt.as_deref().map(clean).filter(|prompt| !prompt.trim().is_empty());
     if new.program == SHELL {
         if new.model.is_some() || new.effort.is_some() || new.mode.is_some() {
@@ -141,7 +151,7 @@ pub fn wanted(new: &NewSession, open: &Open) -> Result<Session, String> {
         return Err(NO_COMMAND.into());
     }
     let (model, effort, mode) = (new.model.as_deref(), new.effort.as_deref(), new.mode.as_deref());
-    if model.is_some_and(|model| !open.models.has(agent, model)) {
+    if model.is_some_and(|model| !is_offered(agent, model, open)) {
         return Err(NO_MODEL.into());
     }
     if effort.is_some_and(|effort| !offer::efforts().contains(&effort)) {
@@ -176,13 +186,15 @@ pub fn dropped(starting: usize, waiting: usize) -> Option<String> {
 }
 
 impl Link {
-    /// Reads what the agents run with that do not say it. That can take seconds. The app
-    /// remembers it: it can be chosen also when that agent is gone.
+    /// Reads what the files of Codex name, and what the agents run with that do not say it.
+    /// That can take seconds. The app remembers the latter: it can be chosen also when that
+    /// agent is gone.
     fn read_models(&self, open: &mut Open) {
+        open.codex = open.codex_home.as_deref().map(|home| super::codex::models(home, &open.kept)).unwrap_or_default();
         let model = |(pane, agent)| Some((agent, self.talks.runs_with(pane)?.model_id?));
         let read: Vec<(Agent, String)> = std::mem::take(&mut open.unsaid).into_iter().filter_map(model).collect();
         if !read.is_empty() {
-            open.models.add(read.clone());
+            open.models.add(read.clone(), super::unix(SystemTime::now()));
             self.tell(Event::Models(read));
         }
     }
@@ -190,7 +202,7 @@ impl Link {
     pub(super) fn session_options_now(&self) -> Result<SessionOptions, String> {
         let mut open = self.ask(instance::ANSWER_WAIT, Event::Open)?;
         self.read_models(&mut open);
-        Ok(options(&open))
+        Ok(options(&open, &self.looking))
     }
 
     pub(super) fn start_session(&self, new: &NewSession) -> Result<u64, String> {
@@ -198,13 +210,13 @@ impl Link {
         let asked = Instant::now();
         let mut open = self.ask(instance::ANSWER_WAIT, Event::Open)?;
         if let (Some(agent), Some(model)) = (agent_of(new), new.model.as_deref())
-            && !open.models.has(agent, model)
+            && !is_offered(agent, model, &open)
         {
             self.read_models(&mut open);
         }
-        let session = wanted(new, &open)?;
+        let session = wanted(new, &open, &self.looking)?;
         if let Some(first) = &session.first {
-            self.is_whole_there(Place::new(first.agent, session.start.folder.clone()), &first.text)?;
+            self.is_whole_there(At::new(first.agent, session.start.folder.clone()), &first.text)?;
         }
         let window = new.window;
         self.ask(OPENING.saturating_sub(asked.elapsed()), |reply| Event::NewSession { window, session, asked, reply })?

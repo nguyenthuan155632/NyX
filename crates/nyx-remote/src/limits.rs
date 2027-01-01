@@ -72,6 +72,15 @@ pub const MAX_SAID: usize = 32 * 1024;
 pub const MAX_LINE: usize = 4 * 1024;
 /// Most options of a choice.
 pub const MAX_OPTIONS: usize = 32;
+/// Most models of one program that are offered for a new session.
+pub const MAX_MODELS: usize = 64;
+/// Most folders that are offered for one.
+pub const MAX_FOLDERS: usize = 500;
+/// Most folders with projects that are told of: those of the config file, and as many
+/// that phones added.
+pub const MAX_WORKSPACES: usize = 32;
+/// Most bytes of the path of one, as a person types it.
+pub const MAX_WORKSPACE_PATH: usize = 1024;
 /// Most bytes of a name that only programs read, such as that of an item.
 pub const MAX_ID: usize = 1024;
 /// Most bytes of text for an agent.

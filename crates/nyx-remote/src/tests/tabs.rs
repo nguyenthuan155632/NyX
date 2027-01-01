@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::agent_wire::requests;
 use super::mac::{Fake, Folder, Hand, LONG, Mac, refused, times, until, workspace};
-use crate::limits::{MAX_ERRANDS, MAX_ERRANDS_IN_ALL, MAX_ID, MAX_LINE, MAX_OPTIONS, MAX_REPLY, MAX_REPOS};
+use crate::limits::{MAX_ERRANDS, MAX_ERRANDS_IN_ALL, MAX_FOLDERS, MAX_ID, MAX_LINE, MAX_MODELS, MAX_OPTIONS, MAX_REPLY};
 use crate::timing::Timing;
 use crate::{AgentStarted, Closing, Host, NewSession, Notice, Picture, Request, Session, SessionFolder, SessionModel, SessionOptions, SessionProgram, TabCloseAnswer, Workspace, feature};
 
@@ -81,7 +81,7 @@ fn running(commands: &[&str], others: u32) -> TabCloseAnswer {
 }
 
 fn folder(id: &str, label: &str) -> SessionFolder {
-    SessionFolder { id: id.into(), label: label.into() }
+    SessionFolder { id: id.into(), label: label.into(), ..SessionFolder::default() }
 }
 
 fn claude() -> NewSession {
@@ -110,6 +110,9 @@ fn what_is_asked_of_tabs_is_written_as_the_document_says() {
         "programs": [{"program": "shell"}, {"program": "claude", "models": [{"id": "claude-opus-5-6", "name": "Opus 5.6"}], "efforts": ["high"], "modes": ["plan"]}],
     });
     assert_eq!(json!(SessionOptions { folders: vec![folder("9f3c", "~/work/shop")], programs }), written);
+    // What a phone from before these passes over.
+    let told = json!({"id": "9f3c", "label": "~/work/shop", "open": true, "used": 1_800_000_000});
+    assert_eq!(json!(SessionFolder { open: true, used: Some(1_800_000_000), ..folder("9f3c", "~/work/shop") }), told);
     assert_eq!(json!(TabCloseAnswer::Closed), json!({"type": "closed"}));
     assert_eq!(json!(running(&["pnpm dev"], 0)), json!({"type": "running", "commands": ["pnpm dev"]}));
     assert_eq!(json!(running(&[], 2)), json!({"type": "running", "commands": [], "others": 2}));
@@ -227,13 +230,13 @@ fn what_is_too_long_is_refused_before_the_host_sees_it() {
 fn a_phone_is_not_told_more_than_it_can_show() {
     let (mac, desk) = desk();
     let session = mac.session(&mac.pair("Phone"));
-    let mut folders: Vec<_> = (0..MAX_REPOS + 5).map(|n| folder(&n.to_string(), "~")).collect();
+    let mut folders: Vec<_> = (0..MAX_FOLDERS + 5).map(|n| folder(&n.to_string(), "~")).collect();
     folders[0] = folder(&"x".repeat(MAX_ID + 1), "~");
     folders[1].label = "é".repeat(MAX_LINE);
-    let models = (0..MAX_OPTIONS + 5).map(|n| SessionModel { id: n.to_string(), name: "x".into() }).collect();
+    let models = (0..MAX_MODELS + 5).map(|n| SessionModel { id: n.to_string(), name: "x".into() }).collect();
     *desk.options.lock().unwrap() = SessionOptions { folders, programs: vec![SessionProgram { program: "claude".into(), models, ..SessionProgram::default() }] };
     let told = session.session_options(LONG).unwrap();
-    assert_eq!((told.folders.len(), told.folders[0].id.as_str(), told.programs[0].models.len()), (MAX_REPOS, "1", MAX_OPTIONS));
+    assert_eq!((told.folders.len(), told.folders[0].id.as_str(), told.programs[0].models.len()), (MAX_FOLDERS, "1", MAX_MODELS));
     assert!(told.folders[0].label.len() <= MAX_LINE && told.folders[0].label.ends_with('…'));
     *desk.closes.lock().unwrap() = running(&["x"; MAX_OPTIONS + 5], 2);
     assert_eq!(session.close_tab(3, false, LONG).unwrap(), running(&["x"; MAX_OPTIONS], 7));

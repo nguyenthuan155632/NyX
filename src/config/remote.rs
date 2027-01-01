@@ -1,10 +1,11 @@
 //! The `[remote]` table: whether phones can reach NyX, and where.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
 use super::{path, save_to, with_keys};
+use crate::remote::{models::MODELS, workspaces::MOST as WORKSPACES};
 
 /// Where phones look for a Mac that says nothing else.
 pub const PORT: u16 = 47600;
@@ -24,11 +25,24 @@ pub struct Remote {
     pub show_screen: bool,
     /// Phones send pictures and other files, for an agent or a terminal.
     pub take_pictures: bool,
+    /// The folders whose projects phones can begin a session in, such as `~/workspaces`.
+    /// Whole paths once they were checked.
+    pub workspaces: Vec<PathBuf>,
+    /// Models that are offered for one before the others.
+    pub models: OwnModels,
+}
+
+/// Those of the person, by the agent that takes them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OwnModels {
+    pub claude: Vec<String>,
+    pub codex: Vec<String>,
 }
 
 impl Default for Remote {
     fn default() -> Self {
-        Self { enabled: None, port: PORT, show_pages: true, show_screen: false, take_pictures: true }
+        Self { enabled: None, port: PORT, show_pages: true, show_screen: false, take_pictures: true, workspaces: Vec::new(), models: OwnModels::default() }
     }
 }
 
@@ -42,6 +56,43 @@ impl Remote {
             self.port = PORT;
             warnings.push(format!("remote.port: 0 is no port; using {PORT}"));
         }
+        self.workspaces = folders(std::mem::take(&mut self.workspaces), dirs::home_dir().as_deref(), warnings);
+        for (agent, models) in [("claude", &mut self.models.claude), ("codex", &mut self.models.codex)] {
+            models.retain(|id| {
+                let is = nyx_agents::offer::is_model(id);
+                if !is {
+                    warnings.push(format!("remote.models.{agent}: {id:?} is no id of a model; skipped"));
+                }
+                is
+            });
+            at_most(models, MODELS, &format!("remote.models.{agent}"), warnings);
+        }
+    }
+}
+
+/// `listed` as whole paths, each once. Nobody looks here whether they are there: that may
+/// take long, and they can come later.
+fn folders(listed: Vec<PathBuf>, home: Option<&Path>, warnings: &mut Vec<String>) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    for given in listed {
+        let whole: PathBuf = match (given.strip_prefix("~"), home) {
+            (Ok(rest), Some(home)) => home.components().chain(rest.components()).collect(),
+            _ => given.components().collect(),
+        };
+        if !whole.is_absolute() {
+            warnings.push(format!("remote.workspaces: {given:?} does not begin with ~/ or /; skipped"));
+        } else if !folders.contains(&whole) {
+            folders.push(whole);
+        }
+    }
+    at_most(&mut folders, WORKSPACES, "remote.workspaces", warnings);
+    folders
+}
+
+fn at_most<T>(list: &mut Vec<T>, most: usize, key: &str, warnings: &mut Vec<String>) {
+    if list.len() > most {
+        warnings.push(format!("{key}: only the first {most} are used"));
+        list.truncate(most);
     }
 }
 
@@ -88,6 +139,30 @@ mod tests {
     }
 
     #[test]
+    fn folders_with_projects_are_whole_paths() {
+        let home = dirs::home_dir().unwrap();
+        let (cfg, warnings) = parse("[remote]\nworkspaces = [\"~/workspaces\", \"/Volumes/Work/\", \"~\", \"~/workspaces/\", \"work\", \"~other/x\"]\n");
+        assert_eq!(cfg.remote.workspaces, [home.join("workspaces"), "/Volumes/Work".into(), home]);
+        assert!(!cfg.remote.workspaces[1].as_os_str().to_string_lossy().ends_with('/'), "a phone is told its id, which is of these letters");
+        assert!(warnings.len() == 2 && warnings.iter().all(|warning| warning.contains("does not begin with ~/ or /")), "{warnings:?}");
+        let many: Vec<String> = (0..WORKSPACES + 1).map(|n| format!("\"/{n}\"")).collect();
+        let (cfg, warnings) = parse(&format!("[remote]\nworkspaces = [{}]\n", many.join(",")));
+        assert_eq!((cfg.remote.workspaces.len(), warnings), (WORKSPACES, vec!["remote.workspaces: only the first 16 are used".to_string()]));
+        // One of another kind takes nothing else with it.
+        let (cfg, warnings) = parse("[remote]\nport = 5000\nworkspaces = \"~/workspaces\"\n");
+        assert_eq!((cfg.remote, warnings.len()), (Remote { port: 5000, ..Remote::default() }, 1));
+    }
+
+    #[test]
+    fn models_of_the_person_are_ids_of_models() {
+        let (cfg, warnings) = parse("[remote.models]\nclaude = [\"opus[1m]\", \"--resume\"]\ncodex = [\"gpt-6.2-sol\"]\n");
+        assert_eq!(cfg.remote.models, OwnModels { claude: vec!["opus[1m]".into()], codex: vec!["gpt-6.2-sol".into()] });
+        assert_eq!(warnings, ["remote.models.claude: \"--resume\" is no id of a model; skipped"]);
+        let (cfg, warnings) = parse("[remote]\nport = 5000\nmodels = { bash = [\"x\"] }\n");
+        assert_eq!((cfg.remote, warnings.len()), (Remote { port: 5000, ..Remote::default() }, 1));
+    }
+
+    #[test]
     fn turning_it_on_changes_nothing_else() {
         let dir = std::env::temp_dir().join(format!("nyx-config-{}-remote", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -101,7 +176,7 @@ mod tests {
         save_to_file(path.clone(), false).unwrap();
         assert_eq!(parse(&read()).0.remote, Remote { enabled: Some(false), port: 5000, ..Remote::default() });
         write(path.clone(), &[("show_pages", false), ("show_screen", true), ("take_pictures", false)]).unwrap();
-        assert_eq!(parse(&read()).0.remote, Remote { enabled: Some(false), port: 5000, show_pages: false, show_screen: true, take_pictures: false });
+        assert_eq!(parse(&read()).0.remote, Remote { enabled: Some(false), port: 5000, show_pages: false, show_screen: true, take_pictures: false, ..Remote::default() });
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

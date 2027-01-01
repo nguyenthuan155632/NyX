@@ -5,13 +5,13 @@ use std::sync::Mutex;
 
 use nyx_remote::{AgentItem, AgentStatus, AgentView, Closing, Kind, Layout, NewSession, SessionFolder, SessionModel, SessionOptions, SessionProgram, State, TabCloseAnswer};
 
-use super::{AGENT, FakeMac, Shell, Wake, pane, tab};
+use super::projects::Projects;
+use super::{AGENT, FakeMac, Shell, Wake, pane, tab, now};
 
-/// What each folder is called on the wire, and how it is shown.
+/// What each folder that is open is called on the wire, and how it is shown.
 const FOLDERS: [(&str, &str); 4] = [("5a1e0c", "~/code/api-server"), ("77d2f4", "~/code/web"), ("c09b31", "~/code/web/packages/ui"), ("e4f8a0", "~")];
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const MODES: [&str; 6] = ["default", "accept edits", "plan", "auto", "don't ask", "bypass permissions"];
-/// Codex has no models here, as on a Mac where it did not run yet.
 const CODEX_MODES: [&str; 4] = ["on-request, read-only", "on-request, workspace-write", "never, read-only", "bypass permissions"];
 
 /// What was said to the agents that were started, by their pane.
@@ -32,22 +32,29 @@ fn words(all: &[&str]) -> Vec<String> {
     all.iter().map(|word| word.to_string()).collect()
 }
 
-pub fn options() -> SessionOptions {
+/// What is open, and then `projects` without those.
+pub fn options(projects: &Projects) -> SessionOptions {
     let model = |id: &str, name: &str| SessionModel { id: id.into(), name: name.into() };
+    let mut folders: Vec<SessionFolder> = FOLDERS.iter().map(|(id, label)| SessionFolder { id: id.to_string(), label: label.to_string(), open: true, used: None }).collect();
+    // A phone began one there yesterday.
+    folders[1].used = Some(now().saturating_sub(24 * 60 * 60));
+    folders.extend(projects.folders().into_iter().filter(|folder| FOLDERS.iter().all(|(_, label)| *label != folder.label)));
+    let claude = [("opus", "Opus (latest)"), ("sonnet", "Sonnet (latest)"), ("haiku", "Haiku (latest)"), ("fable", "Fable (latest)"), ("opusplan", "Opus to plan, Sonnet to work"), ("claude-opus-5-6[1m]", "Opus 5.6 (1M context)"), ("claude-sonnet-5-6", "Sonnet 5.6")];
+    let codex = [("gpt-6.3-astra", "GPT-6.3-Astra"), ("gpt-6.2-sol", "GPT-6.2-Sol"), ("gpt-6-luna", "GPT-6-Luna")];
     SessionOptions {
-        folders: FOLDERS.iter().map(|(id, label)| SessionFolder { id: id.to_string(), label: label.to_string() }).collect(),
+        folders,
         programs: vec![
             SessionProgram { program: "shell".into(), ..SessionProgram::default() },
-            SessionProgram { program: "claude".into(), models: vec![model("claude-opus-5-6[1m]", "Opus 5.6 (1M context)"), model("claude-sonnet-5-6", "Sonnet 5.6")], efforts: words(&EFFORTS), modes: words(&MODES) },
-            SessionProgram { program: "codex".into(), efforts: words(&EFFORTS), modes: words(&CODEX_MODES), ..SessionProgram::default() },
+            SessionProgram { program: "claude".into(), models: claude.map(|(id, name)| model(id, name)).to_vec(), efforts: words(&EFFORTS), modes: words(&MODES) },
+            SessionProgram { program: "codex".into(), models: codex.map(|(id, name)| model(id, name)).to_vec(), efforts: words(&EFFORTS), modes: words(&CODEX_MODES) },
         ],
     }
 }
 
 impl FakeMac {
     pub fn start(&self, new: &NewSession) -> Result<u64, String> {
-        let (_, folder) = FOLDERS.iter().find(|(id, _)| *id == new.folder).ok_or("this folder is not open on the Mac any more: choose another one")?;
-        let options = options();
+        let options = options(&self.projects);
+        let folder = &options.folders.iter().find(|folder| folder.id == new.folder).ok_or("this folder is not offered any more: choose another one")?.label;
         let program = options.programs.iter().find(|program| program.program == new.program).ok_or("NyX does not start this program: choose one that it offers")?;
         let is_shell = program.program == "shell";
         if is_shell && new.prompt.is_some() {

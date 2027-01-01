@@ -34,6 +34,9 @@ pub(crate) fn is_long(request: &Request) -> bool {
             | Request::AgentLike { .. }
             | Request::SessionOptions
             | Request::NewSession(_)
+            | Request::Workspaces
+            | Request::WorkspaceAdd { .. }
+            | Request::WorkspaceRemove { .. }
             | Request::AgentPicture { .. }
             | Request::TermPicture { .. }
             | Request::LookShot { .. }
@@ -41,9 +44,9 @@ pub(crate) fn is_long(request: &Request) -> bool {
     )
 }
 
-/// Whether `request` is for a new session.
+/// Whether `request` is for a new session, or for what one can be made of.
 fn starts(request: &Request) -> bool {
-    matches!(request, Request::AgentLike { .. } | Request::SessionOptions | Request::NewSession(_))
+    matches!(request, Request::AgentLike { .. } | Request::SessionOptions | Request::NewSession(_) | Request::Workspaces | Request::WorkspaceAdd { .. } | Request::WorkspaceRemove { .. })
 }
 
 impl Errands {

@@ -6,6 +6,8 @@
 pub mod address;
 pub mod asking;
 pub mod changes;
+pub mod choices;
+pub mod codex;
 pub mod facts;
 pub mod first;
 pub mod front;
@@ -15,6 +17,7 @@ pub mod keys;
 pub mod labels;
 pub mod look;
 pub mod losses;
+pub mod models;
 pub mod panel;
 pub mod prompts;
 pub mod qr;
@@ -29,6 +32,7 @@ pub mod starting;
 pub mod tailscale;
 pub mod typed;
 pub mod uploads;
+pub mod workspaces;
 
 use std::time::SystemTime;
 

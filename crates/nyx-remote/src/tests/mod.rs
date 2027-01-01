@@ -47,3 +47,4 @@ mod upload;
 mod upload_file;
 mod upload_wire;
 mod watching;
+mod workspaces;

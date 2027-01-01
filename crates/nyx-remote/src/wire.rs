@@ -99,6 +99,9 @@ pub mod feature {
     pub const AGENT_LIKE: &str = "agent_like";
     /// Opening a tab with a program in it: `session_options` and `new_session`.
     pub const NEW_SESSION: &str = "new_session";
+    /// The folders whose projects are offered there: `workspaces`, `workspace_add` and
+    /// `workspace_remove`.
+    pub const WORKSPACES: &str = "workspaces";
     /// What can be done with a tab: `rename_tab` and `close_tab`, and the `named` of a tab.
     pub const TAB_MENU: &str = "tab_menu";
     /// What the agent thinks and what its terminal says beside the conversation: the

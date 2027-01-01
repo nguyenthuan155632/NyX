@@ -41,15 +41,16 @@ fn some(word: &str) -> Option<String> {
 fn a_phone_is_offered_what_is_open_and_the_repository_around_it() {
     let work = Work::new("offer");
     let mut open = work.open(&["shop/web", "gone", "shop", "."]);
-    open.models.saw(Agent::Claude, "claude-opus-5-6[1m]");
-    let offered = options(&open);
+    open.models.saw(Agent::Claude, "claude-opus-5-6[1m]", 1);
+    let offered = options(&open, &Looking::default());
     let labels: Vec<_> = offered.folders.iter().map(|folder| folder.label.clone()).collect();
     assert_eq!(labels, ["shop/web", "shop", "."].map(|folder| crate::app::tilde(&work.0.join(folder))));
     assert!(offered.folders.iter().all(|folder| folder.id.len() == 16 && !folder.id.contains('/')));
     let programs: Vec<_> = offered.programs.iter().map(|program| program.program.as_str()).collect();
     assert_eq!(programs, ["shell", "claude", "codex"]);
     assert_eq!(offered.programs[0], SessionProgram { program: "shell".into(), ..SessionProgram::default() });
-    assert_eq!(offered.programs[1].models, [SessionModel { id: "claude-opus-5-6[1m]".into(), name: "Opus 5.6 (1M context)".into() }]);
+    let models: Vec<_> = offered.programs[1].models.iter().map(|model| (model.id.as_str(), model.name.as_str())).collect();
+    assert_eq!((models[0], models.len(), models[5]), (("opus", "Opus (latest)"), 6, ("claude-opus-5-6[1m]", "Opus 5.6 (1M context)")));
     assert!(offered.programs[2].models.is_empty() && offered.programs[2].efforts == ["low", "medium", "high", "xhigh", "max"]);
 }
 
@@ -57,16 +58,16 @@ fn a_phone_is_offered_what_is_open_and_the_repository_around_it() {
 fn everything_that_is_offered_can_be_had() {
     let work = Work::new("all");
     let mut open = work.open(&["shop"]);
-    open.models.saw(Agent::Claude, "claude-opus-5-6");
-    open.models.saw(Agent::Codex, "gpt-6.2-sol");
-    let offered = options(&open);
+    open.models.saw(Agent::Claude, "claude-opus-5-6", 1);
+    open.models.saw(Agent::Codex, "gpt-6.2-sol", 1);
+    let offered = options(&open, &Looking::default());
     for program in &offered.programs {
         let session = NewSession { folder: offered.folders[0].id.clone(), program: program.program.clone(), ..NewSession::default() };
         let models = program.models.iter().map(|model| NewSession { model: Some(model.id.clone()), ..session.clone() });
         let efforts = program.efforts.iter().map(|effort| NewSession { effort: Some(effort.clone()), ..session.clone() });
         let modes = program.modes.iter().map(|mode| NewSession { mode: Some(mode.clone()), ..session.clone() });
         for new in models.chain(efforts).chain(modes) {
-            let line = wanted(&new, &open).unwrap().start.line;
+            let line = wanted(&new, &open, &Looking::default()).unwrap().start.line;
             assert!(line.starts_with(&format!("{} ", program.program)), "{line}");
         }
     }
@@ -77,14 +78,14 @@ fn a_session_is_what_was_chosen() {
     let work = Work::new("chosen");
     let (open, shop) = (work.open(&["shop"]), work.0.join("shop"));
     let start = |line: &str| Start { folder: shop.clone(), line: line.into() };
-    assert_eq!(wanted(&new(&shop, "shell"), &open), Ok(Session { start: start(""), first: None }));
+    assert_eq!(wanted(&new(&shop, "shell"), &open, &Looking::default()), Ok(Session { start: start(""), first: None }));
     let claude = NewSession { effort: some("high"), mode: some("plan"), prompt: some("\u{feff}Look\n\u{1}around"), ..new(&shop, "claude") };
     let first = Some(First { agent: Agent::Claude, text: "Look\naround".into() });
-    assert_eq!(wanted(&claude, &open), Ok(Session { start: start("claude --permission-mode plan --effort high"), first }));
+    assert_eq!(wanted(&claude, &open, &Looking::default()), Ok(Session { start: start("claude --permission-mode plan --effort high"), first }));
     // The prompt is never in what the shell gets.
     for nothing in ["", "  \n", "\u{1b}\u{7}"] {
         let blank = NewSession { prompt: some(nothing), ..new(&shop, "codex") };
-        assert_eq!(wanted(&blank, &open), Ok(Session { start: start("codex"), first: None }));
+        assert_eq!(wanted(&blank, &open, &Looking::default()), Ok(Session { start: start("codex"), first: None }));
     }
 }
 
@@ -92,8 +93,8 @@ fn a_session_is_what_was_chosen() {
 fn what_is_not_offered_is_refused() {
     let work = Work::new("refused");
     let (mut open, shop) = (work.open(&["shop"]), work.0.join("shop"));
-    open.models.saw(Agent::Codex, "gpt-6.2-sol");
-    let no = |new: NewSession| wanted(&new, &open).unwrap_err();
+    open.models.saw(Agent::Codex, "gpt-6.2-sol", 1);
+    let no = |new: NewSession| wanted(&new, &open, &Looking::default()).unwrap_err();
     let path = shop.display().to_string();
     for folder in [path.as_str(), "", "/", "..", &id(&work.0), &id(Path::new("/"))] {
         assert_eq!(no(NewSession { folder: folder.into(), ..new(&shop, "shell") }), NO_FOLDER, "{folder}");
@@ -111,35 +112,10 @@ fn what_is_not_offered_is_refused() {
     for (program, prompt) in [("claude", "!rm -rf ~"), ("codex", "\n ! ls"), ("claude", "\u{200b}!ls")] {
         assert_eq!(no(NewSession { prompt: some(prompt), ..new(&shop, program) }), NO_COMMAND, "{prompt:?}");
     }
-    assert!(wanted(&NewSession { prompt: some("Stop! Look"), ..claude() }, &open).is_ok());
+    assert!(wanted(&NewSession { prompt: some("Stop! Look"), ..claude() }, &open, &Looking::default()).is_ok());
     // It was there when it was offered.
     std::fs::remove_dir_all(&shop).unwrap();
     assert_eq!(no(claude()), NO_FOLDER);
-}
-
-#[test]
-fn the_newest_models_are_remembered_first_and_not_too_many() {
-    let mut models = Models::default();
-    for id in ["a", "b", "b", "a"] {
-        models.saw(Agent::Claude, id);
-    }
-    models.saw(Agent::Codex, "a");
-    assert_eq!(models.of(Agent::Claude).collect::<Vec<_>>(), ["a", "b"]);
-    (0..MODELS + 5).for_each(|n| models.saw(Agent::Claude, &n.to_string()));
-    assert_eq!((models.of(Agent::Claude).count(), models.of(Agent::Claude).next(), models.of(Agent::Codex).count()), (MODELS, Some("24"), 1));
-}
-
-/// What is only found in a transcript was not seen just now.
-#[test]
-fn models_that_were_read_come_after_those_that_were_seen() {
-    let mut models = Models::default();
-    for id in ["old", "new"] {
-        models.saw(Agent::Claude, id);
-    }
-    models.add(["read", "old", "new", "read"].map(|id| (Agent::Claude, id.to_string())));
-    assert_eq!(models.of(Agent::Claude).collect::<Vec<_>>(), ["new", "old", "read"]);
-    models.add((0..MODELS).map(|n| (Agent::Claude, n.to_string())));
-    assert_eq!((models.of(Agent::Claude).count(), models.of(Agent::Claude).next()), (MODELS, Some("new")));
 }
 
 #[test]
@@ -165,7 +141,7 @@ fn a_model_that_was_offered_can_be_chosen_when_its_agent_is_gone() {
             Event::Open(reply) => drop(reply.try_send(open.clone())),
             Event::Models(read) => {
                 *reads += 1;
-                open.models.add(read);
+                open.models.add(read, 1);
             }
             Event::NewSession { reply, .. } => drop(reply.try_send(Ok(9))),
             _ => panic!("nothing else is asked"),
@@ -178,7 +154,7 @@ fn a_model_that_was_offered_can_be_chosen_when_its_agent_is_gone() {
     assert_eq!((link.start_session(&new(&shop, "claude")), app.lock().unwrap().1), (Ok(9), 0));
     assert_eq!((link.start_session(&opus), app.lock().unwrap().1), (Ok(9), 1));
     app.lock().unwrap().0.models = Models::default();
-    assert_eq!(link.session_options_now().unwrap().programs[1].models.len(), 1);
+    assert_eq!(link.session_options_now().unwrap().programs[1].models.len(), 6);
     // The agent ended.
     link.talks.post(7, None);
     app.lock().unwrap().0.unsaid.clear();

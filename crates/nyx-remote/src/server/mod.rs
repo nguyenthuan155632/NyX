@@ -31,6 +31,7 @@ mod terms;
 mod threads;
 mod uploads;
 mod watches;
+mod workspaces;
 
 use std::collections::BTreeSet;
 use std::io;

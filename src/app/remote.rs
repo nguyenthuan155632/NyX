@@ -3,7 +3,7 @@
 //! `crate::remote::host`). `snapshot` is what a phone is shown, `watch` finds
 //! out what runs in the panes, `requests` does what a phone asks for and
 //! `terminals` what it does in a terminal, `agents` what it does with an agent,
-//! `like` starts another agent, `sessions` what a phone chose, `tab_menu` is what can be done with a tab, `repos` what it does with the repositories and `findings` with the reviews,
+//! `like` starts another agent, `sessions` what a phone chose, `workspaces` what is kept for that, `tab_menu` is what can be done with a tab, `repos` what it does with the repositories and `findings` with the reviews,
 //! `pictures` what it does with a picture that it sent, `look` what it looks at
 //! and `notes` what an agent shows it, `shown` is the panel and `command` is `nyx remote`.
 
@@ -24,6 +24,7 @@ mod snapshot;
 mod tab_menu;
 mod terminals;
 mod watch;
+mod workspaces;
 
 use std::sync::Arc;
 
@@ -49,8 +50,8 @@ pub(crate) struct Remote {
     starting: Vec<like::Starting>,
     /// What those are told first, once they read it.
     first: Vec<sessions::Prompt>,
-    /// What agents ran with so far.
-    models: crate::remote::sessions::Models,
+    /// What is kept for the next session that a phone begins.
+    choices: crate::remote::choices::Choices,
     /// Pictures on their way to one.
     handing: Vec<pictures::Handing>,
     /// The last picture that came, as the panel says it, and when.
@@ -141,6 +142,9 @@ fn why(port: u16, error: &std::io::Error) -> String {
 impl App {
     /// The windows are there: from now on phones are let in, if they are to be.
     pub(in crate::app) fn remote_ready(&mut self) {
+        if self.has_phones() {
+            self.load_choices();
+        }
         if self.config.remote.on() && self.remote.running.is_none() && self.remote.failed.is_none() {
             self.start_remote();
         }
@@ -342,7 +346,9 @@ impl App {
                 let _ = reply.try_send(self.tab_for_phone(window, asked));
             }
             Event::Open(reply) => drop(reply.try_send(self.open_for_sessions())),
-            Event::Models(read) => self.remote.models.add(read),
+            Event::Models(read) => self.models_read(read),
+            Event::WorkspaceAdd { path, asked, reply } => drop(reply.try_send(self.add_workspace(path, asked))),
+            Event::WorkspaceRemove { workspace, asked, reply } => drop(reply.try_send(self.remove_workspace(&workspace, asked))),
             Event::NewSession { window, session, asked, reply } => drop(reply.try_send(self.session_for_phone(window, session, asked))),
             Event::RenameTab { tab, name, asked, reply } => drop(reply.try_send(self.rename_for_phone(tab, &name, asked))),
             Event::CloseTab { tab, force, listed, asked, reply } => drop(reply.try_send(self.close_tab_for_phone(event_loop, tab, force, listed.as_deref(), asked))),

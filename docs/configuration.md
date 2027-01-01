@@ -55,6 +55,8 @@ watermark = true      # the NyX mark behind the text
 # show_pages = true   # they may look at the web pages and windows of NyX
 # show_screen = false # and at the whole screen
 # take_pictures = true # they may send pictures and files; the Phone panel writes these three
+# workspaces = ["~/workspaces"]   # they may start a session in each folder in these
+# models = { claude = ["claude-opus-5-6"], codex = ["gpt-6.2-sol"] }  # offered first for one
 
 # [colors]
 # foreground = "#DDE3F0"
@@ -143,6 +145,12 @@ your phones again after you change it.
 `show_pages`, `show_screen` and `take_pictures` are the three switches at the bottom of the panel, for what a phone
 may [look at](remote.md#looking-at-the-mac) and whether it may
 [send pictures and files](remote.md#pictures-and-files-from-a-phone) to an agent or a terminal.
+
+`workspaces` are the folders that hold your projects. Each folder directly in one of them is offered on a phone
+for a [new session](remote.md#folders-with-projects), also when it is not open. A path begins with `~/` or `/`, and
+the first 16 are used. A phone can add others, which NyX keeps in `remote-choices.json` in its data folder, and not here.
+`models` are ids of models that are offered before the [others](remote.md#a-new-session), as `claude --model` and
+`codex -m` take them, 20 for each. Both are read when NyX starts.
 
 `wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`
 wraps Markdown, plain text and other prose but not code, `"on"` and `"off"`

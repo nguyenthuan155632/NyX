@@ -69,6 +69,7 @@ mod upload_limits;
 mod views;
 mod whose;
 mod wire;
+mod workspaces;
 
 #[cfg(test)]
 mod tests;
@@ -98,3 +99,4 @@ pub use term_picture::{TermClip, TermLeftOut, TermPicture};
 pub use upload::{UploadBegun, UploadKind, Uploaded};
 pub use upload_limits::UploadLimits;
 pub use wire::{Reply, Welcome, feature};
+pub use workspaces::{WorkspaceFrom, WorkspaceParent, Workspaces};

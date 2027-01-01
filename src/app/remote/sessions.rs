@@ -11,6 +11,8 @@ use crate::agents::of_kind;
 use crate::remote::first::{Front, LOOKS, Look, Next, Waits};
 use crate::remote::host::{OPENING, too_late};
 use crate::remote::sessions::{First, Open, Session, dropped};
+use crate::remote::unix;
+use crate::remote::workspaces::merged;
 
 /// A first prompt that waits for its agent.
 pub(super) struct Prompt {
@@ -28,27 +30,30 @@ impl App {
     /// learn that a folder is open there.
     pub(super) fn open_for_sessions(&self) -> Open {
         let told = |id: &u64| !self.agents.is_kept(*id);
-        let (mut models, mut unsaid) = (self.remote.models.clone(), Vec::new());
+        let (mut models, mut unsaid) = (self.remote.choices.models().clone(), Vec::new());
+        let now = unix(SystemTime::now());
         // In one order each time: they are the newest last, and nobody said anything now.
         let mut panes: Vec<u64> = self.agents.panes().filter(told).collect();
         panes.sort_unstable();
         for id in panes {
             match (self.agents.of(id).map(|known| known.state.agent), self.agent_runs_with(id).and_then(|info| info.model_id)) {
-                (Some(agent), Some(model)) => models.add([(agent, model)]),
+                (Some(agent), Some(model)) => drop(models.add([(agent, model)], now)),
                 (Some(agent), None) => unsaid.push((id, agent)),
                 (None, _) => {}
             }
         }
-        Open { folders: self.folders_of(|id| told(&id)), models, unsaid }
-    }
-
-    /// Remembers what the agent in pane `id` runs with, for when it has ended.
-    pub(in crate::app) fn model_seen(&mut self, id: u64) {
-        if !self.agents.is_kept(id)
-            && let Some(agent) = self.agents.of(id).map(|known| known.state.agent)
-            && let Some(model) = self.agent_runs_with(id).and_then(|info| info.model_id)
-        {
-            self.remote.models.saw(agent, &model);
+        let session = |id: u64| Some(self.agents.of(id)?.state.session.as_ref()?.session_id.clone());
+        Open {
+            folders: self.folders_of(|id| told(&id)),
+            models,
+            unsaid,
+            own: self.config.remote.models.clone(),
+            codex_home: crate::remote::codex::home(),
+            kept: self.agents.panes().filter(|id| !told(id)).filter_map(session).collect(),
+            codex: Vec::new(),
+            parents: merged(&self.config.remote.workspaces, self.remote.choices.parents()),
+            home: dirs::home_dir().unwrap_or_default(),
+            used: self.remote.choices.used().to_vec(),
         }
     }
 
@@ -58,7 +63,9 @@ impl App {
             return Err(instance::BUSY.into());
         }
         let wid = self.window_numbered(window)?;
+        let folder = session.start.folder.clone();
         let pane = self.tab_with(wid, session.start)?;
+        self.session_began(folder);
         self.remote.first.extend(session.first.map(|first| Prompt { pane, first, since: None, waits: Waits::default(), sent: None }));
         Ok(pane)
     }

@@ -132,8 +132,9 @@ question.
 
 - **Open a tab** in one of the windows, in the folder of its active tab.
 - **Start a session** in a new tab: a shell, Claude Code or Codex, in a folder that is open in a pane
-  or has the repository of one, with a model, an effort, a mode and a first prompt if the person wants them.
+  or has the repository of one, or in one of its [folders with projects](#folders-with-projects), with a model, an effort, a mode and a first prompt if the person wants them.
   It chooses from what the Mac offers: see [A new session](#a-new-session).
+- **Name the folders with your projects**, such as `~/workspaces`, and take out again those that a phone named.
 - **Name a tab**, or have it make its title again, and **close a tab** with all its panes.
 - **Answer.** The text is typed in the pane, and then Return is pressed. For Claude
   Code and Codex it goes the way a draft of [Pilot](pilot.md) does: as one pasted text,
@@ -281,6 +282,15 @@ These hold whatever a phone, or something that says it is one, sends.
 - Every length is checked before there is room made for it, and everything that
   is waited for has an end.
 
+**What a phone can name**
+
+- Panes, tabs, folders, repositories and files are looked up among those that the Mac has or offers. No
+  text of a phone is used as a path.
+- There is one exception: a paired phone may name a [folder with projects](#folders-with-projects). Its path
+  has to be that of a folder that is there, in your home folder or on a disk under `/Volumes`, also once links
+  are followed. Nothing is made, and nothing in it is read but the names of its folders.
+- A session still starts only in a folder that the Mac offered by its id.
+
 A phone that is paired can do all that the [messages](#messages) say, and typing
 into a pane is as good as sitting at the Mac. What these rules do
 not keep out: somebody on your network can hold the places for phones that have
@@ -376,10 +386,11 @@ picks, and gets exactly one reply to each:
 
 The replies come in the order of the requests, but for those to what may take long:
 `git_refresh`, `git_commit`, `git_discard`, `git_undo_discard`, `git_write_message`,
-`findings_refresh`, `agent_commands`, `agent_like`, `session_options`, `new_session`, `agent_picture`,
+`findings_refresh`, `agent_commands`, `agent_like`, `session_options`, `new_session`, `workspaces`,
+`workspace_add`, `workspace_remove`, `agent_picture`,
 `term_picture`, `look_shot` and `note_picture` are done beside the others, and their replies come when they are
 done. There can be 4 of them under way. One more is refused, so a phone that shows many
-pictures asks for them a few at a time. `agent_like`, `session_options` and `new_session` are counted apart
+pictures asks for them a few at a time. `agent_like`, `session_options`, `new_session` and the three of `workspaces` are counted apart
 from the rest, 4 and 16 of their own, so no picture stands in the way of a session. What a phone began goes on when its connection ends, but
 for the wait for a commit message, and counts among the 16 that all phones have together.
 
@@ -392,6 +403,9 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | `{"t":"new_tab","id":3,"window":1}` | Opens a tab in the window with this id | |
 | `{"t":"session_options","id":7}` | Reads what a [new session](#a-new-session) can be made of | The [options](#a-new-session) |
 | `{"t":"new_session","id":8,"window":1,"folder":"9f3c…","program":"claude"}`, with `model`, `effort`, `mode` and `prompt` where they are wanted | Opens a tab with it in the window with this id | `{"pane":12}` |
+| `{"t":"workspaces","id":11}` | Reads the [folders with projects](#folders-with-projects) | [All of them](#folders-with-projects) |
+| `{"t":"workspace_add","id":12,"path":"~/workspaces"}` | Adds the one at this path | The same, with it |
+| `{"t":"workspace_remove","id":13,"workspace":"5d1f…"}` | Takes out the one with this id, which a phone added | The same, without it |
 | `{"t":"rename_tab","id":9,"tab":5,"name":"Shop"}` | Names [a tab](#a-tab). With an empty `name` it makes its title again | |
 | `{"t":"close_tab","id":10,"tab":5,"force":false}`, with [`listed`](#what-was-listed) beside `force` | Closes [a tab](#a-tab) with all its panes. Without `force`, not when something runs in one | `{"type":"closed"}`, or `{"type":"running","commands":["pnpm dev"],"others":1,"listed":"5f0c9a7be21d4408"}` |
 | `{"t":"answer","id":4,"pane":7,"text":"yes"}` | Types the text into the pane of an agent that waits, and presses Return | |
@@ -407,6 +421,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | `agent` | [The conversations of the agents](#the-conversations-of-the-agents) |
 | `agent_like` | [Another agent like one that is there](#another-agent-like-it) |
 | `new_session` | [A new session](#a-new-session): `session_options` and `new_session` |
+| `workspaces` | [Folders with projects](#folders-with-projects): `workspaces`, `workspace_add` and `workspace_remove` |
 | `tab_menu` | [A tab](#a-tab): `rename_tab` and `close_tab`, and `named` in the workspace |
 | `agent_notes` | [What the agent thinks, and what its terminal says](#the-notes). Only for a phone that `knows` it |
 | `git` | [The repositories](#the-repositories) |
@@ -474,25 +489,38 @@ With the feature `new_session` a phone can open a tab with what it wants in it. 
 says what there is:
 
 ```json
-{"folders":[{"id":"9f3c52d01ab7e604","label":"~/work/shop/web"},{"id":"11d0a3c97be2f58a","label":"~/work/shop"}],
+{"folders":[
+  {"id":"9f3c52d01ab7e604","label":"~/work/shop/web","open":true},
+  {"id":"11d0a3c97be2f58a","label":"~/work/shop","open":true,"used":1800000000},
+  {"id":"77d2f4c09b315a1e","label":"~/workspaces/blog"}],
  "programs":[
   {"program":"shell"},
-  {"program":"claude","models":[{"id":"claude-opus-5-6[1m]","name":"Opus 5.6 (1M context)"}],
+  {"program":"claude","models":[{"id":"opus","name":"Opus (latest)"},{"id":"claude-opus-5-6[1m]","name":"Opus 5.6 (1M context)"}],
    "efforts":["low","medium","high","xhigh","max"],
    "modes":["default","accept edits","plan","auto","don't ask","bypass permissions"]},
-  {"program":"codex","efforts":["low","medium","high","xhigh","max"],
+  {"program":"codex","models":[{"id":"gpt-6.2-sol","name":"GPT-6.2-Sol"}],"efforts":["low","medium","high","xhigh","max"],
    "modes":["on-request, read-only","on-request, workspace-write","on-request, danger-full-access","auto-review, workspace-write","never, read-only","never, workspace-write","bypass permissions"]}]}
 ```
 
 - **A folder is an id**, which the Mac made. `label` is only to be shown, and no path of a phone is
   used as one. They are the folders of the panes, tab for tab, each with the top of its repository
   after it. That of a pane that is [kept on the Mac](agents.md#in-nyx) is not among them, unless another
-  pane is there too. With none open the list is empty, and `new_tab` is what is left.
+  pane is there too. Then come the folders in the [folders with projects](#folders-with-projects), whatever panes are
+  open. Each is there once, and there are 500 at most. When there is none, `new_tab` is what is left.
+- **`open`** says that a pane is open there, or in the repository of which it is the top. **`used`** is when a phone
+  began a session there last, in seconds since 1970. Each is left out where it is not so.
 - **The programs** are always these three. NyX does not know which are installed: where one is
   not, the shell says so in the tab.
-- **`models`** are those that agents ran with since this NyX started, the newest first, 20 at most for each
-  program. After them come those that only a transcript says, as of an agent without hooks. What was offered
-  once can be chosen also when its agent is gone. There is no list of all there are, so at first there may be none. `efforts` and `modes` are the
+- **`models`** are, each once and in this order:
+  1. those of `models` in the [config file](configuration.md), under `[remote]`;
+  2. for Claude Code `opus`, `sonnet`, `haiku` and `fable`, which are the newest of their kind, and `opusplan`. It
+     takes these whatever it ran with before. Your account may not have all of them: then it says so in its pane;
+  3. for Codex the `model` of its `config.toml`, those of the profiles there, those that it lists itself in
+     `models_cache.json`, and what its last 8 sessions began with, but for those in a pane that is kept on the Mac, 20 together. Codex is not run for it;
+  4. those that agents ran with, the newest first, 20 at most for each program. After them come those that only a
+     transcript says, as of an agent without hooks. NyX keeps them over a restart, but for those that no
+     agent ran with for 90 days.
+- What was offered once can be chosen also when its agent is gone. `efforts` and `modes` are the
   words of [`info`](#what-it-runs-with). A list that is empty is left out.
 
 ```json
@@ -511,7 +539,7 @@ says what there is:
   | Refused with | When |
   | --- | --- |
   | `this window is closed` | There is no such window |
-  | `this folder is not open on the Mac any more: choose another one` | The id is none of a folder that is offered now: ask for the options again |
+  | `this folder is not offered any more: choose another one` | The id is none of a folder that is offered now: ask for the options again |
   | `NyX does not start this program: choose one that it offers` | |
   | `NyX does not offer this model for a new session`, and the same with `effort` and `mode` | It is not among those of this program |
   | `a shell takes no model, no effort and no mode` | The program is `shell` |
@@ -543,6 +571,50 @@ says what there is:
 - A part of the name of a command, such as `/comp`, is refused before the tab is opened, as in a
   reply. Control characters and those that nobody sees are taken out before that, and a prompt with nothing
   left is none.
+
+### Folders with projects
+
+With the feature `workspaces` a session can begin in a project that is not open. A folder with projects has one
+folder for each of them, as `~/workspaces` may have. They are named in the [config file](configuration.md), by
+`workspaces` under `[remote]`, or on a phone. All three requests are replied to with the whole list:
+
+```json
+{"parents":[
+  {"id":"5d1f0c9a7be21d44","label":"~/workspaces","from":"config","folders":31},
+  {"id":"08c3ab7e604d9f52","label":"/Volumes/Work","from":"phone","error":"there is no such folder on the Mac, and NyX does not make one"}]}
+```
+
+- `label` is only to be shown, and `id` is for `workspace_remove`. `from` is `config` or `phone`.
+- `folders` is how many of its folders are offered. It is left out when the folder could not be looked at,
+  and `error` says why. With both, some are not offered: there are more than 500 in all.
+- **What is offered** are the folders directly in it, sorted by name. Not those whose name begins with a dot, those
+  that the Finder hides, files, and links: a link could lead anywhere. They are read when a phone asks, and nothing
+  is looked at further in.
+- **What a phone adds** NyX keeps in `remote-choices.json` in its data folder, `~/Library/Application Support/Nyx`,
+  and never in the config file. There can be 16, beside 16 of the config file.
+- **The path** is what the person typed, from `~/` or from `/`. Control characters and those that nobody sees are
+  taken out, and `..` is worked out, before the disk is asked. Then links are followed, and it has to be in the home
+  folder, or on a disk under `/Volumes`, still. What is kept is where they lead. That is looked at again each time
+  the folders are read. A path in the config file can be anywhere.
+- A folder that does not answer within 2 seconds is passed over, as one on a server that is gone, or while
+  macOS asks on the Mac whether NyX may look into it. Nobody asks it a second time meanwhile.
+
+| Refused with | When |
+| --- | --- |
+| `write the path of a folder, such as ~/workspaces` | Nothing is left of the path |
+| `write the whole path: it begins with ~/ or with /` | It begins with something else |
+| `choose your home folder, a folder in it, or one on a disk under /Volumes: NyX takes no other` | It is, or leads, somewhere else |
+| `there is no such folder on the Mac, and NyX does not make one` | |
+| `this is not a folder` | It is a file, or goes through one |
+| `NyX may not look into this folder: the settings of macOS or of the folder do not let it` | |
+| `this folder does not answer: see whether the Mac shows a question about it, then try again` | See above |
+| `NyX cannot read this folder` | The disk says something else |
+| `this folder is in the list already` | Also by another path |
+| `there are 16 folders from phones already: remove one first` | |
+| `the path is too long: 1025 bytes, and 1024 at most` | |
+| `NyX could not save the list: …` | The list stays as it was |
+| `this folder is in the config file of NyX: take it out there, on the Mac` | Of `workspace_remove` |
+| `this folder is not in the list any more` | The same: another phone took it out |
 
 ### A tab
 
@@ -1411,7 +1483,12 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | of them for all together, with those whose connection is gone | 16, and 16 that start a session |
 | Text for an agent, also the first prompt of a session | 64 KiB |
 | Name of a tab | 64 characters; more than 4 KiB are refused |
-| Models of a program that are offered | 20 |
+| Models of a program that are offered | 64 |
+| of them, that agents ran with; of the config file; of the files of Codex | 20 each |
+| Folders that a session can begin in | 500 |
+| Folders with projects | 16 of the config file, and 16 from phones |
+| Path of one, as a phone sends it | 1 KiB |
+| Wait for what is in them | 2 seconds for all together |
 | Wait for an agent to take its first prompt | 2 minutes |
 | Id that a phone sends | 1 KiB |
 | Text to type | 4 KiB |
@@ -1508,11 +1585,17 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   typed, and after 30 seconds it is given up, which the status bar says.
 - **A new session** is the same with what a phone chose. [`src/remote/sessions.rs`](../src/remote/sessions.rs)
   makes the options and looks up the choice, on a thread of the server and apart from the other requests of the
-  phone; the windows say only which folders are open and which models were seen. Transcripts are read for the
-  options, and for a session only when its model is not known. Its first prompt waits in [`src/app/remote/sessions.rs`](../src/app/remote/sessions.rs),
+  phone; the windows say only which folders are open and which models were seen. Transcripts and the files of Codex
+  ([`src/remote/codex.rs`](../src/remote/codex.rs)) are read for the
+  options, and for a session only when its model is not known. What is offered of them is put together in
+  [`src/remote/models.rs`](../src/remote/models.rs). Its first prompt waits in [`src/app/remote/sessions.rs`](../src/app/remote/sessions.rs),
   which looks every 200 ms; when it is typed or dropped is in [`src/remote/first.rs`](../src/remote/first.rs).
   It is for the process that was the first with a session (`Job::is_replaced_by`). `Pane::type_in` notes what a
   person typed, of which [`src/remote/typed.rs`](../src/remote/typed.rs) keeps only whether it is text, an answer or neither.
+- **The folders with projects** are in [`src/remote/workspaces.rs`](../src/remote/workspaces.rs), with the checks of a path.
+  They are read in [`src/remote/workspaces/looking.rs`](../src/remote/workspaces/looking.rs), each on a thread of its own.
+  What is kept over a restart, with the models and the folders of the last sessions, is one file:
+  [`src/remote/choices.rs`](../src/remote/choices.rs). Only the thread of the windows changes it.
 - **What a phone says to an agent** is made clean in [`src/remote/saying.rs`](../src/remote/saying.rs), where it
   comes in, and is refused there when it is a part of the name of a command.
 - **The repositories** ([`src/remote/repos.rs`](../src/remote/repos.rs)) are read with git on
@@ -1560,7 +1643,8 @@ In NyX:
 | Change what a phone can do in a terminal | [`src/app/remote/terminals.rs`](../src/app/remote/terminals.rs) | Nothing opens a sheet on the Mac: what would be lost is the answer | `tests/remote_live.rs` |
 | Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first, and nothing in a pane that is kept (`Agents::takes`). What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
 | Start another agent like one that is there | [`src/start.rs`](../crates/nyx-agents/src/start.rs) of `nyx-agents` for the command, [`src/remote/starting.rs`](../src/remote/starting.rs) for when it is refused or typed, [`src/app/remote/like.rs`](../src/app/remote/like.rs) for the tab | What is not known is left out, never guessed | `cargo test -p nyx-agents start`, and `cargo test --bin nyx -- remote::starting` |
-| Change what a new session can be made of | [`src/offer.rs`](../crates/nyx-agents/src/offer.rs) of `nyx-agents` for the words, [`src/remote/sessions.rs`](../src/remote/sessions.rs) for the folders and the choice | No text of a phone is a path or a part of a command: it is looked up among what is offered | `cargo test -p nyx-agents offer`, and `cargo test --bin nyx -- remote::sessions` |
+| Change what a new session can be made of | [`src/offer.rs`](../crates/nyx-agents/src/offer.rs) of `nyx-agents` for the words, [`src/remote/models.rs`](../src/remote/models.rs) for the models, [`src/remote/sessions.rs`](../src/remote/sessions.rs) for the folders and the choice | No text of a phone for a session is a path or a part of a command: it is looked up among what is offered | `cargo test -p nyx-agents offer`, and `cargo test --bin nyx -- remote::sessions remote::models remote::codex` |
+| Change which folders with projects there are | [`src/remote/workspaces.rs`](../src/remote/workspaces.rs), and [`src/app/remote/workspaces.rs`](../src/app/remote/workspaces.rs) for what is kept | `asked` before the disk is, and `allowed` again after links were followed. Never on the thread of the windows, and only names are read | `cargo test --bin nyx -- remote::workspaces remote::choices` |
 | Change when its first prompt is typed | [`src/remote/first.rs`](../src/remote/first.rs) | Never into a shell, not before the agent has a session, and not behind what a person typed | `cargo test --bin nyx -- remote::first remote::typed` |
 | Change what a phone does with a tab | [`src/app/remote/tab_menu.rs`](../src/app/remote/tab_menu.rs), and [`src/remote/losses.rs`](../src/remote/losses.rs) for what it has to confirm | Nothing opens a sheet on the Mac, and NyX keeps its last pane. What came up since the phone was told is not closed | `cargo test --bin nyx -- remote::tab_menu remote::losses` |
 | Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
