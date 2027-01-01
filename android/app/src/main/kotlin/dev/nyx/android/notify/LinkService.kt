@@ -138,7 +138,7 @@ class LinkService : Service() {
 
     private fun goForeground() {
         val state = container.link.state.value
-        val notification = NoticeBuilder(this).connection(state)
+        val notification = NoticeBuilder(this) { container.settings.settings.value.theme }.connection(state)
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         } else {

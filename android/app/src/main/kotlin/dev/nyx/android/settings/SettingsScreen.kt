@@ -178,17 +178,6 @@ private fun MissingVoice(voice: VoiceStatus, actions: SettingsActions) = Row(
 }
 
 @Composable
-fun ThemeSheet(theme: ThemeChoice, onChoose: (ThemeChoice) -> Unit, onDismiss: () -> Unit) = NyxSheet(onDismiss) {
-    Text(stringResource(R.string.settings_theme), Modifier.semantics { heading() }, style = NyxType.question)
-    SettingsGroup(null, Modifier.selectableGroup()) {
-        for (choice in ThemeChoice.entries) {
-            if (choice.ordinal > 0) RowDivider()
-            ChoiceRow(stringResource(choice.label), chosen = choice == theme) { onChoose(choice) }
-        }
-    }
-}
-
-@Composable
 fun PictureSizeSheet(size: PictureSize, onChoose: (PictureSize) -> Unit, onDismiss: () -> Unit) =
     NyxSheet(onDismiss, stringResource(R.string.settings_picture_size)) {
         SettingsGroup(null, Modifier.selectableGroup()) {

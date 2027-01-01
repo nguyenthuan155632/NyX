@@ -60,8 +60,5 @@ data class TerminalColors(
             ),
             isDark = false,
         )
-
-        /** The set that goes with a theme, for a terminal that follows it. */
-        fun of(dark: Boolean): TerminalColors = if (dark) Dark else Light
     }
 }

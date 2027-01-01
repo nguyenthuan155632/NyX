@@ -155,8 +155,8 @@ parts together and `main/MainScreen` leads from page to page.
 | `changes`, `findings`, `diff` | The Git panel, the findings of a review, and the lines both show |
 | `look` | Pictures of a page, a window or a screen of the Mac, and what the Mac sent. `LookModel` decides when something is watched |
 | `notify` | Notifications and the service that keeps the link open |
-| `settings` | What the user can choose, and where it is stored |
-| `design` | Colours, type and controls. `design/gallery` shows them in the previews |
+| `settings` | What the user can choose, the theme among it, and where it is stored |
+| `design` | Colours, type and controls. `design/themes` has the themes with a name. `design/gallery` shows them in the previews |
 | `words` | Texts that are put together from the state of a pane |
 | `debug` | The debug menu |
 

@@ -4,7 +4,7 @@ The boards are in `design/android/`; the code is in
 `app/src/main/kotlin/dev/nyx/android/design/`. One CSS pixel of a board is one dp.
 Take colours, text styles, spaces and corners from here, and never write a value
 of your own. Every component has a preview in `design/gallery/`, and
-`ComponentScreenshots` draws each group in both themes:
+`ComponentScreenshots` draws each group in every theme:
 
 ```sh
 ./gradlew :app:recordRoborazziDebug --tests '*ComponentScreenshots*'
@@ -16,8 +16,9 @@ of your own. Every component has a preview in `design/gallery/`, and
 | What | Where | Use |
 | --- | --- | --- |
 | Colours | `Nyx.colors` (`NyxColors`) | The colours of the theme in use. |
-| Terminal | `TerminalColors.of(dark)` | Background, text, cursor, selection and the 16 ANSI colours. Only inside a terminal. |
-| Code | `TerminalColors.of(dark)`, by `diff/CodeLine.kt` | Words in a diff have the colours of the terminal that goes with the theme. |
+| Theme | `NyxPalette` | The colours of a theme and those of its terminal. `NyxTheme` takes one. |
+| Terminal | `Nyx.terminal` (`TerminalColors`) | Background, text, cursor, selection and the 16 ANSI colours. Only inside a terminal. |
+| Code | `Nyx.terminal`, by `diff/CodeLine.kt` | Words in a diff have the colours of the terminal that goes with the theme. |
 | Text | `NyxType` | One style per role. Do not change the size of a style in place. |
 | Space | `Space.s4` to `Space.s48` | Also by role: `touch` (48 dp, the least a finger needs) and `quietRow` (30 dp, only for the quiet lines of a conversation). |
 | Corners | `Corners`, `TagShape`, `KeyShape`, `FieldShape`, `CardShape`, `QuestionShape`, `SheetShape` | 8, 12, 16, 20, 24 and 28 dp. |
@@ -39,6 +40,28 @@ ones with a tone, and their soft forms keep it, so that a chip or the chosen pan
 `res/values-night` is the same as `background`. Text has a contrast of at least 4.5 to 1 on each of them.
 
 Colour is never the only sign: a state has an icon or a word beside its colour.
+
+### Themes with a name
+
+Beside light and dark, which **Same as phone** goes between, there are four themes that stay as they are whatever the phone
+is set to. Each is a `NyxPalette` in a file of its own in `design/themes/`, and an entry of `ThemeChoice`.
+
+| Theme | | What is its own |
+| --- | --- | --- |
+| Last Wash | dark | Teal, with orange only for what waits. A problem is nearly white on black, not red. |
+| Radar | dark | Near black, with signal colours and a pink accent. |
+| Aisle | light | Grey, with the states on plates in full colour. |
+| Clothesline | light | Pale green and ink blue, with a red accent. |
+
+- Only colours differ. Nothing may ask for the name of a theme, and what asks whether it is dark asks `Nyx.colors.isDark`.
+- A terminal that is set to dark or light has the colours of the theme when that is of the same kind, and the standard ones
+  otherwise. What is always dark (see below) keeps `TerminalColors.Dark`.
+- The icons of the system bars follow the theme. So does the accent of a notification, but only for a theme with a name.
+- The window that Android shows while the app starts takes its background from `start_…` in `res/values/colors.xml`, the same
+  as `background`. `StartWindow.kt` tells the system which; before Android 12 it can only follow the phone.
+- `NamedThemesTest` holds the contrast of each: 7 to 1 for `ink`, 4.5 to 1 for the rest. `accent` is for text on a `card` and
+  not on the `background`, where `onTint` is used; in the two light ones it would be just below 4.5 to 1 there.
+- To add one: its file, an entry of `ThemeChoice`, its name in `strings.xml`, and a colour and a style for the start.
 
 ## Components
 
@@ -73,7 +96,7 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | Sheet | `NyxSheet`, `SheetBody` | `card`, `scrim`, `SheetShape` | A question or a short task over the screen. Pass its `title`; `dims = false` keeps what is behind readable. |
 | Empty, error | `EmptyState` | `Tone` for the ground of the icon | A whole screen without content: say what is so, and what to do. |
 | Loading | `SkeletonBar` | `sunken` | In the shape of what is about to come. |
-| Mark | `Logo`, `Wordmark` | its own | The mark of the Mac app: a glowing ring around a prompt, in a near-black tile. The geometry and the colours are those of `scripts/make-icon.swift`, the same in both themes: on a light ground the tile stays dark. In one colour, without the tile, it is `ic_notification` and `ic_launcher_monochrome`. |
+| Mark | `Logo`, `Wordmark` | its own | The mark of the Mac app: a glowing ring around a prompt, in a near-black tile. The geometry and the colours are those of `scripts/make-icon.swift`, the same in every theme: on a light ground the tile stays dark. In one colour, without the tile, it is `ic_notification` and `ic_launcher_monochrome`. |
 | Icons | `GlyphIcon` with `Glyphs` | | Add a new one to `Glyphs`. |
 
 ### Kept apart
@@ -90,9 +113,9 @@ These look like something above and are not, so they stay where they are:
 - `CodeBox` (`agent.markdown`) is code in an answer: part of a document, so it follows the theme (`sunken`), has the name
   of its language and a button to copy it. `CodeBlock` is what a terminal printed.
 - `ReplyInstead` (`agent.ask`) has the shape of a `ReplyField` but is a button: it leads from the answers to the field.
-- `PictureViewer` (`agent.pictures`) is dark in both themes, with `PictureColors`, like the camera with `ViewfinderColors`.
+- `PictureViewer` (`agent.pictures`) is dark in every theme, with `PictureColors`, like the camera with `ViewfinderColors`.
 - `CodeBlock` (`agent.steps`) and the output on `RefusedCard` (`changes`) are always dark, as in a terminal: they use
-  `TerminalColors.Dark` in both themes.
+  `TerminalColors.Dark` in every theme.
 - `SwipeRow` (`changes`) shows under a row what letting go does, over all of its height, and in full colour once it counts.
   Something `grave` only asks: `NyxSheet` with **Cancel** as the main button. All that can be drawn is in a `Menu` too, and
   among the actions of a screen reader.

@@ -40,7 +40,7 @@ class NoticeBoard(
 ) {
     private val compat = NotificationManagerCompat.from(context)
     private val manager = checkNotNull(context.getSystemService<NotificationManager>())
-    private val builder = NoticeBuilder(context)
+    private val builder = NoticeBuilder(context) { settings.settings.value.theme }
     private val posted = mutableMapOf<Long, Posted>()
 
     /** When a question of a pane was first shown. It may have come under a finger that was on its way to the one before. */

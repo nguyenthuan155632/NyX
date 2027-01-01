@@ -207,6 +207,10 @@
     <string name="settings_same_as_phone">Same as phone</string>
     <string name="settings_light">Light</string>
     <string name="settings_dark">Dark</string>
+    <string name="settings_theme_last_wash">Last Wash</string>
+    <string name="settings_theme_radar">Radar</string>
+    <string name="settings_theme_aisle">Aisle</string>
+    <string name="settings_theme_clothesline">Clothesline</string>
     <string name="settings_follow_theme">Follow theme</string>
     <string name="settings_terminal_text">Terminal text</string>
     <string name="settings_key_row">Key row</string>

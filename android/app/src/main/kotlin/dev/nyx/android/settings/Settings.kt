@@ -2,6 +2,12 @@ package dev.nyx.android.settings
 
 import androidx.annotation.StringRes
 import dev.nyx.android.R
+import dev.nyx.android.design.NyxPalette
+import dev.nyx.android.design.TerminalColors
+import dev.nyx.android.design.themes.AislePalette
+import dev.nyx.android.design.themes.ClotheslinePalette
+import dev.nyx.android.design.themes.LastWashPalette
+import dev.nyx.android.design.themes.RadarPalette
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -45,10 +51,19 @@ data class SessionChoice(
 @Serializable
 data class SessionPicks(val model: String? = null, val effort: String? = null, val mode: String? = null)
 
-enum class ThemeChoice(@StringRes val label: Int) {
+/** [named] has the colours of a theme that is the same whatever the phone is set to. */
+enum class ThemeChoice(@StringRes val label: Int, val named: NyxPalette? = null) {
     System(R.string.settings_same_as_phone),
     Light(R.string.settings_light),
     Dark(R.string.settings_dark),
+    LastWash(R.string.settings_theme_last_wash, LastWashPalette),
+    Radar(R.string.settings_theme_radar, RadarPalette),
+    Aisle(R.string.settings_theme_aisle, AislePalette),
+    Clothesline(R.string.settings_theme_clothesline, ClotheslinePalette),
+    ;
+
+    /** The colours to draw with, on a phone that is set to dark or not. */
+    fun palette(phoneIsDark: Boolean): NyxPalette = named ?: NyxPalette.of(if (this == System) phoneIsDark else this == Dark)
 }
 
 /** How often there may be a new picture while the user looks at the Mac. */
@@ -90,10 +105,11 @@ enum class TerminalColours(@StringRes val label: Int) {
     FollowTheme(R.string.settings_follow_theme),
     ;
 
-    fun isDark(appIsDark: Boolean): Boolean = when (this) {
-        Dark -> true
-        Light -> false
-        FollowTheme -> appIsDark
+    /** The colours of [theme] when they are of this kind, so that a named theme keeps its own terminal. */
+    fun of(theme: TerminalColors): TerminalColors = when (this) {
+        Dark -> if (theme.isDark) theme else TerminalColors.Dark
+        Light -> if (theme.isDark) TerminalColors.Light else theme
+        FollowTheme -> theme
     }
 }
 

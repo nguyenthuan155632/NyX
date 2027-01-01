@@ -1,6 +1,7 @@
 package dev.nyx.android.words
 
 import dev.nyx.android.agent.markdown.Documents
+import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentJson
@@ -46,7 +47,7 @@ class PlainSymbolsTest {
         val option = AgentJson.decodeFromString<AgentAsk.Option>("""{"label":"⏺ Run it ✔"}""")
         assertEquals("⏺ Run it ✔", option.label)
         assertEquals("● Run it ✔\uFE0E", option.shown)
-        assertEquals("✔ done", Documents.code("✔ done", null, dark = false, plain = false).text)
-        assertEquals("✔\uFE0E done", Documents.code("✔ done", null, dark = false).text)
+        assertEquals("✔ done", Documents.code("✔ done", null, TerminalColors.Light, plain = false).text)
+        assertEquals("✔\uFE0E done", Documents.code("✔ done", null, TerminalColors.Light).text)
     }
 }

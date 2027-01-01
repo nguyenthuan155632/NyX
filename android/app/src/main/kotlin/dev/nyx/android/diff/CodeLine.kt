@@ -37,7 +37,7 @@ internal val CodeEnd = 12.dp
 @Composable
 internal fun CodeLine(line: DiffRow.Line, metrics: CodeMetrics, columns: Int, sideways: SidewaysState) {
     val colors = Nyx.colors
-    val code = TerminalColors.of(colors.isDark)
+    val code = Nyx.terminal
     val ground = when (line.kind) {
         Kind.Added -> colors.addedLine
         Kind.Removed -> colors.removedLine

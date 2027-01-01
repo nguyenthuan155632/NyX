@@ -63,7 +63,7 @@ const val TerminalLineHeight = 1.52f
 @Composable
 internal fun TerminalPreview(text: TerminalText) {
     val what = stringResource(R.string.settings_preview)
-    val colours = TerminalColors.of(text.colours.isDark(Nyx.colors.isDark))
+    val colours = text.colours.of(Nyx.terminal)
     Box(
         Modifier
             .fillMaxWidth()

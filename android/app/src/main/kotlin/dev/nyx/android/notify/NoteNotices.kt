@@ -112,7 +112,7 @@ class NoteNotices(
 
     private fun base(note: PhoneNote) = NotificationCompat.Builder(context, Channels.Pictures)
         .setSmallIcon(R.drawable.ic_notification)
-        .setColor(LightColors.accent.toArgb())
+        .setColor((settings.settings.value.theme.named?.colors ?: LightColors).accent.toArgb())
         .setCategory(NotificationCompat.CATEGORY_STATUS)
         .setContentIntent(NoticeLinks.open(context, OpenRequest.Note(note.id)))
         .setWhen(note.at * 1000)

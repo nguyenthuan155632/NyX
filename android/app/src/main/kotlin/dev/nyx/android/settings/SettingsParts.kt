@@ -88,13 +88,14 @@ internal fun SettingsGroup(
     ListCard(modifier, content)
 }
 
-/** One of several, with a tick on the [chosen] one. Put them in a `selectableGroup`. */
+/** One of several, with a tick on the [chosen] one and a [sample] of it before that. Put them in a `selectableGroup`. */
 @Composable
-internal fun ChoiceRow(title: String, note: String? = null, chosen: Boolean, onChoose: () -> Unit) = ListRow(
+internal fun ChoiceRow(title: String, note: String? = null, chosen: Boolean, sample: @Composable () -> Unit = {}, onChoose: () -> Unit) = ListRow(
     title,
     Modifier.selectable(chosen, role = Role.RadioButton, onClick = onChoose),
     note,
 ) {
+    sample()
     Box(Modifier.size(22.dp)) {
         if (chosen) GlyphIcon(Glyphs.Done, 22.dp, Nyx.colors.onTint)
     }

@@ -2,6 +2,7 @@ package dev.nyx.android.terminal
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.TerminalColors
@@ -38,8 +39,9 @@ class TermPalette(private val colors: TerminalColors) {
 }
 
 val DarkTerminal = TermPalette(TerminalColors.Dark)
-private val LightTerminal = TermPalette(TerminalColors.Light)
 
 @Composable
-fun palette(choice: TerminalColours): TermPalette =
-    if (choice.isDark(Nyx.colors.isDark)) DarkTerminal else LightTerminal
+fun palette(choice: TerminalColours): TermPalette {
+    val colors = choice.of(Nyx.terminal)
+    return remember(colors) { TermPalette(colors) }
+}

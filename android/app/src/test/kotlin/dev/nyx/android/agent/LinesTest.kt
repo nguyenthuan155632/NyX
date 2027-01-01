@@ -2,6 +2,7 @@ package dev.nyx.android.agent
 
 import dev.nyx.android.agent.markdown.Block
 import dev.nyx.android.agent.markdown.Documents
+import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Message
 import dev.nyx.android.link.AgentItem.Notice
@@ -67,10 +68,10 @@ class LinesTest {
     @Test
     fun `an answer is read once`() {
         val text = SampleAnswers.ALL_OF_MARKDOWN
-        Documents.read(listOf(text), dark = false)
+        Documents.read(listOf(text), TerminalColors.Light)
         assertEquals(0, Documents.unread(listOf(text)))
         assertSame(Documents.of(text), Documents.of(text))
         val code = Documents.of(text).filterIsInstance<Block.Code>().first()
-        assertSame(Documents.code(code.text, code.language, false), Documents.code(code.text, code.language, false))
+        assertSame(Documents.code(code.text, code.language, TerminalColors.Light), Documents.code(code.text, code.language, TerminalColors.Light))
     }
 }

@@ -5,11 +5,15 @@ import android.app.Notification
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.test.core.app.ApplicationProvider
+import androidx.compose.ui.graphics.toArgb
+import dev.nyx.android.design.LightColors
+import dev.nyx.android.design.themes.RadarPalette
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.fake.SampleConversation
 import dev.nyx.android.link.fake.SampleSubAgents
 import dev.nyx.android.settings.NotificationChoices
+import dev.nyx.android.settings.ThemeChoice
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -25,7 +29,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class NoticeBuilderTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
-    private val builder = NoticeBuilder(app)
+    private val builder = NoticeBuilder(app) { theme }
+    private var theme = ThemeChoice.System
     private val choices = NotificationChoices()
     private val migration = SampleConversation.permission(1_800_000_000)
     private val sessions = SampleConversation.choice(1_800_000_000)
@@ -52,6 +57,15 @@ class NoticeBuilderTest {
     private val Notification.big get() = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
     private val Notification.place get() = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
     private val Notification.buttons get() = actions.orEmpty().map { it.title.toString() }
+
+    @Test
+    fun `a named theme colours it, the others leave that to the phone`() {
+        assertEquals(LightColors.accent.toArgb(), build(asks(migration)).color)
+        theme = ThemeChoice.Dark
+        assertEquals(LightColors.accent.toArgb(), build(asks(migration)).color)
+        theme = ThemeChoice.Radar
+        assertEquals(RadarPalette.colors.accent.toArgb(), build(asks(migration)).color)
+    }
 
     @Test
     fun `a permission question`() {

@@ -99,6 +99,9 @@ class SettingsFlowTest {
         tap("Dark")
         compose.onNode(hasText("Dark") and isSelected()).assertExists()
         assertEquals(ThemeChoice.Dark, stored.theme)
+        tap("Clothesline")
+        compose.onNode(hasText("Clothesline") and isSelected()).assertExists()
+        assertEquals(ThemeChoice.Clothesline, stored.theme)
     }
 
     @Test

@@ -2,5 +2,12 @@
 <!-- Only what the system draws before the app does. The app's own colours are in design/Colors.kt. -->
 <resources>
     <color name="window_background">#F8F4EC</color>
+    <!-- The backgrounds of the themes that do not follow the phone. -->
+    <color name="start_light">#F8F4EC</color>
+    <color name="start_dark">#141414</color>
+    <color name="start_last_wash">#0C1A1C</color>
+    <color name="start_radar">#0B100E</color>
+    <color name="start_aisle">#D9D8D3</color>
+    <color name="start_clothesline">#DCE3D6</color>
     <color name="launcher_background">#08080D</color>
 </resources>

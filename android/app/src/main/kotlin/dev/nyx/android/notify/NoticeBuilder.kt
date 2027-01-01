@@ -18,6 +18,7 @@ import dev.nyx.android.design.DarkColors
 import dev.nyx.android.design.LightColors
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.settings.NotificationChoices
+import dev.nyx.android.settings.ThemeChoice
 import dev.nyx.android.words.ResourceWords
 import dev.nyx.android.words.Words
 import dev.nyx.android.words.inEnglish
@@ -69,7 +70,7 @@ private val NoticeAction.answers get() = this is NoticeAction.Answer || this is 
 private val Notice.question: String? get() = (says as? Says.Asks)?.question
 
 /** Turns notices into the notifications of Android. */
-class NoticeBuilder(private val context: Context) {
+class NoticeBuilder(private val context: Context, private val theme: () -> ThemeChoice) {
     private val words: Words get() = ResourceWords(context.inEnglish().resources)
 
     /** [hidden] shows no more than a locked phone may tell, whatever the phone is set to. */
@@ -212,8 +213,9 @@ class NoticeBuilder(private val context: Context) {
     private fun base(channel: String) = NotificationCompat.Builder(context, channel)
         .setSmallIcon(R.drawable.ic_notification)
 
+    /** Notifications lie on a ground of the system, so only a named theme has a say here. */
     private val colors
-        get() = when (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) {
+        get() = theme().named?.colors ?: when (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) {
             Configuration.UI_MODE_NIGHT_YES -> DarkColors
             else -> LightColors
         }

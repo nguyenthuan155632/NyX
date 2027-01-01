@@ -16,19 +16,26 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-private val LocalNyxColors = staticCompositionLocalOf { LightColors }
+private val LocalPalette = staticCompositionLocalOf { NyxPalette.Light }
 
 object Nyx {
     val colors: NyxColors
-        @Composable @ReadOnlyComposable get() = LocalNyxColors.current
+        @Composable @ReadOnlyComposable get() = LocalPalette.current.colors
+
+    /** The colours of a terminal that follows the theme, and of code. */
+    val terminal: TerminalColors
+        @Composable @ReadOnlyComposable get() = LocalPalette.current.terminal
 }
 
 @Composable
-fun NyxTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val colors = if (dark) DarkColors else LightColors
+fun NyxTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) = NyxTheme(NyxPalette.of(dark), content)
+
+@Composable
+fun NyxTheme(palette: NyxPalette, content: @Composable () -> Unit) {
+    val colors = palette.colors
     MaterialTheme(colorScheme = materialColors(colors), typography = MaterialType) {
         CompositionLocalProvider(
-            LocalNyxColors provides colors,
+            LocalPalette provides palette,
             LocalContentColor provides colors.ink,
             LocalTextStyle provides NyxType.message,
             LocalTextSelectionColors provides TextSelectionColors(colors.accent, colors.accent.copy(alpha = 0.3f)),

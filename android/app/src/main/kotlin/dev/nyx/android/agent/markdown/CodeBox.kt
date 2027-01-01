@@ -41,6 +41,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun CodeBox(code: String, language: String?, modifier: Modifier = Modifier) {
     val colors = Nyx.colors
+    val terminal = Nyx.terminal
     val copy = rememberCopy()
     var copied by remember { mutableStateOf(false) }
     if (copied) {
@@ -50,7 +51,7 @@ internal fun CodeBox(code: String, language: String?, modifier: Modifier = Modif
         }
     }
     val plain = LocalPlainSymbols.current
-    val shown = remember(code, language, colors.isDark, plain) { Documents.code(code, language, colors.isDark, plain) }
+    val shown = remember(code, language, terminal, plain) { Documents.code(code, language, terminal, plain) }
     // Its lines are cut where they scroll, so the corners need no clip.
     Column(modifier.fillMaxWidth().background(colors.sunken, FieldShape)) {
         Row(Modifier.padding(start = Space.s16, end = Space.s4), verticalAlignment = Alignment.CenterVertically) {

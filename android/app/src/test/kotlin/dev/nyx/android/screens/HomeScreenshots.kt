@@ -238,7 +238,7 @@ class HomeScreenshots(private val theme: String) {
 }
 
 @Composable
-private fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.VersionMismatch? = null, look: LookEntry? = null, connecting: Boolean = false, notice: (@Composable () -> Unit)? = null) {
+internal fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.VersionMismatch? = null, look: LookEntry? = null, connecting: Boolean = false, notice: (@Composable () -> Unit)? = null) {
     MainFrame(Destination.Workspace, workspace?.waitingPanes().orEmpty().size, {}, notice = notice) { bottom ->
         WorkspaceScreen(
             macName = "MacBook Pro",

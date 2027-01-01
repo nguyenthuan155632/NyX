@@ -2,6 +2,7 @@ package dev.nyx.android
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -23,8 +24,10 @@ import dev.nyx.android.main.FastDisplay
 import dev.nyx.android.main.preferFastDisplay
 import dev.nyx.android.notify.NoticeLinks
 import dev.nyx.android.pair.incomingPairLink
-import dev.nyx.android.settings.ThemeChoice
+import dev.nyx.android.settings.startIn
 import dev.nyx.android.words.inEnglish
+
+private val Configuration.isNight get() = uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
 class MainActivity : ComponentActivity() {
     private val fastDisplay = FastDisplay { window.preferFastDisplay(it) }
@@ -35,24 +38,24 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val container = (application as NyxApplication).container
         if (savedInstanceState == null) follow(intent)
-        enableEdgeToEdge()
+        showBars(container.settings.settings.value.theme.palette(resources.configuration.isNight).colors.isDark)
         // The app paints all of the window itself.
         window.setBackgroundDrawable(null)
         setContent {
             val settings by container.settings.settings.collectAsStateWithLifecycle()
-            val dark = when (settings.theme) {
-                ThemeChoice.System -> isSystemInDarkTheme()
-                ThemeChoice.Light -> false
-                ThemeChoice.Dark -> true
-            }
+            val palette = settings.theme.palette(isSystemInDarkTheme())
+            val dark = palette.colors.isDark
             // The icons of the system bars follow the theme of the app, which may differ from the system's.
-            LaunchedEffect(dark) {
-                val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
-                enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
-            }
+            LaunchedEffect(dark) { showBars(dark) }
+            LaunchedEffect(settings.theme) { startIn(settings.theme) }
             LaunchedEffect(settings.smoothScrolling) { fastDisplay.isOn = settings.smoothScrolling }
-            NyxTheme(dark) { CompositionLocalProvider(LocalVoice provides container.voice) { NyxApp(container) } }
+            NyxTheme(palette) { CompositionLocalProvider(LocalVoice provides container.voice) { NyxApp(container) } }
         }
+    }
+
+    private fun showBars(dark: Boolean) {
+        val bars = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+        enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {

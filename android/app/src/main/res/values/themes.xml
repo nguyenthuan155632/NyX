@@ -3,4 +3,27 @@
     <style name="Theme.Nyx" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
     </style>
+
+    <!-- Only for the window the system shows while the app starts, when the chosen theme does not follow the phone. -->
+    <style name="Theme.Nyx.Start.Light" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/start_light</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Theme.Nyx.Start.Dark" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_dark</item>
+    </style>
+    <style name="Theme.Nyx.Start.LastWash" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_last_wash</item>
+    </style>
+    <style name="Theme.Nyx.Start.Radar" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/start_radar</item>
+    </style>
+    <style name="Theme.Nyx.Start.Aisle" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/start_aisle</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Theme.Nyx.Start.Clothesline" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/start_clothesline</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>

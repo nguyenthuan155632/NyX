@@ -71,6 +71,14 @@ class SettingsStoreTest {
     }
 
     @Test
+    fun `every theme comes back after a restart`() = runTest {
+        for (theme in ThemeChoice.entries) {
+            store().chooseTheme(theme)
+            assertEquals(theme, store().settings.value.theme)
+        }
+    }
+
+    @Test
     fun `every font is kept by its name`() = runTest {
         for (font in TerminalFont.entries) {
             file.writeText("""{"terminal":{"font":"${font.name}"}}""")

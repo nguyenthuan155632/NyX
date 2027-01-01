@@ -70,12 +70,12 @@ private const val MUCH = 6_000
 @Composable
 fun rememberLines(items: List<AgentItem>): Shown {
     val keys = remember { StepKeys() }
-    val dark = Nyx.colors.isDark
+    val colors = Nyx.terminal
     var ready by remember { mutableStateOf(emptyList<AgentItem>()) }
     val answers = remember(items) { items.mapNotNull { (it as? AgentItem.Message)?.markdown } }
     val quick = remember(answers) { Documents.unread(answers) < MUCH }
-    LaunchedEffect(items, dark) {
-        if (!quick) withContext(Dispatchers.Default) { Documents.read(answers, dark) }
+    LaunchedEffect(items, colors) {
+        if (!quick) withContext(Dispatchers.Default) { Documents.read(answers, colors) }
         ready = items
     }
     val shown = if (quick) items else ready

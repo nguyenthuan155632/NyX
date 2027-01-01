@@ -11,7 +11,6 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxTheme
-import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.design.gallery.BannerGallery
 import dev.nyx.android.design.gallery.ButtonGallery
 import dev.nyx.android.design.gallery.CardGallery
@@ -46,7 +45,7 @@ class ComponentScreenshots(private val theme: String) {
     private fun picture(name: String, content: @Composable () -> Unit) {
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            NyxTheme(theme == "dark") { Box(Modifier.width(392.dp).background(Nyx.colors.background)) { content() } }
+            NyxTheme(Palettes.getValue(theme)) { Box(Modifier.width(392.dp).background(Nyx.colors.background)) { content() } }
         }
         compose.mainClock.advanceTimeByFrame()
         compose.onRoot().captureRoboImage("$FOLDER/component-$name-$theme.png")
@@ -101,11 +100,11 @@ class ComponentScreenshots(private val theme: String) {
     fun states() = picture("states") { StateGallery() }
 
     @Test
-    fun terminal() = picture("terminal-colours") { TerminalGallery(TerminalColors.of(theme == "dark")) }
+    fun terminal() = picture("terminal-colours") { TerminalGallery(Palettes.getValue(theme).terminal) }
 
     companion object {
         @JvmStatic
         @Parameters(name = "{0}")
-        fun themes() = listOf("light", "dark")
+        fun themes() = Palettes.keys.toList()
     }
 }
