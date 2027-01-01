@@ -51,7 +51,8 @@ pub(super) fn asks_the_person(kind: &str) -> bool {
 impl AgentState {
     /// Takes in the file Claude Code keeps of a session that runs
     /// (`~/.claude/sessions/<pid>.json`), read at `now`: its `status` is
-    /// `idle`, `busy` or `waiting`, with what it waits for in `waitingFor`.
+    /// `idle`, `busy`, `waiting` with what it waits for in `waitingFor`, or `shell`,
+    /// which is `idle` with a command that still runs in the background.
     /// The file says when its status changed, and that is the time that
     /// counts. Without a session yet, the one of the file is bound, with no
     /// transcript. A text that is no such file changes nothing.
@@ -61,7 +62,9 @@ impl AgentState {
         };
         let text = |key: &str| file.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
         let seen = match text("status") {
-            Some("idle") => Seen::Idle,
+            // `shell`: no turn runs, but a command of an earlier one still does in the background.
+            // No dialog is open then either, so a pane that waited for one waits no more.
+            Some("idle" | "shell") => Seen::Idle,
             Some("busy") => Seen::Working,
             Some("waiting") => Seen::Waiting(text("waitingFor").map(String::from)),
             _ => return Changed::default(),
@@ -84,7 +87,9 @@ impl AgentState {
             return Changed::default();
         }
         let seen = match field("state") {
-            Some("idle") => Seen::Idle,
+            // `shell`: no turn runs, but a command of an earlier one still does in the background.
+            // No dialog is open then either, so a pane that waited for one waits no more.
+            Some("idle" | "shell") => Seen::Idle,
             Some("working") => Seen::Working,
             Some("blocked") => Seen::Waiting(field("kind").filter(|kind| !kind.is_empty()).map(String::from)),
             Some("done") => Seen::Finished,

@@ -150,3 +150,12 @@ fn the_status_line_takes_nothing_from_what_the_hooks_said() {
     assert_eq!((&state.status, &state.last_message), (&BUSY, &None));
     assert_eq!(state.session, Some(SessionRef { session_id: "t".into(), transcript_path: None }));
 }
+
+#[test]
+fn a_dialog_that_closed_while_a_command_runs_in_the_background_is_waited_for_no_more() {
+    let mut state = claude();
+    state.apply_session_file(&file("waiting", Some("dialog open"), 100), 150);
+    assert_eq!((&state.status, state.waiting_for.as_deref()), (&Status::Waiting, Some("dialog open")));
+    assert!(state.apply_session_file(&file("shell", None, 200), 250).status);
+    assert_eq!((&state.status, state.waiting_for.as_deref()), (&Status::Idle, None));
+}
