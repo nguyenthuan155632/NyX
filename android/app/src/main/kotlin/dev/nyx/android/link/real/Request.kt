@@ -32,6 +32,30 @@ internal sealed interface Request {
     data class NewTab(val window: Long) : Request
 
     @Serializable
+    @SerialName("session_options")
+    data object SessionOptions : Request
+
+    @Serializable
+    @SerialName("new_session")
+    data class NewSession(
+        val window: Long,
+        val folder: String,
+        val program: String,
+        val model: String? = null,
+        val effort: String? = null,
+        val mode: String? = null,
+        val prompt: String? = null,
+    ) : Request
+
+    @Serializable
+    @SerialName("rename_tab")
+    data class RenameTab(val tab: Long, val name: String) : Request
+
+    @Serializable
+    @SerialName("close_tab")
+    data class CloseTab(val tab: Long, val force: Boolean) : Request
+
+    @Serializable
     @SerialName("answer")
     data class Answer(val pane: Long, val text: String) : Request
 

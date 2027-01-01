@@ -2,9 +2,13 @@ package dev.nyx.android.agent
 
 import dev.nyx.android.agent.steps.stepsInWords
 import dev.nyx.android.agent.steps.targetOf
+import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Message
+import dev.nyx.android.link.AgentItem.Notice
 import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.AgentItem.Step
+import dev.nyx.android.link.AgentItem.Thought
+import dev.nyx.android.link.NoticeKind
 import dev.nyx.android.link.SubAgent
 import dev.nyx.android.link.fake.SampleAnswers
 import dev.nyx.android.words.phoneWords
@@ -115,5 +119,50 @@ class EntriesTest {
         val said = entriesOf(SampleAnswers.pointed(), StepKeys()).filterIsInstance<Entry.Said>()
         assertEquals(listOf("hello", "Does this come from that? 😀"), said.map { it.words })
         assertEquals(listOf("A", "AB"), said.map { of -> of.pointed.joinToString("") { "${it.letter}" } })
+    }
+
+    @Test
+    fun `a thought is among the steps of its stretch`() {
+        val entries = entriesOf(listOf(Thought("t"), step("1"), Thought("u"), Message("m", "Hm"), Thought("v")), StepKeys())
+        assertEquals(listOf("steps t", "m", "steps v"), entries.map { it.key })
+        assertEquals(listOf("t", "1", "u"), (entries[0] as Entry.Steps).work.map { it.id })
+        assertEquals(listOf("1"), (entries[0] as Entry.Steps).steps.map { it.id })
+    }
+
+    @Test
+    fun `a thought between subagents does not part them`() {
+        fun agent(id: String) = step(id).copy(agent = SubAgent(name = id))
+        val entries = entriesOf(listOf(agent("a"), Thought("t"), agent("b"), step("1")), StepKeys())
+        assertEquals(listOf("steps a", "steps t"), entries.map { it.key })
+        assertEquals(listOf("a", "b"), (entries[0] as Entry.Agents).steps.map { it.id })
+        assertEquals(listOf("t", "1"), (entries[1] as Entry.Steps).work.map { it.id })
+    }
+
+    @Test
+    fun `a notice stands between the steps, and one without a word is left out`() = assertEquals(
+        listOf("steps 1", "n", "steps 2", "w"),
+        keys(
+            listOf(
+                step("1"), Notice("n", NoticeKind.Task, "Build completed"), step("2"), Notice("e", NoticeKind.Info),
+                AgentItem.Unknown("x"), Notice("w", NoticeKind.Interrupted),
+            ),
+        ),
+    )
+
+    @Test
+    fun `a folded line names the thoughts, and how long they took if that is known`() {
+        assertEquals("Thought for 10s, ran 1", stepsInWords(listOf(Thought("t", seconds = 10), step("1")), words))
+        assertEquals("Thought, ran 2 commands", stepsInWords(listOf(Thought("t"), step("1"), step("2")), words))
+        assertEquals("Thought for 1m 5s", stepsInWords(listOf(Thought("t", seconds = 60), Thought("u", seconds = 5)), words))
+    }
+
+    @Test
+    fun `a notice says its title, or what it is about`() {
+        fun said(kind: NoticeKind, title: String? = null, text: String? = null) = noticeInWords(Notice("n", kind, title, text), words)
+        assertEquals("Worked for 51s", said(NoticeKind.Worked, "Worked for 51s"))
+        assertEquals("Message from reviewer", said(NoticeKind.Agent, "reviewer"))
+        assertEquals("Summary of the conversation so far", said(NoticeKind.Summary, text = "It went well."))
+        assertEquals("Note", said(NoticeKind.Info, text = "Something"))
+        assertNull(said(NoticeKind.Info))
     }
 }

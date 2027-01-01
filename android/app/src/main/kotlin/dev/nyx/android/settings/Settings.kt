@@ -30,7 +30,20 @@ data class Settings(
     val askedToNotify: Boolean = false,
     val lookRefresh: LookRefresh = LookRefresh.TwoSeconds,
     val pictureSize: PictureSize = PictureSize.Large,
+    val newSession: SessionChoice = SessionChoice(),
 )
+
+/** What was chosen last for a new session. It is offered again as far as the Mac still has it. */
+@Serializable
+data class SessionChoice(
+    val program: String? = null,
+    /** By the program they are for. */
+    val options: Map<String, SessionPicks> = emptyMap(),
+)
+
+/** In the words of the Mac. Null is as the program has it by itself. */
+@Serializable
+data class SessionPicks(val model: String? = null, val effort: String? = null, val mode: String? = null)
 
 enum class ThemeChoice(@StringRes val label: Int) {
     System(R.string.settings_same_as_phone),

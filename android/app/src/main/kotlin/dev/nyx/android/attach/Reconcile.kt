@@ -116,7 +116,7 @@ private fun alike(echo: Echo, prompt: Prompt): Boolean {
     if (sent.isEmpty() || told.isEmpty()) return false
     if (told.endsWith("…") && told.length > CUT && sent.startsWith(told.dropLast(1).trimEnd())) return true
     // One that was not sent would be lost without a word to another that is much like it.
-    if (echo.state != Echo.State.Sent) return false
+    if (echo.state != Echo.State.Sent && echo.state != Echo.State.First) return false
     val (few, many) = listOf(sent.words(), told.words()).sortedBy { it.size }
     return few.isNotEmpty() && few.size >= ALIKE * many.size && few.isIn(many)
 }

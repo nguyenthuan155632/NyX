@@ -125,8 +125,8 @@ private fun TabBar(open: OpenPane, home: HomeView, slots: DetailSlots) = Row(
         )
     }
     NyxButton(
-        stringResource(R.string.home_new_tab),
-        { home.actions.newTab(open.window) },
+        home.actions.newLabel,
+        { home.actions.openNew(open.window) },
         look = ButtonLook.Neutral,
         enabled = home.online,
         glyph = Glyphs.Plus,

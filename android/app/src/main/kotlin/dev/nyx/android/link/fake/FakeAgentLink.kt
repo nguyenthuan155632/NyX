@@ -38,7 +38,23 @@ class FakeAgentLink(
             onClosed = { playing.remove(pane) },
             now = now,
         )
-    }.also { it.readers++ }
+    }.also {
+        it.readers++
+        firsts.remove(pane)?.let { text -> tell(pane, text) }
+    }
+
+    /** What an agent that was just started is told first, once somebody reads what it says. */
+    private val firsts = mutableMapOf<Long, String>()
+
+    /** One with "drop" in it is never told, as when the agent is not ready in time. */
+    internal fun first(pane: Long, text: String) {
+        if ("drop" !in text) firsts[pane] = text
+    }
+
+    private fun tell(pane: Long, text: String) = scope.launch {
+        delay(FIRST_MS)
+        playing[pane]?.reply(text)
+    }
 
     override fun openSub(pane: Long, item: String): AgentSession = FakeSubSession(item, now())
 
@@ -78,6 +94,9 @@ class FakeAgentLink(
 
         /** Until the program of a new agent runs. */
         const val START_MS = 1_500L
+
+        /** From there to its first prompt. */
+        const val FIRST_MS = 3_000L
     }
 }
 

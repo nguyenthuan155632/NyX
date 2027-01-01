@@ -30,11 +30,17 @@ data class Echo(
         /** No word came back yet. */
         data object Sending : State
 
+        /** A new agent is to have it first. The Mac types it once that is ready, or never, and does not say so. */
+        data object First : State
+
         /** The Mac has it. */
         data object Sent : State
 
-        /** The answer was lost, as [message] says. It is never sent again by itself. */
-        data class Unsure(val message: String) : State
+        /**
+         * The answer was lost, as [message] says. It is never sent again by itself. With [missed] nothing went wrong on the
+         * way: the Mac let go of it.
+         */
+        data class Unsure(val message: String, val missed: Boolean = false) : State
     }
 
     /** What its row in the conversation is called, also when the prompt of the Mac has taken its place. */
@@ -121,6 +127,12 @@ class Echoes {
     /** Nobody knows here what became of those since, so they wait for their prompt or for the person. [why] says so. */
     fun again(kept: List<Kept>, why: String) = kept.forEach {
         all = all + Echo(++last, it.text, emptyList(), it.after.toSet(), if (it.sent) Echo.State.Sent else Echo.State.Unsure(it.why ?: why))
+    }
+
+    /** What was to be told [First][Echo.State.First] is not there after all that time. Not every command leaves a trace. */
+    fun giveUp(id: String, why: String) {
+        val echo = this[id]?.takeIf { it.state == Echo.State.First } ?: return
+        if (echo.text.startsWith("/")) remove(id) else change(id, Echo.State.Unsure(why, missed = true))
     }
 
     fun change(id: String, state: Echo.State) {

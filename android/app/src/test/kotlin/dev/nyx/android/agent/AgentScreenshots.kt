@@ -143,6 +143,20 @@ class AgentScreenshots(private val theme: String) {
     fun finished() = picture("agent-finished") { Page(view(AgentStatus.Finished, sample.finished)) }
 
     @Test
+    fun thoughtUnfolded() = picture("agent-thought-unfolded", taps = listOf("Thought for 10s, ran pnpm test auth")) {
+        Page(view(AgentStatus.Finished, sample.finished))
+    }
+
+    @Test
+    fun notices() = picture("agent-notices") { Page(view(AgentStatus.Finished, sample.noticed)) }
+
+    @Test
+    fun noticesLargeFont() = picture("agent-notices-large-font", fontScale = 2f) { Page(view(AgentStatus.Finished, sample.noticed)) }
+
+    @Test
+    fun noticeOpened() = picture("agent-notice-opened", taps = listOf("Recap")) { Page(view(AgentStatus.Finished, sample.finished)) }
+
+    @Test
     fun stepsUnfolded() = picture("agent-steps-unfolded", taps = listOf("Read 3 files, edited 2, ran 1 command · 1 failed")) {
         Page(view(AgentStatus.Working("Running pnpm test auth"), sample.working))
     }

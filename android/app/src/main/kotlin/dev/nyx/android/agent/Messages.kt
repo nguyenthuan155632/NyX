@@ -68,7 +68,7 @@ internal fun Said(
     onPointed: (at: Int) -> Unit,
     onHold: () -> Unit,
 ) {
-    val underWay = echo == Echo.State.Waiting || echo == Echo.State.Sending
+    val underWay = echo == Echo.State.Waiting || echo == Echo.State.Sending || echo == Echo.State.First
     // Nothing is added below it, so nothing moves when it is there.
     val strength by animateFloatAsState(if (underWay) UNDER_WAY else 1f, label = "strength")
     val said = if (underWay) stringResource(R.string.agent_echo_sending) else null
@@ -82,19 +82,27 @@ internal fun Said(
             if (entry.words.isNotBlank()) Bubble(entry.words, said, onHold)
             entry.prompt.files.forEach { FileChip(it) }
             entry.pointed.forEachIndexed { at, target -> PointedChip(target) { onPointed(at) } }
-            if (entry.prompt.queued) Queued()
-            if (echo is Echo.State.Unsure) Unsure(echo.message, onTakeBack)
+            if (entry.prompt.queued) Below(stringResource(R.string.agent_echo_queued))
+            if (echo == Echo.State.First) Below(stringResource(R.string.agent_first_waits))
+            if (echo is Echo.State.Unsure) if (echo.missed) Missed(echo.message, onTakeBack) else Unsure(echo.message, onTakeBack)
         }
     }
 }
 
 private const val UNDER_WAY = 0.55f
 
-/** The agent works, and reads it when it comes to that. */
+/** Why the agent has not read it yet. */
 @Composable
-private fun Queued() = Row(horizontalArrangement = Arrangement.spacedBy(Space.s4), verticalAlignment = Alignment.CenterVertically) {
+private fun Below(why: String) = Row(horizontalArrangement = Arrangement.spacedBy(Space.s4), verticalAlignment = Alignment.CenterVertically) {
     GlyphIcon(Glyphs.Clock, 14.dp, Nyx.colors.muted)
-    Text(stringResource(R.string.agent_echo_queued), style = NyxType.small, color = Nyx.colors.muted)
+    Text(why, style = NyxType.small, color = Nyx.colors.muted)
+}
+
+/** The agent never got it, which is nobody's fault. Only the person sends it again. */
+@Composable
+private fun Missed(why: String, onTakeBack: () -> Unit) = Column(horizontalAlignment = Alignment.End) {
+    Text(why, style = NyxType.small, color = Nyx.colors.muted, textAlign = TextAlign.End)
+    QuietButton(stringResource(R.string.agent_echo_take_back), onTakeBack)
 }
 
 /** Whether it arrived is not known here. Only the person sends it again, from the field. */
@@ -154,21 +162,22 @@ private fun Modifier.held(text: () -> String, onHold: () -> Unit): Modifier {
     }
 }
 
-/** What can be done with a message. */
+/** What can be done with a message. With a [title] it is one whose words are not in the conversation, and they come first. */
 @Composable
-internal fun MessageSheet(text: String, isMarkdown: Boolean, onDismiss: () -> Unit) {
+internal fun MessageSheet(text: String, isMarkdown: Boolean, onDismiss: () -> Unit, title: String? = null) {
     var selecting by rememberSaveable { mutableStateOf(false) }
     val copy = rememberCopy()
-    NyxSheet(onDismiss, title = if (selecting) stringResource(R.string.agent_select) else null) { close ->
-        if (selecting) {
+    NyxSheet(onDismiss, title = title ?: if (selecting) stringResource(R.string.agent_select) else null) { close ->
+        if (selecting || title != null) {
             SelectionContainer { if (isMarkdown) MarkdownText(text, exact = true) else Text(text, style = NyxType.lead) }
-        } else {
+        }
+        if (!selecting) {
             Column {
                 ListRow(stringResource(R.string.agent_copy), glyph = Glyphs.Copy, onClick = {
                     copy(text)
                     close {}
                 })
-                ListRow(stringResource(R.string.agent_select), glyph = Glyphs.Select, onClick = { selecting = true })
+                if (title == null) ListRow(stringResource(R.string.agent_select), glyph = Glyphs.Select, onClick = { selecting = true })
             }
         }
     }

@@ -39,14 +39,25 @@ import dev.nyx.android.design.KeyShape
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.Space
+import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
+import dev.nyx.android.link.AgentItem.Thought
 import dev.nyx.android.words.rememberWords
 
-/** The steps between two messages as one quiet line. Unfolded, each has a line of its own that leads to its detail. */
+/**
+ * The steps and thoughts between two messages, which is the [work], as one quiet line. Unfolded, each has a line of its own
+ * that leads to its detail.
+ */
 @Composable
-fun StepGroup(steps: List<Step>, open: Boolean, onToggle: () -> Unit, onStep: (Step) -> Unit) {
+fun StepGroup(work: List<AgentItem>, open: Boolean, onToggle: () -> Unit, onStep: (Step) -> Unit, onThought: (Thought) -> Unit = {}) {
     val colors = Nyx.colors
-    val alone = steps.singleOrNull()
+    val steps = work.filterIsInstance<Step>()
+    val thoughts = work.filterIsInstance<Thought>()
+    val told = thoughts.filter { it.hasText }
+    // What is the only thing to open opens at once.
+    val alone = steps.singleOrNull().takeIf { told.isEmpty() }
+    val single = alone != null || steps.isEmpty() && told.size <= 1
+    val leads = steps.isNotEmpty() || told.isNotEmpty()
     // Those that were denied are counted for themselves.
     val failed = steps.count { it.failed && (alone != null || !it.denied) }
     val turn by animateFloatAsState(if (open) 90f else 0f, label = "turn")
@@ -56,20 +67,21 @@ fun StepGroup(steps: List<Step>, open: Boolean, onToggle: () -> Unit, onStep: (S
             Modifier
                 .clip(KeyShape)
                 .clickable(
-                    onClickLabel = stringResource(if (open) R.string.close else R.string.open),
+                    enabled = leads,
+                    onClickLabel = stringResource(if (open && !single) R.string.close else R.string.open),
                     role = Role.Button,
-                    onClick = { if (alone != null) onStep(alone) else onToggle() },
+                    onClick = { if (alone != null) onStep(alone) else if (single) onThought(told.single()) else onToggle() },
                 )
-                .semantics { if (alone == null) stateDescription = state }
+                .semantics { if (!single) stateDescription = state }
                 .heightIn(min = Space.touch)
                 .padding(end = Space.s8),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            GlyphIcon((steps.lastOrNull { it.kind != Step.Kind.Other } ?: steps.last()).kind.glyph(), 18.dp, if (failed > 0) colors.bad else colors.muted)
+            GlyphIcon((steps.lastOrNull { it.kind != Step.Kind.Other } ?: steps.lastOrNull())?.kind?.glyph() ?: Glyphs.Thought, 18.dp, if (failed > 0) colors.bad else colors.muted)
             Text(
                 buildAnnotatedString {
-                    append(stepsInWords(steps, rememberWords()))
+                    append(stepsInWords(work, rememberWords()))
                     if (failed > 0) {
                         append(" · ")
                         val words = alone?.result ?: pluralStringResource(R.plurals.agent_steps_failed, failed, failed)
@@ -82,9 +94,14 @@ fun StepGroup(steps: List<Step>, open: Boolean, onToggle: () -> Unit, onStep: (S
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
-            GlyphIcon(Glyphs.Forward, 13.dp, colors.muted, Modifier.graphicsLayer { rotationZ = turn })
+            if (leads) GlyphIcon(Glyphs.Forward, 13.dp, colors.muted, Modifier.graphicsLayer { rotationZ = if (single) 0f else turn })
         }
-        if (open && alone == null) for (step in steps) StepLine(step) { onStep(step) }
+        if (open && !single) {
+            for (item in work) {
+                if (item is Step) StepLine(item) { onStep(item) }
+                if (item is Thought) ThoughtLine(item) { onThought(item) }
+            }
+        }
     }
 }
 

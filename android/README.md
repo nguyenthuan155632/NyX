@@ -28,6 +28,9 @@ its place.
 | Pictures in a terminal (`term_pictures`) | each in its cells, on the screen and in the history, as large as the text is; a tap opens it with the screen for itself. It is read as it comes into view, and once more when the text became much larger. Where the Mac tells of 100 and there are more, **+4 pictures** stands at the place of the next one | its cells are empty |
 | Conversation of an agent (`agent`) | live, with answers and replies; under the name the model, the effort, the context and the cost, and a tap shows the rest. Its subagents are a row where they were started, and one tap away from anywhere: from the bar at the top and, while one works, from a line over the field. Each leads to its own conversation, to read; a question of one says who asks | a line of text answers it, or its terminal opens |
 | Another session like it (`agent_like`) | **New session** in the sheet of the **+** beside the reply opens a tab with a new agent: the same program, model, effort, mode and folder. The app goes there once the agent has started, or to its terminal when none shows up within 15 seconds, unless the person has left the page meanwhile | nothing offers it |
+| What an agent thought and what its terminal says (`agent_notes`) | thoughts are among the steps, "Thought for 10s", and open where there is a text; "Worked for 51s", an interruption, a recap, an error and others are lines between the messages. A kind that is new is shown as a plain one | the conversation has neither |
+| A new session with options (`new_session`) | **New session** over the tabs asks for the folder, one that is open on the Mac, and for a shell, Claude Code or Codex. An agent also gets a model, an effort, a mode and a first prompt, as far as the Mac offers them. All but the folder and the prompt are remembered. The app goes there as above, and the prompt stands in the conversation until the agent has it | **New tab** opens a shell |
+| The menu of a tab (`tab_menu`) | the three dots on its card: **New session here**, **Rename**, **Reset name** for one that was given, and **Close tab**, which asks first when something runs in it | there are no dots |
 | Changes (`git`) | live; a row drawn to the right is staged or unstaged | the page says so |
 | Discarding (`git_discard`) | a row drawn to the left, its menu and the page of its diff ask whether to discard it, **Discard all…** is in the menu beside **Stage all**; **Undo** stays until the next change or until the page is left | nothing offers it |
 | Findings (`findings`) | live | the page says so |
@@ -35,6 +38,8 @@ its place.
 | Pictures for the Mac (`upload`) | **+** beside the reply takes up to 4 from the library, the camera or the clipboard; other apps, the keyboard and a drag bring them too. In a terminal the picture key pastes the path of one | nothing offers it |
 | Any other file (`upload_files`) | **File** in the same sheet, and **Share** of any app; it goes as it is, up to the size in the `limits` of the Mac, 32 MB. Pictures and files together are at most 4 | only pictures are offered, up to 12 MB |
 | Notifications | buttons for what an agent asks | the plain question, with a text field |
+
+Editors are for the Mac alone: no pane with one is shown, and no tab that has nothing else.
 
 Some of it also needs a switch in the Phone panel of NyX. While one is off, the page says so in the words of the Mac:
 
@@ -137,10 +142,10 @@ parts together and `main/MainScreen` leads from page to page.
 
 | Folder | What is in it |
 | --- | --- |
-| `link` | What the app knows of a Mac, as interfaces and data. `link/real` reaches a real one through the Rust library: `Keeper` holds the session, `Wire` shares it, and each `Rust…Link` is on it. `link/fake` is the sample |
+| `link` | What the app knows of a Mac, as interfaces and data. `link/real` reaches a real one through the Rust library: `Keeper` holds the session, `Wire` shares it, and each `Rust…Link` is on it. `link/fake` is the sample. `SwitchLink` is the one that everybody uses, and leaves out the editors (`withoutEditors`) |
 | `pair` | The first screen, the scanner, links that are pasted, shared or opened |
-| `home` | The workspace. `home/wide` is for foldables and tablets |
-| `agent` | The conversation of an agent and its questions. `agent/sub` is that of a subagent, `agent/commands` what is offered after a `/`: a part of a name is completed there and never sent |
+| `home` | The workspace. `home/wide` is for foldables and tablets, `home/tabs` has the menu of a tab and the sheets for a new session, a name and closing |
+| `agent` | The conversation of an agent and its questions. `agent/steps` has what it did and thought, `NoticeLine` what its terminal says. `agent/sub` is that of a subagent, `agent/commands` what is offered after a `/`: a part of a name is completed there and never sent |
 | `attach` | Pictures and files on their way to the Mac. `Preparer` makes a file of what was picked: upright, smaller, without where it was taken; any other file is copied as it is (`Documents`). `Attachments` sends it, `Outgoing` hands it to an agent with the text, `Echoes` keeps what was said until the Mac tells it (`Reconcile`), `Pasting` to a terminal, and `Outbox` keeps both for every pane |
 | `terminal` | A pane as a terminal: drawing, keys, selection. `terminal/pictures` has the pictures among its text: `Placed` says in which lines each is, `PictureArea` where that is on the view, and `PaneShots` which is read next |
 | `voice` | Speech recognition, and spoken words as typed commands. `Dictation` starts a recogniser again after every pause, until the person stops it; `VoiceSheet` puts the text into the field |

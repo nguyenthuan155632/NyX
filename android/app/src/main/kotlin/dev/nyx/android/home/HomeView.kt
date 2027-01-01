@@ -1,7 +1,11 @@
 package dev.nyx.android.home
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
+import dev.nyx.android.R
+import dev.nyx.android.home.tabs.TabMenuActions
 import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.Pane
@@ -29,7 +33,18 @@ class HomeActions(
     val answers: ((pane: Long) -> AskAnswers)? = null,
     /** To the pictures of a web page. */
     val openPage: ((pane: Long) -> Unit)? = null,
+    /** Asks what is to run in a new tab. Null while the Mac can only open an empty one. */
+    val newSession: ((window: Long) -> Unit)? = null,
+    /** What can be done with a tab. Null while the Mac has no way to do it. */
+    val tabMenu: TabMenuActions? = null,
 ) {
+    /** In a new tab: what the person chooses, or a shell where the Mac has no more to offer. */
+    fun openNew(window: Long) = if (newSession != null) newSession.invoke(window) else newTab(window)
+
+    /** What the button to [openNew] says. */
+    val newLabel: String
+        @Composable get() = stringResource(if (newSession == null) R.string.home_new_tab else R.string.new_session)
+
     /** An agent opens as a conversation, a web page as its picture, everything else as a terminal. */
     fun open(window: Long, tab: Tab, pane: Long) {
         val kind = tab.panes.find { it.id == pane }?.kind

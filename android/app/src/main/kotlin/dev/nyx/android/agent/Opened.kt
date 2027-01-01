@@ -11,9 +11,11 @@ import dev.nyx.android.agent.pictures.PictureViewer
 import dev.nyx.android.agent.pictures.Pictures
 import dev.nyx.android.agent.pictures.shotsOf
 import dev.nyx.android.agent.steps.StepSheet
+import dev.nyx.android.agent.steps.thoughtInWords
 import dev.nyx.android.link.AgentItem
+import dev.nyx.android.words.rememberWords
 
-/** What was opened over the conversation: at most one of a step, a message and a picture, by its id or key. */
+/** What was opened over the conversation: at most one of a step, a message, a note and a picture, by its id or key. */
 internal class Opened(private val get: () -> String?, private val set: (String?) -> Unit, onAgent: (AgentItem.Step) -> Unit) {
     fun close() = set(null)
 
@@ -23,6 +25,7 @@ internal class Opened(private val get: () -> String?, private val set: (String?)
         step = { set(STEP + it.id) },
         picture = { set(PICTURE + it.key) },
         message = { set(MESSAGE + it) },
+        note = { set(MESSAGE + it) },
         pointed = { id, at -> set("$POINTED$at $id") },
         agent = onAgent,
     )
@@ -53,6 +56,8 @@ internal fun OpenedOverPage(opened: Opened, items: List<AgentItem>, pictures: Pi
         when (val item = items.find { it.id == id }) {
             is AgentItem.Prompt -> MessageSheet(Entry.Said(item).words, isMarkdown = false, opened::close)
             is AgentItem.Message -> MessageSheet(item.markdown, isMarkdown = true, opened::close)
+            is AgentItem.Thought -> MessageSheet(item.text.orEmpty(), isMarkdown = true, opened::close, thoughtInWords(listOf(item), rememberWords()))
+            is AgentItem.Notice -> MessageSheet(item.text.orEmpty(), isMarkdown = true, opened::close, noticeInWords(item, rememberWords()))
             else -> Unit
         }
     }

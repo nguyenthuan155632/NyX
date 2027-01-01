@@ -50,7 +50,7 @@ internal fun rememberEchoed(outgoing: Outgoing?, view: AgentView, pictures: Pict
     val shown = remember(outgoing, pictures) { EchoPictures(outgoing, pictures) }
     return remember(view.items, view.isRead, all, places, shown) {
         // Alone they would stand where the whole conversation is about to be.
-        if (view.items.isEmpty() && !view.isRead) return@remember Echoed(view.items, emptyMap(), shown)
+        if (view.items.isEmpty() && !view.isRead && all.none { it.state == Echo.State.First }) return@remember Echoed(view.items, emptyMap(), shown)
         shown.names = places.entries.associate { (prompt, echo) -> echo to prompt }
         shown.order = if (places.isEmpty()) emptyMap() else view.items.filterIsInstance<AgentItem.Prompt>().filter { it.id in places }.associate { places.getValue(it.id) to it.pictures.map { of -> of.id } }
         Echoed(withEchoes(view.items, all, places, echoes.told), all.associate { it.id to it.state }, shown)

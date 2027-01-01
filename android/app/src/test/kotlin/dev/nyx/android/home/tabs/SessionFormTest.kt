@@ -1,0 +1,71 @@
+package dev.nyx.android.home.tabs
+
+import dev.nyx.android.link.SessionFolder
+import dev.nyx.android.link.SessionModel
+import dev.nyx.android.link.SessionOptions
+import dev.nyx.android.link.SessionProgram
+import dev.nyx.android.link.TabClosing
+import dev.nyx.android.link.TabOrder
+import dev.nyx.android.settings.SessionChoice
+import dev.nyx.android.settings.SessionPicks
+import dev.nyx.android.words.phoneWords
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SessionFormTest {
+    private val options = SessionOptions(
+        listOf(SessionFolder("a", "~/a"), SessionFolder("b", "~/b")),
+        listOf(SessionProgram("shell"), SessionProgram("claude", listOf(SessionModel("m", "Opus")), listOf("low"), listOf("plan")), SessionProgram("codex", efforts = listOf("low"))),
+    )
+
+    private fun form(last: SessionChoice = SessionChoice(), folder: String? = null, at: String? = null) = formOf(options, last, folder, at)
+
+    @Test
+    fun `it begins with an agent, in the folder of the tab, and the one that was tapped goes before`() {
+        assertEquals("claude", form().program?.program)
+        assertEquals(listOf("a", "b", "a", "a"), listOf(form(), form(at = "~/b"), form(folder = "a", at = "~/b"), form(at = "~/gone")).map { it.folder?.id })
+    }
+
+    @Test
+    fun `what was chosen last is there again, without what is not offered any more`() {
+        val last = SessionChoice("claude", mapOf("claude" to SessionPicks("gone", "low", "plan"), "codex" to SessionPicks(effort = "low")))
+        assertEquals(TabOrder(1, "a", "claude", null, "low", "plan", "Go"), form(last).order(1, " Go "))
+        assertEquals("low", form(last.copy(program = "codex")).picks.effort)
+        assertEquals("claude", form(last.copy(program = "gone")).program?.program)
+    }
+
+    @Test
+    fun `only what the Mac offers is asked for, and a shell gets neither options nor a prompt`() {
+        assertEquals(Pick.entries.toList(), form().asks)
+        assertEquals(listOf(Pick.Folder, Pick.Effort), form(SessionChoice("codex")).asks)
+        val shell = form(SessionChoice("shell"))
+        assertEquals(listOf(Pick.Folder), shell.asks)
+        assertEquals(TabOrder(1, "a", "shell"), shell.order(1, "rm -rf build"))
+        assertNull(formOf(SessionOptions(), SessionChoice(), null, null).order(1, ""))
+    }
+
+    @Test
+    fun `a choice is kept for its program`() {
+        val one = SessionChoice().with(form(), Pick.Effort, "low")
+        assertEquals("claude" to SessionPicks(effort = "low"), one.program to one.options["claude"])
+        val two = one.with(form(one.copy(program = "codex")), Pick.Effort, "low")
+        assertEquals(setOf("claude", "codex"), two.options.keys)
+        assertEquals(two, two.with(form(two), Pick.Folder, "b"))
+    }
+
+    @Test
+    fun `what runs in a tab is told in lines, and the rest is counted`() {
+        val words = phoneWords()
+        fun lines(commands: List<String>, others: Int) = runningLines(TabClosing.Running(commands, others), words)
+        assertEquals(listOf("pnpm dev"), lines(listOf("pnpm dev"), 0))
+        assertEquals(listOf("pnpm dev", "and 2 more"), lines(listOf("pnpm dev"), 2))
+        assertEquals(listOf("1 program"), lines(emptyList(), 1))
+        assertEquals("and 3 more", lines(List(8) { "c$it" }, 1).last())
+    }
+}

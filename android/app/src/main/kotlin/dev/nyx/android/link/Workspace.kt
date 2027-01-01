@@ -3,11 +3,16 @@ package dev.nyx.android.link
 import dev.nyx.android.words.ShownText
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.Json
 
 /** A snapshot of everything open in NyX on the Mac. The JSON uses the property names as they are here. */
 @Serializable
-data class Workspace(val windows: List<Window>)
+data class Workspace(
+    val windows: List<Window>,
+    /** The panes that [withoutEditors] has left out. */
+    @Transient val editors: Set<Long> = emptySet(),
+)
 
 @Serializable
 data class Window(val id: Long, val number: Int, val tabs: List<Tab>)
@@ -20,6 +25,8 @@ data class Tab(
     val branch: String?,
     val layout: Layout,
     val panes: List<Pane>,
+    /** The person gave it its name. Otherwise it makes its [title] itself. */
+    val named: Boolean = false,
 )
 
 /** The split tree of a tab. */
@@ -78,6 +85,7 @@ data class Pane(
 /** Reads and writes [Workspace]. A newer Mac may send fields this app does not know yet. */
 val WorkspaceJson = Json {
     ignoreUnknownKeys = true
+    serializersModule = NewerItems
     classDiscriminator = "type"
 }
 

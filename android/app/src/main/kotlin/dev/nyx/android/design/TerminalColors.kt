@@ -32,16 +32,16 @@ data class TerminalColors(
 
     companion object {
         val Dark = TerminalColors(
-            background = Color(0xFF171411),
-            foreground = Color(0xFFE9E0D3),
+            background = Color(0xFF0F0F0F),
+            foreground = Color(0xFFF5F5F5),
             selection = Color(0xFF5A3A2B),
             cursor = Color(0xFFE2906C),
-            edge = Color(0xFF332D27),
+            edge = Color(0xFF2B2B2B),
             ansi = listOf(
-                Color(0xFF4A433B), Color(0xFFE27D6C), Color(0xFFA3BC82), Color(0xFFDDB56A),
-                Color(0xFF8FB0D2), Color(0xFFC79BC0), Color(0xFF86BDB4), Color(0xFFD8CFC2),
-                Color(0xFFA2978A), Color(0xFFF09C8C), Color(0xFFBBD29B), Color(0xFFEDCB88),
-                Color(0xFFABC8E6), Color(0xFFDBB5D4), Color(0xFFA3D4CB), Color(0xFFFAF4EA),
+                Color(0xFF454545), Color(0xFFE27D6C), Color(0xFFA3BC82), Color(0xFFDDB56A),
+                Color(0xFF8FB0D2), Color(0xFFC79BC0), Color(0xFF86BDB4), Color(0xFFDADADA),
+                Color(0xFF9A9A9A), Color(0xFFF09C8C), Color(0xFFBBD29B), Color(0xFFEDCB88),
+                Color(0xFFABC8E6), Color(0xFFDBB5D4), Color(0xFFA3D4CB), Color(0xFFFFFFFF),
             ),
             isDark = true,
         )

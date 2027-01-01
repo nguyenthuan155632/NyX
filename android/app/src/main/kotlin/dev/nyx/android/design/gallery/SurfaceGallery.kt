@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.agent.NoticeLine
 import dev.nyx.android.agent.steps.StepGroup
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.EmptyState
@@ -36,6 +37,7 @@ import dev.nyx.android.design.SkeletonBar
 import dev.nyx.android.design.Wordmark
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step.Kind
+import dev.nyx.android.link.NoticeKind
 
 /** The card of a tab, which stands between these two on the board, belongs to the home screen. */
 @Composable
@@ -47,7 +49,13 @@ internal fun CardGallery() = BoardPart {
         }
     }
     val step = AgentItem.Step("edit", Kind.Edit, "Edited timeout.ts", added = 12, removed = 4)
-    StepGroup(listOf(step, step.copy(id = "run", kind = Kind.Run, title = "Ran pnpm test")), open = true, onToggle = {}, onStep = {})
+    val thought = AgentItem.Thought("thought", "The timer starts too late.", 10)
+    StepGroup(listOf(thought, step, step.copy(id = "run", kind = Kind.Run, title = "Ran pnpm test")), open = true, onToggle = {}, onStep = {})
+    Column {
+        NoticeLine(AgentItem.Notice("worked", NoticeKind.Worked, "Worked for 51s"), onOpen = {})
+        NoticeLine(AgentItem.Notice("recap", NoticeKind.Recap, "Recap", "The login holds now."), onOpen = {})
+        NoticeLine(AgentItem.Notice("error", NoticeKind.Error, "API Error: 529 Overloaded"), onOpen = {})
+    }
 }
 
 @Composable

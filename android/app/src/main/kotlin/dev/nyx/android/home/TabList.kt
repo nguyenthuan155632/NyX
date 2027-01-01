@@ -24,6 +24,7 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.QuietButton
+import dev.nyx.android.home.tabs.TabMenu
 import dev.nyx.android.link.Window
 import dev.nyx.android.words.headline
 import dev.nyx.android.words.rememberWords
@@ -52,12 +53,18 @@ internal fun LazyListScope.waitingCards(home: HomeView, modifier: Modifier = Mod
 internal fun LazyListScope.windows(home: HomeView, columns: Int = 1, modifier: Modifier = Modifier) {
     for (window in home.workspace?.windows.orEmpty()) {
         item(key = "window ${window.id}", contentType = "window") {
-            WindowHeader(window, home.online, onNewTab = { home.actions.newTab(window.id) }, modifier)
+            WindowHeader(window, home, modifier)
         }
         items(window.tabs.chunked(columns), key = { "tab ${it.first().id}" }, contentType = { "tab" }) { row ->
             Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (tab in row) {
-                    TabCard(tab, home.now, onOpen = { home.onOpen(window.id, tab, it) }, Modifier.weight(1f))
+                    TabCard(
+                        tab,
+                        home.now,
+                        onOpen = { home.onOpen(window.id, tab, it) },
+                        Modifier.weight(1f),
+                        menu = home.actions.tabMenu?.let { { TabMenu(window.id, tab, it, enabled = home.online) } },
+                    )
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -80,7 +87,7 @@ internal fun HomeHeadline(home: HomeView, modifier: Modifier = Modifier, style: 
 }
 
 @Composable
-private fun WindowHeader(window: Window, online: Boolean, onNewTab: () -> Unit, modifier: Modifier) {
+private fun WindowHeader(window: Window, home: HomeView, modifier: Modifier) {
     val colors = Nyx.colors
     Row(
         modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -100,10 +107,10 @@ private fun WindowHeader(window: Window, online: Boolean, onNewTab: () -> Unit, 
             color = colors.muted,
         )
         QuietButton(
-            stringResource(R.string.home_new_tab),
-            onNewTab,
+            home.actions.newLabel,
+            { home.actions.openNew(window.id) },
             Modifier.layoutTrim(top = 4.dp, bottom = 8.dp),
-            enabled = online,
+            enabled = home.online,
             glyph = Glyphs.Plus,
             // The whole list is faded then.
             disabledColor = colors.onTint,

@@ -33,6 +33,11 @@ Names that differ from the boards:
 | Text, Quiet text | `ink`, `muted` |
 | Finished, Working, Problem | `finished`, `working`, `problem`, each with a `Soft` colour for its ground |
 
+The dark theme is neutral: the grounds, the lines and the quiet text are greys without a tone, from `#141414` for a screen over
+`#212121` for a card to `#2B2B2B` for what is recessed, and the text is white. The accent and the colours of states are the only
+ones with a tone, and their soft forms keep it, so that a chip or the chosen pane is told from a grey one. `window_background` in
+`res/values-night` is the same as `background`. Text has a contrast of at least 4.5 to 1 on each of them.
+
 Colour is never the only sign: a state has an icon or a word beside its colour.
 
 ## Components
@@ -46,8 +51,11 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | Tag | `Tag` with a `Tone` | soft colours, `TagShape` | A short fact, such as a severity. `Tone.Grave` has the full colour. |
 | Badge | `CountBadge` | `accent` | A number on an icon. |
 | Question card | `QuestionCard` | `accent`, `QuestionShape` | An agent waits. Nothing else fills a card with the accent. |
-| Folded steps | `StepGroup` (package `agent.steps`), `ChangeCount` | `muted` | What an agent did between two messages, on one quiet line. Unfolded, each step has a line that opens its sheet. |
+| Folded steps | `StepGroup` (package `agent.steps`), `ChangeCount` | `muted` | What an agent did between two messages, on one quiet line. Unfolded, each step has a line that opens its sheet, and each thought one that opens what was thought, if that is known. |
+| Notice | `NoticeLine` (package `agent`) | `muted`, `bad` for an error | What the terminal of an agent says beside the conversation. One line with an icon for what it is about. |
 | Tab card | `NyxCard`, `Divider` | `card`, `CardShape` | Any other card. |
+| Tab menu | `TabMenu` (package `home.tabs`), with `Menu` | `muted`, `card`, `line` | The three dots at the end of a tab card: a new session in its folder, its name, closing it. |
+| New session | `NewSessionSheet` (package `home.tabs`) | `card`, `sunken` | Where, what and with which first prompt. A choice from a list takes the place of the sheet's content and leads back to it. |
 | Split picture | `SplitPicture` with a `SplitSize`, `LayoutMiniature` for the panes of a tab | `sunken`, `accent` | How a tab is split, in small. |
 | Split | `SplitPanes` | | Real content in the places of a `Layout`. |
 | Pane strip | `PaneStrip` (package `terminal`) | `tint` | Switches between the panes of a tab. It scrolls when the names do not fit. |
@@ -104,6 +112,12 @@ switch to the terminal are theirs. The rest reads as a chat:
   table and code scroll sideways in their own box and never widen the page.
 - Steps between two messages are one line in words. Those that were denied, and those that are not done yet, are counted apart. Pictures stand below that line, never inside it. What the agent does
   now is the last line, with `WorkingDots`.
+- A thought is among those steps, in its place, and the folded line begins with it: "Thought for 10s, read 3 files". It has an
+  arrow only when there is a text to read. Thoughts between two subagents come after their row, which stays whole.
+- What the terminal says beside the conversation, such as "Worked for 51s" or that the agent was interrupted, is a quiet line
+  between the messages. Only an error has a colour. One with more to say has an arrow and opens in the sheet of a message.
+- The first prompt of a new session stands there from the start and says that it goes to the agent once that is ready. If it is not
+  there after two minutes, it says that quietly, and a tap puts it into the field.
 - Subagents started one after the other are one row between the lines of steps, "3 agents · 2 working · 1 done", which
   unfolds to a line for each: its state, its name, cut in the middle, and its time. A single one is only its line.
 - All of them are in the sheet "Agents": who asks first, then who works, then who was the last to end, each with its

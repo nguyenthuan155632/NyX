@@ -66,6 +66,8 @@ class SettingsStore(
 
     fun choosePictureSize(size: PictureSize) = update { it.copy(pictureSize = size) }
 
+    fun chooseSession(choice: SessionChoice) = update { it.copy(newSession = choice) }
+
     fun rememberAskedToNotify() = update { it.copy(askedToNotify = true) }
 
     private fun read(): Settings = try {

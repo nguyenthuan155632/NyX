@@ -108,6 +108,8 @@ class ConversationTaps(
     val pointed: (id: String, at: Int) -> Unit,
     /** The conversation of the subagent that this step started. */
     val agent: (AgentItem.Step) -> Unit = {},
+    /** What the agent thought, or the rest of a notice. */
+    val note: (id: String) -> Unit = {},
 )
 
 /**
@@ -284,12 +286,13 @@ private fun Whole(
 ) = when (entry) {
     is Entry.Said -> Said(entry, pictures, online, echoes.states[entry.key], { echoes.onTakeBack(entry.key) }, taps.picture, { taps.pointed(entry.prompt.id, it) }) { taps.message(entry.prompt.id) }
     is Entry.Steps -> Column {
-        StepGroup(entry.steps, open, { onToggle(entry.key) }, taps.step)
+        StepGroup(entry.work, open, { onToggle(entry.key) }, taps.step) { taps.note(it.id) }
         if (entry.shots.isNotEmpty()) {
             PictureRow(entry.shots, pictures, online, taps.picture, Modifier.padding(top = Space.s4, bottom = Space.s8))
         }
     }
     is Entry.Agents -> SubAgentGroup(entry.steps, open, team, { onToggle(entry.key) }, taps.agent)
+    is Entry.Noted -> NoticeLine(entry.notice) { taps.note(entry.notice.id) }
     is Entry.Answer -> Unit
 }
 
@@ -297,6 +300,8 @@ private fun Whole(
 private val Line.members: List<AgentItem.Step> get() = ((content as? Line.Content.Whole)?.entry as? Entry.Agents)?.steps.orEmpty()
 
 private fun goesOn(last: AgentItem?, space: Dp): Dp = when {
+    last is AgentItem.Thought -> 0.dp
+    last is AgentItem.Notice -> Space.s8
     last !is AgentItem.Step -> space
     last.agent != null -> Space.s8
     else -> 0.dp

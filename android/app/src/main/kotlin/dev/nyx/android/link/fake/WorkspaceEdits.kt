@@ -4,6 +4,7 @@ import dev.nyx.android.link.Layout
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.without
 
 
 /** Puts [added] to the right of [pane], or below it. */
@@ -13,7 +14,7 @@ fun Workspace.split(pane: Long, right: Boolean, added: Pane): Workspace = change
 
 /** Without [pane]. Its neighbour takes the room, and a tab goes with its last pane. */
 fun Workspace.without(pane: Long): Workspace = changeTabOf(pane) { tab ->
-    tab.layout.without(pane)?.let { layout ->
+    tab.layout.without(setOf(pane))?.let { layout ->
         tab.copy(layout = layout, panes = tab.panes.filter { it.id != pane })
     }
 }
@@ -43,11 +44,7 @@ private fun Layout.split(pane: Long, right: Boolean, added: Long): Layout = when
     is Layout.Split -> copy(first = first.split(pane, right, added), second = second.split(pane, right, added))
 }
 
-private fun Layout.without(pane: Long): Layout? = when (this) {
-    is Layout.Leaf -> takeIf { it.pane != pane }
-    is Layout.Split -> {
-        val first = first.without(pane)
-        val second = second.without(pane)
-        if (first != null && second != null) copy(first = first, second = second) else first ?: second
-    }
-}
+/** With the tab with this [id] as [change] makes it, or without it. */
+fun Workspace.changeTab(id: Long, change: (Tab) -> Tab?): Workspace = copy(
+    windows = windows.map { window -> window.copy(tabs = window.tabs.mapNotNull { if (it.id == id) change(it) else it }) },
+)

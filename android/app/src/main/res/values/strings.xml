@@ -408,6 +408,9 @@
     <string name="agent_echo_queued">Queued</string>
     <string name="agent_echo_unsure">May not have been sent</string>
     <string name="agent_echo_missed">The Mac took it, but it is not in the conversation.</string>
+    <!-- Under the first prompt of a new session -->
+    <string name="agent_first_waits">Goes to the agent once it is ready</string>
+    <string name="agent_first_missed">The agent was not ready in time, so the Mac did not give it this.</string>
     <string name="agent_echo_closed">Android closed NyX before the Mac answered.</string>
     <string name="agent_echo_take_back">Put it back in the field</string>
     <string name="agent_may_have_it">The agent may have it already. Look before you send it again.</string>
@@ -523,6 +526,19 @@
         <item quantity="other">%1$d failed</item>
     </plurals>
     <string name="agent_thinking">Thinking</string>
+    <!-- What the agent thought, and for how long: "Thought for 2m 3s" -->
+    <string name="agent_thought">Thought</string>
+    <string name="agent_thought_seconds">Thought for %1$ds</string>
+    <string name="agent_thought_minutes">Thought for %1$dm %2$ds</string>
+    <!-- What the terminal of the agent says, where the Mac sends no title for it -->
+    <string name="agent_notice_from">Message from %1$s</string>
+    <string name="agent_notice_summary">Summary of the conversation so far</string>
+    <string name="agent_notice_recap">Recap</string>
+    <string name="agent_notice_compacted">Conversation compacted</string>
+    <string name="agent_notice_interrupted">Interrupted</string>
+    <string name="agent_notice_worked">Done</string>
+    <string name="agent_notice_error">The agent could not go on</string>
+    <string name="agent_notice_note">Note</string>
     <string name="agent_reading_older">Reading earlier messages</string>
     <string name="agent_to_latest">Go to the latest</string>
     <string name="agent_show_more">Show more</string>
@@ -1016,6 +1032,43 @@
     <string name="new_session_started">The new session is open in its own tab.</string>
     <string name="new_session_tab_only">The new tab is open on the Mac. No agent has shown up in it yet.</string>
 
+    <string name="new_session_shell">The new tab is open on the Mac.</string>
+    <string name="new_session_prompt_waits">No agent has shown up yet. Your first prompt goes to it once it has.</string>
+
+    <!-- What is chosen for a new session at the tabs -->
+    <string name="session_shell">Shell</string>
+    <string name="session_claude">Claude Code</string>
+    <string name="session_codex">Codex</string>
+    <string name="session_prompt">Describe a task</string>
+    <string name="session_start">Start session</string>
+    <string name="session_open_shell">Open a shell</string>
+    <string name="session_unset">As set on the Mac</string>
+    <string name="session_unset_note">What the program uses by itself</string>
+    <string name="session_no_folder">No folder is open on your Mac that a session could start in.</string>
+
+    <!-- The menu of a tab -->
+    <string name="tab_menu">More for %1$s</string>
+    <string name="tab_new_session">New session here</string>
+    <string name="tab_rename">Rename</string>
+    <string name="tab_reset_name">Reset name</string>
+    <string name="tab_close">Close tab</string>
+    <string name="tab_rename_title">Rename tab</string>
+    <string name="tab_rename_save">Save</string>
+    <string name="tab_name">Name of the tab</string>
+    <string name="tab_name_own">Automatic name</string>
+    <string name="tab_name_note">Leave it empty for the automatic name.</string>
+    <string name="tab_close_text">This is still running. Closing the tab stops it.</string>
+    <!-- After the commands that run in it -->
+    <plurals name="tab_runs_more">
+        <item quantity="one">and %1$d more</item>
+        <item quantity="other">and %1$d more</item>
+    </plurals>
+    <!-- When none of them has a name here -->
+    <plurals name="tab_runs_unnamed">
+        <item quantity="one">%1$d program</item>
+        <item quantity="other">%1$d programs</item>
+    </plurals>
+
     <!-- Pictures for the Mac -->
     <string name="attach_add">Add from the phone</string>
     <string name="attach_send">Send from the phone</string>
@@ -1124,6 +1177,9 @@
     <string name="do_ask_the_agent">ask the agent</string>
     <string name="do_ask_the_reviewer">ask the reviewer</string>
     <string name="do_clear_them">clear them</string>
+    <string name="do_close_the_tab">close the tab</string>
+    <string name="do_read_the_options">read what a new session can be</string>
+    <string name="do_rename_the_tab">rename the tab</string>
     <string name="do_close_the_pane">close the pane</string>
     <string name="do_commit">commit</string>
     <string name="do_dismiss_the_finding">dismiss the finding</string>

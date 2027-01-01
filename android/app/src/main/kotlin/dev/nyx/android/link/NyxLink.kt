@@ -97,6 +97,12 @@ enum class Feature(val id: String) {
 
     /** Another agent like one that is there, in a tab of its own. */
     NewSessions("agent_like"),
+
+    /** A tab with a program of choice in a folder that is open. */
+    NewTabs("new_session"),
+
+    /** The name of a tab, and its end. */
+    TabMenu("tab_menu"),
 }
 
 /** The app's only way to the NyX on the Mac. Every call returns at once; the flows tell what came of it. */

@@ -40,7 +40,7 @@ class FakeLink(
 
     /** It follows the state for as long as [scope] lives, so only once somebody asks. */
     override val limits: StateFlow<Limits> = MutableStateFlow(Limits(file = 32 * 1024 * 1024))
-    override val features: StateFlow<Set<Feature>?> = MutableStateFlow(Feature.entries.toSet())
+    override val features = MutableStateFlow<Set<Feature>?>(Feature.entries.toSet())
 
     override val run = MutableStateFlow(Run())
 

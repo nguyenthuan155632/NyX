@@ -5,13 +5,16 @@ import dev.nyx.android.link.AgentAsk.Option
 import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Message
+import dev.nyx.android.link.AgentItem.Notice
 import dev.nyx.android.link.AgentItem.Prompt
 import dev.nyx.android.link.AgentItem.Step
+import dev.nyx.android.link.AgentItem.Thought
 import dev.nyx.android.link.EditLine
 import dev.nyx.android.link.EditLine.Kind.Added
 import dev.nyx.android.link.EditLine.Kind.Gap
 import dev.nyx.android.link.EditLine.Kind.Removed
 import dev.nyx.android.link.EditLine.Kind.Same
+import dev.nyx.android.link.NoticeKind
 import dev.nyx.android.link.StepDetail
 
 /** The conversation of the agent designs. */
@@ -57,6 +60,7 @@ object SampleConversation {
     )
 
     val finished: List<AgentItem> = tested + listOf(
+        Thought("t1", "The migration ran, so the whole suite can be tried once more before I say that it holds.", 10),
         Step("s5", Step.Kind.Run, "Ran pnpm test auth", result = "25 passed"),
         Message(
             "m4",
@@ -65,6 +69,23 @@ object SampleConversation {
                 "- `session.ts` asks for a new token *once*, then gives up\n\n" +
                 "To try it yourself:\n\n```sh\npnpm test auth --watch\n```",
         ),
+        Notice("n1", NoticeKind.Worked, "Worked for 2m 14s"),
+        Notice("n2", NoticeKind.Recap, "Recap", "The login no longer times out. **Next**: run the migration in production."),
+    )
+
+    /** One of everything that the terminal of an agent says beside the conversation. */
+    val noticed: List<AgentItem> = listOf(
+        Notice("c1", NoticeKind.Compacted, "Conversation compacted"),
+        Notice("c2", NoticeKind.Summary, text = "The login timed out. The refresh timer was moved to `issuedAt`."),
+        Notice("c3", NoticeKind.Scheduled, "Scheduled task", "Look at the build again."),
+        Prompt("c4", "Is the build green now?"),
+        Thought("c5"),
+        Step("c6", Step.Kind.Read, "Read build.log"),
+        Notice("c7", NoticeKind.Task, "Background command \"pnpm build\" completed (exit code 0)"),
+        Notice("c8", NoticeKind.Agent, "reviewer", "I found nothing else in `session.ts`."),
+        Notice("c9", NoticeKind.Info, "Goal achieved"),
+        Notice("c10", NoticeKind.Error, "API Error: 529 Overloaded"),
+        Notice("c11", NoticeKind.Interrupted, "Interrupted by user"),
     )
 
     fun permission(since: Long) = AgentAsk.Permission(

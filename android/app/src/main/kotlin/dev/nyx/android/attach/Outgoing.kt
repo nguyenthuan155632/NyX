@@ -157,6 +157,15 @@ class Outgoing(
         brought = false
     }
 
+    /** The Mac is to tell the new agent in this pane [text] first. It stands in the conversation until it is there, or is not. */
+    fun begins(text: String) {
+        val echo = echoes.add(text, state = Echo.State.First)
+        scope.launch {
+            delay(FIRST_MS)
+            echoes.giveUp(echo, words.text(R.string.agent_first_missed))
+        }
+    }
+
     /** The conversation of the Mac has these: nothing of them is kept here. */
     fun told(echoes: List<Echo>) = echoes.forEach { echo -> echo.attached.forEach { pictures.remove(it.id) } }
 
@@ -413,5 +422,8 @@ class Outgoing(
 
     companion object {
         const val SETTLES_MS = 1_000L
+
+        /** The Mac waits two minutes for the agent, and what it typed takes a moment to be told. */
+        const val FIRST_MS = 135_000L
     }
 }

@@ -4,6 +4,7 @@ import dev.nyx.android.agent.pictures.Shot
 import dev.nyx.android.agent.pictures.shotsOf
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
+import dev.nyx.android.link.NoticeKind
 import dev.nyx.android.link.PilotPrompt
 
 // What the page makes of the items: messages, and steps folded together. Pure functions.
@@ -26,9 +27,15 @@ sealed interface Entry {
     /** The subagents that were started one after the other, by the steps that did it. */
     data class Agents(override val key: String, val steps: List<Step>) : Entry
 
-    /** Everything the agent did between two messages. */
-    data class Steps(override val key: String, val steps: List<Step>) : Entry {
+    /** Everything the agent did and thought between two messages: steps and thoughts, in their order. */
+    data class Steps(override val key: String, val work: List<AgentItem>) : Entry {
+        val steps: List<Step> = work.filterIsInstance<Step>()
         val shots: List<Shot> = shotsOf(steps)
+    }
+
+    /** What the terminal of the agent said beside the conversation. */
+    data class Noted(val notice: AgentItem.Notice) : Entry {
+        override val key get() = notice.id
     }
 }
 
@@ -40,7 +47,7 @@ class StepKeys {
     private val known = mutableMapOf<String, String>()
 
     /** [taken] are the keys of the groups before it. */
-    internal fun of(steps: List<Step>, taken: Set<String>): String {
+    internal fun of(steps: List<AgentItem>, taken: Set<String>): String {
         val key = steps.firstNotNullOfOrNull { step -> known[step.id]?.takeIf { it !in taken } }
             ?: steps.first { "steps ${it.id}" !in taken }.let { "steps ${it.id}" }
         steps.forEach { known[it.id] = key }
@@ -50,7 +57,9 @@ class StepKeys {
 
 fun entriesOf(items: List<AgentItem>, keys: StepKeys): List<Entry> {
     val entries = mutableListOf<Entry>()
-    val steps = mutableListOf<Step>()
+    val steps = mutableListOf<AgentItem>()
+    /** Thoughts between two subagents. They come after all of them, whose row would fall apart. */
+    val later = mutableListOf<AgentItem.Thought>()
     /** Whether [steps] started subagents. The two kinds do not mix. */
     var agents = false
     val taken = mutableSetOf<String>()
@@ -59,8 +68,18 @@ fun entriesOf(items: List<AgentItem>, keys: StepKeys): List<Entry> {
         if (steps.isEmpty()) return
         val key = keys.of(steps, taken)
         taken += key
-        entries += if (agents) Entry.Agents(key, steps.toList()) else Entry.Steps(key, steps.toList())
+        entries += if (agents) Entry.Agents(key, steps.filterIsInstance<Step>()) else Entry.Steps(key, steps.toList())
         steps.clear()
+        if (later.isEmpty()) return
+        agents = false
+        steps += later
+        later.clear()
+    }
+
+    /** With what comes after the subagents. */
+    fun endAll() {
+        endSteps()
+        endSteps()
     }
 
     // What the Mac says twice is one all the same: a list takes no two rows of one name.
@@ -71,16 +90,30 @@ fun entriesOf(items: List<AgentItem>, keys: StepKeys): List<Entry> {
                 agents = item.agent != null
                 steps += item
             }
+            is AgentItem.Thought -> if (agents && steps.isNotEmpty()) later += item else {
+                agents = false
+                steps += item
+            }
+            is AgentItem.Notice -> if (item.says) {
+                endAll()
+                entries += Entry.Noted(item)
+            }
+            is AgentItem.Unknown -> Unit
             is AgentItem.Prompt -> {
-                endSteps()
+                endAll()
                 entries += Entry.Said(item)
             }
             is AgentItem.Message -> {
-                endSteps()
+                endAll()
                 entries += Entry.Answer(item)
             }
         }
     }
-    endSteps()
+    endAll()
     return entries
 }
+
+/** One without any words is no line. What it is about can be enough. */
+private val AgentItem.Notice.says: Boolean
+    get() = !title.isNullOrBlank() || !text.isNullOrBlank() ||
+        kind !in setOf(NoticeKind.Info, NoticeKind.Task, NoticeKind.Agent, NoticeKind.Scheduled)

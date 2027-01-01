@@ -5,6 +5,7 @@ import dev.nyx.android.words.plainSymbols
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.modules.SerializersModule
 
 /** What the agent is doing. */
 @Serializable
@@ -100,6 +101,28 @@ sealed interface AgentItem {
         @Serializable
         enum class Kind { Read, Edit, Run, Search, Other }
     }
+
+    /** That the agent thought. Mostly neither how long nor what is known. */
+    @Serializable
+    @SerialName("thought")
+    data class Thought(override val id: String, val text: String? = null, val seconds: Int? = null) : AgentItem
+
+    /** What the terminal of the agent says beside the conversation. */
+    @Serializable
+    @SerialName("notice")
+    data class Notice(
+        override val id: String,
+        val kind: NoticeKind = NoticeKind.Info,
+        /** One line, for example "Worked for 51s". */
+        val title: ShownText? = null,
+        /** The rest of it, in Markdown. */
+        val text: String? = null,
+    ) : AgentItem
+
+    /** Something a newer Mac sends. It is never shown, and keeps its place for what is asked by the id of an item. */
+    @Serializable
+    @SerialName("unknown")
+    data class Unknown(override val id: String = "") : AgentItem
 }
 
 /** A file that went with a prompt. It is on the Mac, and only its [name] and [size] in bytes come from there. */
@@ -186,9 +209,15 @@ sealed interface AgentAsk {
     }
 }
 
+/** One item of a kind that this app does not know must not cost the whole conversation. */
+internal val NewerItems = SerializersModule {
+    polymorphicDefaultDeserializer(AgentItem::class) { AgentItem.Unknown.serializer() }
+}
+
 /** Reads and writes the parts of a conversation. A newer Mac may send fields this app does not know yet. */
 val AgentJson = Json {
     ignoreUnknownKeys = true
+    serializersModule = NewerItems
     classDiscriminator = "type"
 }
 

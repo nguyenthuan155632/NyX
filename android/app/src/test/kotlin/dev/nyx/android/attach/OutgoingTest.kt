@@ -600,4 +600,17 @@ class OutgoingTest {
         pass(2_000)
         assertEquals("9 d#4", mac.handed.last())
     }
+
+    @Test
+    fun `what a new agent is told first stands there until the Mac tells it, or says that it was not`() = with { out ->
+        out.begins("Fix the login")
+        out.begins("/review")
+        assertEquals(listOf(Echo.State.First, Echo.State.First), out.echoes.all.map { it.state })
+        pass(Outgoing.FIRST_MS + 1)
+        // A command leaves no trace in every agent.
+        val missed = out.echoes.all.single()
+        assertEquals("Fix the login", missed.text)
+        assertTrue((missed.state as Echo.State.Unsure).missed)
+        assertTrue("nothing is sent from here", mac.handed.isEmpty())
+    }
 }

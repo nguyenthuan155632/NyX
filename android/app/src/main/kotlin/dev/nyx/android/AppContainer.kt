@@ -15,6 +15,7 @@ import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.LookLink
 import dev.nyx.android.link.SwitchLink
+import dev.nyx.android.link.TabsLink
 import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.UploadLink
 import dev.nyx.android.link.WaitingAsks
@@ -24,6 +25,7 @@ import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLookLink
+import dev.nyx.android.link.fake.FakeTabsLink
 import dev.nyx.android.link.fake.FakeTerminalLink
 import dev.nyx.android.link.fake.FakeUploadLink
 import dev.nyx.android.link.real.realMac
@@ -62,6 +64,7 @@ class AppContainer(app: Application) {
         val findings: FindingsLink,
         val terminals: TerminalLink,
         val look: LookLink,
+        val tabs: FakeTabsLink,
         val uploads: UploadLink,
         val outbox: Outbox,
     )
@@ -80,6 +83,7 @@ class AppContainer(app: Application) {
             FakeFindingsLink(scope),
             terminals,
             FakeLookLink(scope, link),
+            FakeTabsLink(scope, link, agents, edit = { link.sample.value?.change(it) }),
             uploads,
             Outbox(scope, words, link, { uploads }, preparer, pictureFiles),
         )
@@ -91,6 +95,7 @@ class AppContainer(app: Application) {
     val git: GitLink get() = if (sampling) samples.git else mac.git
     val findings: FindingsLink get() = if (sampling) samples.findings else mac.findings
     val terminals: TerminalLink get() = if (sampling) samples.terminals else mac.terminals
+    val tabs: TabsLink get() = if (sampling) samples.tabs else mac.tabs
     val look: LookLink get() = if (sampling) samples.look else mac.look
     val uploads: UploadLink get() = if (sampling) samples.uploads else mac.uploads
 
@@ -132,8 +137,8 @@ class AppContainer(app: Application) {
         _hints.trySend(sentence)
     }
 
-    /** The agents that are being started from the page of another. */
-    val newSessions = NewSessions(scope, words, link, { agents }, ::hint)
+    /** What is being started in a tab of its own, from the page of an agent or from the tabs. */
+    val newSessions = NewSessions(scope, words, link, { agents }, { tabs }, first = { pane, text -> outbox.agent(pane).begins(text) }, say = ::hint)
 
     init {
         val started = System.currentTimeMillis()

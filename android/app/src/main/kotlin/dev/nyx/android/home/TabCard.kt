@@ -22,7 +22,14 @@ import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
 
 @Composable
-fun TabCard(tab: Tab, now: Long, onOpen: (pane: Long) -> Unit, modifier: Modifier = Modifier) {
+fun TabCard(
+    tab: Tab,
+    now: Long,
+    onOpen: (pane: Long) -> Unit,
+    modifier: Modifier = Modifier,
+    /** The button to what can be done with it, at the end of its name. */
+    menu: (@Composable () -> Unit)? = null,
+) {
     NyxCard(modifier.fillMaxWidth(), onClick = tab.mainPane()?.let { pane -> { onOpen(pane.id) } }) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -39,6 +46,7 @@ fun TabCard(tab: Tab, now: Long, onOpen: (pane: Long) -> Unit, modifier: Modifie
                 }
             }
             LayoutMiniature(tab.layout, tab.panes)
+            menu?.invoke()
         }
         Divider()
         Column(Modifier.layoutTrim(PaneRowEdge)) {

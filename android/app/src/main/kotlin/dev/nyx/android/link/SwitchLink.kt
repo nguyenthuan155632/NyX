@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 /** The [real] link, or a [sample] in its place while there is one. */
@@ -21,8 +22,10 @@ class SwitchLink(private val real: NyxLink, scope: CoroutineScope) : NyxLink {
     override val state: StateFlow<LinkState> =
         sample.flatMapLatest { (it ?: real).state }.stateIn(scope, SharingStarted.Eagerly, real.state.value)
 
+    /** Without the editors, which the app does not show. */
     override val workspace: StateFlow<Workspace?> =
-        sample.flatMapLatest { (it ?: real).workspace }.stateIn(scope, SharingStarted.Eagerly, real.workspace.value)
+        sample.flatMapLatest { (it ?: real).workspace }.map { it?.withoutEditors() }
+            .stateIn(scope, SharingStarted.Eagerly, real.workspace.value?.withoutEditors())
 
     override val mac: StateFlow<MacInfo?> =
         sample.flatMapLatest { (it ?: real).mac }.stateIn(scope, SharingStarted.Eagerly, real.mac.value)

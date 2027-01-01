@@ -54,5 +54,5 @@ val AgentItem.pictures: List<PictureRef>
     get() = when (this) {
         is AgentItem.Prompt -> pictures
         is AgentItem.Step -> pictures
-        is AgentItem.Message -> emptyList()
+        is AgentItem.Message, is AgentItem.Thought, is AgentItem.Notice, is AgentItem.Unknown -> emptyList()
     }

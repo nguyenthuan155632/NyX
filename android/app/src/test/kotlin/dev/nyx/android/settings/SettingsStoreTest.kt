@@ -122,4 +122,11 @@ class SettingsStoreTest {
         context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit(commit = true) { putString("theme", "Dark") }
         assertEquals(ThemeChoice.Dark, SettingsStore.of(context, backgroundScope).settings.value.theme)
     }
+
+    @Test
+    fun `what a session was started with is remembered for each program`() = runTest {
+        val choice = SessionChoice("codex", mapOf("claude" to SessionPicks("opus", "high"), "codex" to SessionPicks(mode = "never, read-only")))
+        store().chooseSession(choice)
+        assertEquals(choice, store().settings.value.newSession)
+    }
 }

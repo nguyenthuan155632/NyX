@@ -64,6 +64,7 @@ import dev.nyx.android.findings.findingsLeft
 import dev.nyx.android.home.HomeActions
 import dev.nyx.android.home.NotAnswering
 import dev.nyx.android.home.WorkspaceScreen
+import dev.nyx.android.home.tabs.tabsHost
 import dev.nyx.android.home.wide.DetailSlots
 import dev.nyx.android.home.wide.OpenPane
 import dev.nyx.android.home.wide.PaneStateCard
@@ -141,6 +142,17 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
         ) {
             composable<WorkspaceRoute> { entry ->
                 val go: (() -> Unit) -> Unit = { nav.from(entry, it) }
+                val tabs = tabsHost(
+                    container.tabs,
+                    container.newSessions,
+                    container.settings,
+                    workspace,
+                    online,
+                    startsSessions = features?.contains(Feature.NewTabs) == true,
+                    hasMenu = features?.contains(Feature.TabMenu) == true,
+                    newTab = link::newTab,
+                    say = container::hint,
+                )
                 WorkspaceScreen(
                     macName = macName,
                     online = online,
@@ -157,6 +169,8 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         openTailscale = context::openTailscale,
                         answers = container.asks::answers,
                         openPage = { nav.toLook(LookTarget(LookTarget.Kind.Pane, it)) },
+                        newSession = tabs.newSession,
+                        tabMenu = tabs.menu,
                     ),
                     lastSeen = (state as? LinkState.Reconnecting)?.lastSeen,
                     mismatch = state as? LinkState.VersionMismatch,

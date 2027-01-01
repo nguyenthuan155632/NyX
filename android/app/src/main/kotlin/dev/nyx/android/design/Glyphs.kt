@@ -159,6 +159,17 @@ object Glyphs {
         circle(12f, 12f, 8f)
         line("M12 7.5 V12 l3 2")
     }
+    val Calendar = Glyph(24f, 1.7f) {
+        box(4f, 5.5f, 16f, 14f, 2.5f)
+        line("M4 10 h16 M8.5 3.5 v3.5 M15.5 3.5 v3.5")
+    }
+    val Info = Glyph(24f, 1.7f) {
+        circle(12f, 12f, 8f)
+        line("M12 11.3 v4.7 M12 8 h0.01")
+    }
+
+    /** A lamp: what an agent thought. */
+    val Thought = Glyph(24f, 1.7f) { line("M9.3 15.8 C9.3 14 6.5 13 6.5 9.5 a5.5 5.5 0 0 1 11 0 C17.5 13 14.7 14 14.7 15.8 z M9.8 18.6 h4.4 M11 21 h2") }
     val Search = Glyph(24f, 1.7f) {
         circle(10.5f, 10.5f, 6f)
         line("M15 15 l5 5")

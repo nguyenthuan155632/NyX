@@ -254,4 +254,14 @@ class ReconcileTest {
         echoes.settle(new, idle = true)
         assertTrue(echoes[said] == null && echoes.places.isEmpty())
     }
+
+    @Test
+    fun `the first prompt of a new agent takes the place of what was written for it`() {
+        val echo = echoes.add("Fix the login", state = Echo.State.First)
+        assertEquals(listOf(echo to "Fix the login"), told())
+        assertEquals(listOf(echo to "Fix the login"), told(Prompt("p2", "Fix the login")))
+        assertTrue(echoes.all.isEmpty())
+        echoes.giveUp(echo, "too late")
+        assertTrue(echoes.all.isEmpty())
+    }
 }

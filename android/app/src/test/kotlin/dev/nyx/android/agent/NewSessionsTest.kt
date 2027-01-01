@@ -6,6 +6,9 @@ import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.fake.FakeAgentLink
 import dev.nyx.android.link.fake.FakeLink
+import dev.nyx.android.link.TabOrder
+import dev.nyx.android.link.TabsLink
+import dev.nyx.android.link.fake.FakeTabsLink
 import dev.nyx.android.link.fake.changePane
 import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -16,6 +19,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -32,6 +36,7 @@ class NewSessionsTest {
     private val said = mutableListOf<String>()
     private val arrived = mutableListOf<Arrival>()
     private val asked = mutableListOf<Long>()
+    private val told = mutableListOf<Pair<Long, String>>()
 
     /** What the Mac answers after [ANSWER_MS]. */
     private var answer: Long? = NEW
@@ -46,7 +51,17 @@ class NewSessionsTest {
                 return answer
             }
         }
-        val sessions = NewSessions(backgroundScope, phoneWords(), link, { agents }, said::add)
+        val tabs = object : TabsLink by FakeTabsLink(backgroundScope, link, FakeAgentLink(backgroundScope, link), {}) {
+            override suspend fun start(new: TabOrder): Result<Long> {
+                delay(ANSWER_MS)
+                return answer?.let { Result.success(it) } ?: Result.failure(IllegalStateException("Couldn’t start a new session: no room."))
+            }
+        }
+        val sessions = NewSessions(
+            backgroundScope, phoneWords(), link, { agents }, { tabs },
+            first = { pane, text -> told += pane to text },
+            say = said::add,
+        )
         backgroundScope.launch { sessions.arrivals.collect(arrived::add) }
         sessions.isAt(CLAUDE)
         test(link, sessions)
@@ -164,6 +179,56 @@ class NewSessionsTest {
         wait(NewSessions.AGENT_MS)
         assertEquals(emptyList<Arrival>(), arrived)
         assertEquals(emptyList<String>(), said)
+    }
+
+    private fun order(program: String = "claude", prompt: String? = null) = TabOrder(2, "f", program, prompt = prompt)
+
+    @Test
+    fun `what was chosen at the tabs is gone to, and its first prompt is kept for it`() = play { link, sessions ->
+        sessions.isAt(NewSessions.TABS)
+        sessions.start(order(prompt = "Fix it"))
+        assertEquals(setOf(NewSessions.TABS), sessions.starting.value)
+        wait(ANSWER_MS)
+        assertEquals(listOf(NEW to "Fix it"), told)
+        link.opensTab()
+        wait(0)
+        assertEquals(emptyList<Arrival>(), arrived)
+        link.startsAgent()
+        wait(0)
+        assertEquals(listOf(Arrival(NewSessions.TABS, 2, 90, NEW, isAgent = true)), arrived)
+    }
+
+    @Test
+    fun `a shell is gone to at once, as a terminal`() = play { link, sessions ->
+        sessions.isAt(NewSessions.TABS)
+        sessions.start(order("shell"))
+        link.opensTab()
+        wait(ANSWER_MS)
+        assertEquals(listOf(Arrival(NewSessions.TABS, 2, 90, NEW, isAgent = false)), arrived)
+        assertEquals(emptyList<Pair<Long, String>>(), told)
+        assertEquals(emptyList<String>(), said)
+    }
+
+    @Test
+    fun `without an agent in time the terminal says that the first prompt still waits`() = play { link, sessions ->
+        sessions.isAt(NewSessions.TABS)
+        sessions.start(order(prompt = "Fix it"))
+        link.opensTab()
+        wait(ANSWER_MS + NewSessions.AGENT_MS)
+        assertEquals(listOf(false), arrived.map { it.isAgent })
+        assertEquals(listOf("No agent has shown up yet. Your first prompt goes to it once it has."), said)
+    }
+
+    @Test
+    fun `what the Mac says against it is kept until the next try`() = play { _, sessions ->
+        answer = null
+        sessions.start(order())
+        wait(ANSWER_MS)
+        assertEquals("Couldn’t start a new session: no room.", sessions.refused.value)
+        assertEquals(emptySet<Long>(), sessions.starting.value)
+        sessions.start(order())
+        wait(0)
+        assertNull(sessions.refused.value)
     }
 
     private companion object {

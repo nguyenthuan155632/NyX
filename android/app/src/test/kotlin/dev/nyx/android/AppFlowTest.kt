@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import dev.nyx.android.link.Feature
 import dev.nyx.android.link.fake.FakeAgentSession
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLink.Scene
@@ -352,6 +353,9 @@ class AppFlowTest {
     @Test
     fun `a new tab shows up in its window`() {
         show(Scene.NothingWaiting)
+        // There a Mac has no more to offer than a tab. TabsFlowTest has the others.
+        compose.runOnUiThread { link.features.value = Feature.entries.toSet() - Feature.NewTabs }
+        settle()
         compose.onAllNodesWithText("New tab").onFirst().performClick()
         settle(FakeLink.CHANGE_MS)
         sees("3 tabs")

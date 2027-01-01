@@ -158,9 +158,9 @@ private fun Modifier.tall(height: (Density) -> Int) = layout { measurable, room 
     layout(placed.width, placed.height) { placed.place(0, 0) }
 }
 
-/** Web pages and editors are panes too, but they have no terminal to show. */
+/** A web page is a pane too, but has no terminal to show, and neither has an editor. */
 val FrameState.hasTerminal: Boolean
-    get() = place.current?.kind.let { it != Pane.Kind.Web && it != Pane.Kind.Editor }
+    get() = place.current?.kind != Pane.Kind.Web && !place.isEditor
 
 @Composable
 private fun ColumnScope.Middle(state: FrameState, palette: TermPalette, actions: FrameActions, keyboard: TerminalKeyboard) {

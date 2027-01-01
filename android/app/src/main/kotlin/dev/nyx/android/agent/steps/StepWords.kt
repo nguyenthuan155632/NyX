@@ -1,14 +1,43 @@
 package dev.nyx.android.agent.steps
 
 import dev.nyx.android.R
+import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Step
 import dev.nyx.android.link.AgentItem.Step.Kind
+import dev.nyx.android.link.AgentItem.Thought
 import dev.nyx.android.words.Words
 
 // What the line over folded steps says. Pure functions.
 
-/** "Read 3 files, edited 2, ran 4 commands, 1 denied". A step that is alone speaks for itself. */
-fun stepsInWords(steps: List<Step>, words: Words): String {
+/**
+ * "Thought for 10s, read 3 files, edited 2, ran 4 commands, 1 denied", of the steps and thoughts among [work]. A step that is
+ * alone speaks for itself.
+ */
+fun stepsInWords(work: List<AgentItem>, words: Words): String {
+    val steps = work.filterIsInstance<Step>()
+    val thoughts = work.filterIsInstance<Thought>()
+    if (thoughts.isEmpty()) return doneInWords(steps, words)
+    val thought = thoughtInWords(thoughts, words)
+    return if (steps.isEmpty()) thought else words.text(R.string.agent_steps_and, thought, doneInWords(steps, words).withinSentence())
+}
+
+/** Without the capital it begins with, unless that is a name such as "MCP". */
+private fun String.withinSentence() = if (getOrNull(1)?.isLowerCase() == true) replaceFirstChar { it.lowercase() } else this
+
+/** "Thought for 10s", or "Thought" when nobody knows for how long. Several count together. */
+fun thoughtInWords(thoughts: List<Thought>, words: Words): String {
+    val seconds = thoughts.sumOf { (it.seconds ?: 0).coerceAtLeast(0) }
+    return when {
+        seconds == 0 -> words.text(R.string.agent_thought)
+        seconds < 60 -> words.text(R.string.agent_thought_seconds, seconds)
+        else -> words.text(R.string.agent_thought_minutes, seconds / 60, seconds % 60)
+    }
+}
+
+/** There is something to read in it. */
+internal val Thought.hasText: Boolean get() = !text.isNullOrBlank()
+
+private fun doneInWords(steps: List<Step>, words: Words): String {
     steps.singleOrNull()?.let { return it.title }
     val denied = steps.count { it.denied }
     val (waiting, done) = steps.filterNot { it.denied }.partition { it.isUnfinished }
