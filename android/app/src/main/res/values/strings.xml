@@ -1056,7 +1056,7 @@
 
     <!-- The menu of a tab -->
     <string name="tab_menu">More for %1$s</string>
-    <string name="tab_new_session">New session here</string>
+    <string name="tab_new_session">New session</string>
     <string name="tab_rename">Rename</string>
     <string name="tab_reset_name">Reset name</string>
     <string name="tab_close">Close tab</string>

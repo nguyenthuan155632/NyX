@@ -197,7 +197,9 @@ class TabsFlowTest {
     fun `a new session from a tab is in its folder`() {
         val tab = container.link.workspace.value!!.windows.first().tabs[1]
         menu(tab.title)
-        tap("New session here")
+        // The one of the menu: the window has a button of the same name behind it.
+        compose.onAllNodesWithText("New session").onLast().performClick()
+        settle()
         settle(FakeLink.CHANGE_MS + 500)
         tap("Start session")
         settle(FakeAgentLink.START_MS + 500)
