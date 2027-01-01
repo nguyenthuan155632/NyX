@@ -193,7 +193,12 @@ impl Mac {
     }
 
     pub(super) fn connect(&self, credentials: &Credentials) -> Result<Session, ConnectError> {
-        connect_with(&self.addr(), credentials, "0.1", LONG, &self.timing)
+        connect_with(&self.addr(), credentials, "0.1", &[], LONG, &self.timing)
+    }
+
+    /// A phone that understands what these features send.
+    pub(super) fn knowing(&self, credentials: &Credentials, knows: &[&str]) -> Session {
+        connect_with(&self.addr(), credentials, "0.1", knows, LONG, &self.timing).unwrap()
     }
 
     pub(super) fn session(&self, credentials: &Credentials) -> Session {

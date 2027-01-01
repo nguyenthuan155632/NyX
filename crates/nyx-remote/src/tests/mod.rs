@@ -6,6 +6,7 @@
 mod agent;
 mod agent_command;
 mod agent_flow;
+mod agent_notes;
 mod agent_subs;
 mod agent_wire;
 mod bench;

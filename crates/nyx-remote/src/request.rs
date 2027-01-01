@@ -16,7 +16,14 @@ pub enum Request {
     /// Who calls. The first request of every connection, which
     /// [`Session::connect`](crate::Session::connect) sends by itself. The
     /// reply has a [`Welcome`](crate::Welcome).
-    Hello { app: String, proto: u8 },
+    Hello {
+        app: String,
+        proto: u8,
+        /// The [features](crate::feature) of which the phone understands what the Mac
+        /// sends unasked. What it does not name here it is not sent.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        knows: Vec<String>,
+    },
     /// Keeps the connection open. The session sends it by itself.
     Ping,
     /// Send the workspace now and whenever it changes.

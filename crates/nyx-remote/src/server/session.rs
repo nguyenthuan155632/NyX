@@ -40,13 +40,13 @@ pub(crate) fn serve(visit: &Visit, mut io: Timed, device: DeviceId) -> io::Resul
     // it is sealed with keys that are new on both sides.
     let first = opener.message(|body| frame::read(&mut io, body))?;
     let Some((id, request)) = wire::read_call(&first) else { return Ok(()) };
-    if !matches!(request, Ok(Request::Hello { .. })) {
+    let Ok(Request::Hello { knows, .. }) = request else {
         let error = Err("the first request has to be hello".into());
         sealer.send(&mut io, &reply(id, error))?;
         timed::part(&visit.stream, shared.timing.refusal);
         return Ok(());
-    }
-    let outbox = Arc::new(Outbox::default());
+    };
+    let outbox = Arc::new(Outbox::knowing(&knows));
     if !shared.meet(visit.id, device, &outbox) {
         return Ok(());
     }

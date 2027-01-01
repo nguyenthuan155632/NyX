@@ -6,12 +6,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use nyx_remote::{
-    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPage, AgentPermission, AgentFile, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind,
+    AgentAnswer, AgentAsk, AgentChange, AgentChoice, AgentInfo, AgentItem, AgentNoticeKind, AgentOption, AgentPage, AgentPermission, AgentFile, AgentPicture, AgentStatus, AgentStep, AgentView, AskedBy, EditKind,
     EditLine, StepDetail, StepKind,
 };
 
 use crate::helper::{Helper, REPORT};
-use crate::{FakeMac, now};
+use crate::{FakeMac, asides, now};
 
 /// How long each step takes.
 const STEP: Duration = Duration::from_secs(3);
@@ -49,7 +49,7 @@ impl Talk {
             let id = format!("i{n}");
             if n % 2 == 1 { AgentItem::Prompt { id, text: format!("Earlier request {n}"), pictures: Vec::new(), files: Vec::new(), queued: false } } else { message(id, &format!("Earlier answer **{n}**, long done.")) }
         });
-        Self { view: AgentView { status: AgentStatus::Ready, items: items.collect(), ask: None, info: Some(info(14)), agents_running: 0 }, helpers: Vec::new(), last: OLD }
+        Self { view: AgentView { status: AgentStatus::Ready, items: items.chain(asides::old()).collect(), ask: None, info: Some(info(14)), agents_running: 0 }, helpers: Vec::new(), last: OLD }
     }
 
     /// Only the newest: a phone asks for the rest.
@@ -183,6 +183,9 @@ struct Player<'a> {
 
 impl Player<'_> {
     fn piece(&self) {
+        let began = Instant::now();
+        self.work("Thinking");
+        self.add(|id| asides::thought(id, Some("`isExpired` compares **seconds** with milliseconds, so every session is over at once."), STEP.as_secs() as u32));
         self.work("Reading session.ts");
         self.start_helper();
         self.step(StepKind::Read, "Read 3 files", |step| step.note = Some("src/auth".into()));
@@ -222,6 +225,8 @@ impl Player<'_> {
         }
         self.run_tests();
         self.say("The login no longer times out:\n\n- `isExpired` compares **milliseconds**\n- 25 tests pass 🎉");
+        let worked = began.elapsed().as_secs();
+        self.add(|id| asides::notice(id, AgentNoticeKind::Worked, Some(&format!("Worked for {}m {}s", worked / 60, worked % 60)), None));
     }
 
     fn start_helper(&self) {

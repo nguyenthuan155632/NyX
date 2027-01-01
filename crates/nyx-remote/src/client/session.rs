@@ -106,7 +106,15 @@ impl Session {
     /// Connect to the Mac at `addr`, a `host:port`, and say hello. All of it
     /// takes `timeout` at most.
     pub fn connect(addr: &str, credentials: &Credentials, app_version: &str, timeout: Duration) -> Result<Self, ConnectError> {
-        connect_with(addr, credentials, app_version, timeout, &Timing::default())
+        Self::connect_knowing(addr, credentials, app_version, &[], timeout)
+    }
+
+    /// The same, and say that what the Mac sends unasked of these
+    /// [features](crate::feature) is understood, such as
+    /// [`AGENT_NOTES`](crate::feature::AGENT_NOTES). A Mac without them sends nothing
+    /// of them.
+    pub fn connect_knowing(addr: &str, credentials: &Credentials, app_version: &str, knows: &[&str], timeout: Duration) -> Result<Self, ConnectError> {
+        connect_with(addr, credentials, app_version, knows, timeout, &Timing::default())
     }
 
     /// What the Mac said of itself.
@@ -172,7 +180,7 @@ impl Drop for Session {
 }
 
 /// [`Session::connect`], with other times than usual.
-pub(crate) fn connect_with(addr: &str, credentials: &Credentials, app_version: &str, timeout: Duration, timing: &Timing) -> Result<Session, ConnectError> {
+pub(crate) fn connect_with(addr: &str, credentials: &Credentials, app_version: &str, knows: &[&str], timeout: Duration, timing: &Timing) -> Result<Session, ConnectError> {
     let until = Instant::now() + timeout;
     let purpose = Purpose::Session(credentials.device_id);
     let answer = dial(&[addr.to_owned()], &purpose, until).ok_or(ConnectError::NotAnswering)?;
@@ -188,7 +196,7 @@ pub(crate) fn connect_with(addr: &str, credentials: &Credentials, app_version: &
         Failure::Key => ConnectError::Other("the Mac has another key for this phone; it has to be paired again".into()),
         Failure::Io(error) => error.into(),
     })?;
-    let hello = Request::Hello { app: app_version.into(), proto: PROTOCOL };
+    let hello = Request::Hello { app: app_version.into(), proto: PROTOCOL, knows: knows.iter().map(|feature| feature.to_string()).collect() };
     let welcome = greet(&mut io, &mut sealer, &mut opener, &hello)?;
 
     let stream = Arc::new(answer.stream);

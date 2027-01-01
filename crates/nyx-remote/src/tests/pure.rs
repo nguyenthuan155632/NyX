@@ -122,7 +122,8 @@ fn the_workspace_is_written_as_the_phone_reads_it() {
 fn requests_and_replies_are_written_as_the_document_says() {
     let sent = |request: &Request| serde_json::to_value(Call { id: 4, request }).unwrap();
     let all = [
-        (Request::Hello { app: "1.0".into(), proto: 1 }, json!({"t": "hello", "id": 4, "app": "1.0", "proto": 1})),
+        (Request::Hello { app: "1.0".into(), proto: 1, knows: vec![] }, json!({"t": "hello", "id": 4, "app": "1.0", "proto": 1})),
+        (Request::Hello { app: "1.0".into(), proto: 1, knows: vec!["agent_notes".into()] }, json!({"t": "hello", "id": 4, "app": "1.0", "proto": 1, "knows": ["agent_notes"]})),
         (Request::Ping, json!({"t": "ping", "id": 4})),
         (Request::Watch, json!({"t": "watch", "id": 4})),
         (Request::NewTab { window: 9 }, json!({"t": "new_tab", "id": 4, "window": 9})),

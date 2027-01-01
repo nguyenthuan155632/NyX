@@ -20,6 +20,7 @@
 //! started again.
 
 mod album;
+mod asides;
 mod changes;
 mod commands;
 mod gallery;
@@ -518,8 +519,8 @@ fn main() -> io::Result<()> {
     let host = Arc::new(FakeMac {
         features: match () {
             () if has("--bare") => &[],
-            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
-            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
+            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
+            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
         },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),

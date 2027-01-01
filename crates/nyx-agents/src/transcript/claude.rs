@@ -5,7 +5,8 @@
 //! each `text` and `tool_use` of the agent is a line of its own, and the result
 //! of a tool is a `user` line with a `tool_result`, beside which `toolUseResult`
 //! has it in a form to read. What the person says while the agent works is told by
-//! other lines first: see [`queue`](super::queue).
+//! other lines first: see [`queue`](super::queue). What the terminal says beside all
+//! that is in [`notice`](super::notice).
 
 use serde_json::{Map, Value};
 
@@ -13,7 +14,7 @@ use super::picture::{Picture, PictureSource, inline};
 use super::queue::{self, From};
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::subagent::{self, SubAgent, millis};
-use super::{Outcome, Row, StepDetail, StepKind, limits, local, pasted, refusal, step};
+use super::{Outcome, Row, StepDetail, StepKind, limits, local, notice, pasted, refusal, step};
 use crate::Millis;
 use crate::info::{self, Info};
 use crate::text::{capped, file_name, one_line};
@@ -24,38 +25,53 @@ const NOT_TYPED: [&str; 9] = ["<command-name>", "<command-message>", "<local-com
 /// What `line` adds to the conversation. `side`: the transcript is of a subagent.
 pub(super) fn rows(line: &str, side: bool) -> Vec<Row> {
     // Before it is parsed: most lines are neither, and some are long.
-    if !line.contains("\"user\"") && !line.contains("\"assistant\"") && !line.contains("\"permission-mode\"") && !line.contains("\"queue-operation\"") && !line.contains("\"queued_command\"") && !local::may_be(line) {
+    if !line.contains("\"user\"") && !line.contains("\"assistant\"") && !line.contains("\"permission-mode\"") && !line.contains("\"queue-operation\"") && !line.contains("\"queued_command\"") && !notice::may_be(line) {
         return Vec::new();
     }
     let Ok(Value::Object(top)) = serde_json::from_str::<Value>(line) else {
         return Vec::new();
     };
     let flag = |key: &str| top.get(key).and_then(Value::as_bool).unwrap_or(false);
-    // What the agent is told of a conversation that was summed up is not the person's.
-    if (flag("isSidechain") && !side) || flag("isCompactSummary") {
+    if flag("isSidechain") && !side {
         return Vec::new();
     }
     let id = top.get("uuid").and_then(Value::as_str).unwrap_or_default();
     let content = top.get("message").and_then(|message| message.get("content"));
+    // What the agent is told of a conversation that was summed up is not the person's.
+    if flag("isCompactSummary") {
+        return match content {
+            Some(Value::String(text)) => notice::of_summary(id, text),
+            Some(Value::Array(blocks)) => notice::of_summary(id, &text_in(blocks)),
+            _ => Vec::new(),
+        };
+    }
     if flag("isMeta") {
-        let said = content.and_then(Value::as_str).filter(|_| side).and_then(|text| subagent::told_more(&top, text));
-        return said.and_then(|text| prompt(id, text, Vec::new(), From::Unsaid, None)).into_iter().collect();
+        let Some(text) = content.and_then(Value::as_str) else { return Vec::new() };
+        return match subagent::told_more(&top, text).filter(|_| side) {
+            Some(said) => prompt(id, said, Vec::new(), From::Unsaid, None).into_iter().collect(),
+            None => notice::of_user(id, &top, text),
+        };
     }
     let mut rows: Vec<Row> = Some(runs(&top)).filter(|info| !info.is_empty()).map(Row::Runs).into_iter().collect();
     rows.append(&mut match (top.get("type").and_then(Value::as_str), content) {
         (Some("user"), Some(Value::String(text))) => match local::printed(text) {
             Some(markdown) => vec![Row::Message { id: id.to_string(), markdown }],
-            None if of_the_person(&top, side) => prompt(id, text, Vec::new(), from(&top), at(&top)).into_iter().collect(),
-            None => Vec::new(),
+            None => match notice::of_user(id, &top, text) {
+                none if none.is_empty() && of_the_person(&top, side) => prompt(id, text, Vec::new(), from(&top), at(&top)).into_iter().collect(),
+                told => told,
+            },
         },
         (Some("user"), Some(Value::Array(blocks))) => of_user(id, blocks, &top, line),
-        (Some("assistant"), Some(Value::Array(blocks))) => of_assistant(id, blocks, at(&top)),
-        (Some("system"), None) => local::of_system(id, &top),
+        (Some("assistant"), Some(Value::Array(blocks))) => of_assistant(id, blocks, &top),
+        (Some("system"), None) => match local::of_system(id, &top) {
+            none if none.is_empty() => notice::of_system(id, &top),
+            told => told,
+        },
         (Some("queue-operation"), None) => queue::operation(&top, at(&top), said_by_person).into_iter().collect(),
         (Some("attachment"), None) => match queue::taken_up(&top, side) {
             Some(Value::String(text)) => prompt(id, text, Vec::new(), From::Queue(None), at(&top)).into_iter().collect(),
             Some(Value::Array(blocks)) => prompt(id, &text_in(blocks), pictures(id, blocks, PictureSource::Prompt, line), From::Queue(None), at(&top)).into_iter().collect(),
-            _ => Vec::new(),
+            _ => notice::of_attachment(id, &top),
         },
         _ => Vec::new(),
     });
@@ -68,6 +84,11 @@ fn at(top: &Map<String, Value>) -> Option<Millis> {
     top.get("timestamp").and_then(Value::as_str).and_then(millis)
 }
 
+/// So many milliseconds as whole seconds. Less than one is not worth telling.
+pub(super) fn seconds(millis: Option<u64>) -> Option<u32> {
+    millis.and_then(|millis| u32::try_from(millis / 1000).ok()).filter(|seconds| *seconds > 0)
+}
+
 /// What the agent runs with, as each of its answers and each prompt says it.
 fn runs(top: &Map<String, Value>) -> Info {
     let text = |key: &str| top.get(key).and_then(Value::as_str);
@@ -78,8 +99,9 @@ fn runs(top: &Map<String, Value>) -> Info {
 /// Whether a `user` line is of the person. A plugin or a schedule writes such lines too,
 /// and to a subagent others speak.
 fn of_the_person(top: &Map<String, Value>, side: bool) -> bool {
-    let from = top.get("origin").and_then(|origin| origin.get("kind")).and_then(Value::as_str);
-    side || from.is_none_or(|from| from == "human")
+    let origin = top.get("origin");
+    let from = origin.and_then(|origin| origin.get("kind")).and_then(Value::as_str);
+    side || from.is_none_or(|from| from == "human") || queue::through_plugin(origin)
 }
 
 /// Whether the prompt in a `user` line waited before it.
@@ -138,6 +160,9 @@ fn given(id: &str, block: &Value, beside: Option<&Value>, line: &str) -> Vec<Pic
 fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>, line: &str) -> Vec<Row> {
     let results: Vec<&Value> = blocks.iter().filter(|block| kind_of(block) == Some("tool_result")).collect();
     if results.is_empty() {
+        if let Some(stopped) = notice::interrupted(id, &text_in(blocks)) {
+            return vec![stopped];
+        }
         // A prompt with a picture.
         return prompt(id, &text_in(blocks), pictures(id, blocks, PictureSource::Prompt, line), from(top), at(top)).into_iter().collect();
     }
@@ -160,15 +185,21 @@ fn of_user(id: &str, blocks: &[Value], top: &Map<String, Value>, line: &str) -> 
     results.iter().filter_map(row).flatten().chain(again).collect()
 }
 
-fn of_assistant(id: &str, blocks: &[Value], at: Option<Millis>) -> Vec<Row> {
+fn of_assistant(id: &str, blocks: &[Value], top: &Map<String, Value>) -> Vec<Row> {
+    let thinks = |block: &Value| matches!(kind_of(block), Some("thinking" | "redacted_thinking"));
+    let id = |i: usize| if i == 0 { id.to_string() } else { format!("{id}#{i}") };
     let row = |(i, block): (usize, &Value)| match kind_of(block)? {
         "text" => {
             let markdown = text_of(block, "text")?.trim();
-            let id = if i == 0 { id.to_string() } else { format!("{id}#{i}") };
-            (!markdown.is_empty()).then(|| Row::Message { id, markdown: markdown.to_string() })
+            (!markdown.is_empty()).then(|| Row::Message { id: id(i), markdown: markdown.to_string() })
         }
-        "tool_use" => call(text_of(block, "id")?, text_of(block, "name").unwrap_or_default(), block.get("input").unwrap_or(&Value::Null), at),
-        // What it thinks is not said to the person.
+        "tool_use" => call(text_of(block, "id")?, text_of(block, "name").unwrap_or_default(), block.get("input").unwrap_or(&Value::Null), at(top)),
+        _ if thinks(block) => {
+            let text = text_of(block, "thinking").map(str::trim).filter(|text| !text.is_empty());
+            // The time is that of the line, so it is known only of a thought that is alone there.
+            let millis = top.get("thinkingDurationMs").and_then(Value::as_u64).filter(|_| blocks.iter().filter(|block| thinks(block)).count() == 1);
+            Some(Row::Thought { id: id(i), text: text.map(String::from), seconds: seconds(millis) })
+        }
         _ => None,
     };
     blocks.iter().enumerate().filter_map(row).collect()

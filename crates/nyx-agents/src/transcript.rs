@@ -8,11 +8,16 @@
 //! result: the diff or the output is read again when it is asked for
 //! ([`Conversation::detail`]).
 //!
-//! What is not conversation is left out: what the agent thinks, the lines it
-//! writes for itself, what a subagent does (it has a transcript of its own, which
-//! [`Conversation::of_subagent`] reads), and the whole of a file that was changed. Of a picture only its place is kept too, and its
-//! bytes are read when they are asked for ([`Conversation::picture`]). Every
-//! text is cut to a length ([`limits`]) and says so where it was.
+//! What the agent thinks, and what its terminal says beside the conversation, are
+//! items of their own ([`Item::Thought`], [`Item::Notice`]), so that whoever does not
+//! want them can pass over them ([`Item::is_note`]).
+//!
+//! What no person is shown is left out: the lines the agent writes for itself, what a
+//! subagent does (it has a transcript of its own, which
+//! [`Conversation::of_subagent`] reads), and the whole of a file that was changed. Of
+//! a picture only its place is kept too, and its bytes are read when they are asked
+//! for ([`Conversation::picture`]). Every text is cut to a length ([`limits`]) and
+//! says so where it was.
 
 use std::path::{Path, PathBuf};
 
@@ -26,6 +31,7 @@ mod codex;
 mod conversation;
 pub mod limits;
 mod local;
+mod notice;
 mod pasted;
 mod picture;
 mod queue;
@@ -34,7 +40,8 @@ mod result;
 mod subagent;
 mod tail;
 
-pub use conversation::{Conversation, Update};
+pub use conversation::{Conversation, Joined, Update};
+pub use notice::{Notice, NoticeKind};
 pub use picture::{Picture, PictureBytes, PicturePlace, PictureSource, read_picture};
 pub use queue::Sent;
 pub use subagent::{SubAgent, SubMeta, SubState, of_meta_name, steps_in, subagent_meta, subagent_transcript, subagents_folder};
@@ -48,21 +55,33 @@ pub enum Item {
     Prompt { id: String, text: String, pictures: Vec<Picture>, queued: bool },
     /// What the agent said, as Markdown.
     Message { id: String, markdown: String },
+    /// What the agent thought, as Markdown, and for how long. Most often the
+    /// transcript has only that it did.
+    Thought { id: String, text: Option<String>, seconds: Option<u32> },
+    /// What the terminal says that neither of them said.
+    Notice(Notice),
     Step(Step),
 }
 
 impl Item {
     pub fn id(&self) -> &str {
         match self {
-            Item::Prompt { id, .. } | Item::Message { id, .. } => id,
+            Item::Prompt { id, .. } | Item::Message { id, .. } | Item::Thought { id, .. } => id,
+            Item::Notice(notice) => &notice.id,
             Item::Step(step) => &step.id,
         }
+    }
+
+    /// Whether it stands beside the conversation: a thought or a notice. The other items
+    /// are the same whether these are there or not.
+    pub fn is_note(&self) -> bool {
+        matches!(self, Item::Thought { .. } | Item::Notice(_))
     }
 
     pub fn pictures(&self) -> &[Picture] {
         match self {
             Item::Prompt { pictures, .. } | Item::Step(Step { pictures, .. }) => pictures,
-            Item::Message { .. } => &[],
+            Item::Message { .. } | Item::Thought { .. } | Item::Notice(_) => &[],
         }
     }
 }
@@ -149,6 +168,8 @@ pub(crate) enum Row {
     /// What the person said meanwhile waits, or does not any more.
     Queue(queue::QueueNews),
     Message { id: String, markdown: String },
+    Thought { id: String, text: Option<String>, seconds: Option<u32> },
+    Notice(Notice),
     /// A tool is called: a step that is pending. `file` is what it reads.
     /// `screen` when the pictures it gives back are of a screen or a page.
     Call { step: Step, file: Option<String>, screen: bool },
@@ -186,6 +207,8 @@ pub(crate) fn step(id: &str, kind: StepKind, title: String) -> Step {
     Step { id: id.to_string(), kind, title: crate::text::one_line(&title, limits::TITLE), note: None, added: None, removed: None, result: None, failed: false, pending: true, excerpt: None, detail_ref: None, pictures: Vec::new(), agent: None }
 }
 
+#[cfg(test)]
+mod notice_tests;
 #[cfg(test)]
 mod picture_tests;
 #[cfg(test)]

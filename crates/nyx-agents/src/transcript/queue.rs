@@ -275,6 +275,12 @@ pub(super) fn operation(top: &Map<String, Value>, at: Option<Millis>, prompt: im
     }))
 }
 
+/// Whether `origin` says that a plugin sent what the person had it send.
+pub(super) fn through_plugin(origin: Option<&Value>) -> bool {
+    let is = |origin: &Value| origin.get("kind").and_then(Value::as_str) == Some("plugin") && origin.get("asUser").and_then(Value::as_bool) == Some(true);
+    origin.is_some_and(is)
+}
+
 /// The message in an `attachment` that the agent took up within its turn: what it
 /// says, as text or as blocks. `side`: the transcript is of a subagent, to which the agent
 /// speaks as well.
@@ -285,7 +291,7 @@ pub(super) fn taken_up(top: &Map<String, Value>, side: bool) -> Option<&Value> {
     let is = match from {
         Some("human") | None => attachment.get("isMeta").and_then(Value::as_bool) != Some(true),
         Some("coordinator") => side,
-        Some(_) => false,
+        Some(_) => through_plugin(attachment.get("origin")),
     };
     attachment.get("prompt").filter(|_| is && text("commandMode").is_none_or(|mode| mode == "prompt"))
 }

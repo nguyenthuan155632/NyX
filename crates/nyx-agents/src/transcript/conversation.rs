@@ -12,11 +12,16 @@ use super::picture::{Picture, PictureBytes, PictureSource, read_picture};
 use super::subagent::{SubNews, SubWhat};
 use super::queue::{From, Queue, QueueNews, Sent};
 use super::tail::{Line, read_at};
-use super::{DetailRef, Item, Outcome, Row, Step, StepDetail, StepKind, claude, codex, limits, refusal};
+use super::{DetailRef, Item, Outcome, Row, Step, StepDetail, claude, codex, limits, refusal};
 use crate::Millis;
 use crate::hook::Agent;
 use crate::info::Info;
 use crate::text::{capped, file_name, one_line};
+use reads::Member;
+
+mod reads;
+
+pub use reads::Joined;
 
 /// What a line did to the items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,16 +33,6 @@ pub enum Update {
     /// The item that was at this place is gone, and those after it moved up: the person
     /// took back what the agent had not read. An update after this one counts without it.
     Removed(usize),
-}
-
-/// One file of a step that reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Member {
-    call: String,
-    file: String,
-    pending: bool,
-    failed: bool,
-    refused: bool,
 }
 
 /// See the module.
@@ -105,6 +100,8 @@ impl Conversation {
                 }
                 Row::Queue(news) => self.queued(news, line.offset),
                 Row::Message { id, markdown } => Some(self.add(Item::Message { id, markdown: capped(&markdown, limits::TEXT) })),
+                Row::Thought { id, text, seconds } => Some(self.add(Item::Thought { id, text: text.map(|text| capped(&text, limits::TEXT)), seconds })),
+                Row::Notice(notice) => Some(self.add(Item::Notice(notice))),
                 Row::Call { step, file, screen } => {
                     if screen {
                         self.screens.insert(step.id.clone());
@@ -134,8 +131,9 @@ impl Conversation {
 
     /// Puts lines that lie right before all that was fed in front, as a page
     /// of [`Backward`](super::Backward) has them. A call among them whose
-    /// result was fed already gets it.
-    pub fn prepend(&mut self, older: &[Line]) {
+    /// result was fed already gets it. Gives the item that became a part of an older one,
+    /// if one did.
+    pub fn prepend(&mut self, older: &[Line]) -> Option<Joined> {
         let mut before = Conversation { side: self.side, ..Conversation::new(self.agent) };
         for line in older {
             before.feed(line);
@@ -156,26 +154,17 @@ impl Conversation {
             before.remove(id);
         }
         // Files read on both sides of where the two meet are one step.
+        let joined = self.join_reads(&mut before);
         let shift = before.items.len();
-        let seam = shift.checked_sub(1).filter(|last| before.reads.contains_key(last) && self.reads.contains_key(&0));
-        if let (Some(last), Some(mut members)) = (seam, seam.and_then(|_| self.reads.remove(&0))) {
-            before.reads.entry(last).or_default().append(&mut members);
-            if let (Item::Step(mut joined), Some(Item::Step(step))) = (self.items.remove(0), before.items.get_mut(last)) {
-                step.pictures.append(&mut joined.pictures);
-            }
-        }
-        let moved = |at: usize| at + shift - usize::from(seam.is_some());
         before.items.append(&mut self.items);
-        before.calls.extend(self.calls.drain().map(|(id, at)| (id, moved(at))));
-        before.reads.extend(self.reads.drain().map(|(at, members)| (moved(at), members)));
+        before.calls.extend(self.calls.drain().map(|(id, at)| (id, at + shift)));
+        before.reads.extend(self.reads.drain().map(|(at, members)| (at + shift, members)));
         before.places.extend(self.places.drain());
         before.screens.extend(self.screens.drain());
         before.info = std::mem::take(&mut self.info).over(before.info);
         before.queue = std::mem::take(&mut self.queue);
-        if let Some(last) = seam {
-            before.read_again(last);
-        }
         *self = before;
+        joined
     }
 
     /// Forgets the oldest items, all but the last `keep`.
@@ -301,53 +290,22 @@ impl Conversation {
 
     fn remove(&mut self, id: &str) -> Option<Update> {
         let at = self.place_of(id)?;
-        self.items.remove(at);
+        self.forget_place(at);
+        Some(Update::Removed(at))
+    }
+
+    /// Takes out the item at `at`, so that those after it move up.
+    fn forget_place(&mut self, at: usize) -> Item {
+        let item = self.items.remove(at);
         let moved = |is: usize| is - usize::from(is > at);
         self.calls.values_mut().for_each(|is| *is = moved(*is));
         self.reads = self.reads.drain().map(|(is, members)| (moved(is), members)).collect();
-        Some(Update::Removed(at))
+        item
     }
 
     fn add(&mut self, item: Item) -> Update {
         self.items.push(item);
         Update::Added(self.items.len() - 1)
-    }
-
-    /// A step starts, or is there whole. One that reads a file joins the step
-    /// before it when that reads too.
-    fn call(&mut self, mut step: Step, file: Option<String>) -> Update {
-        if self.calls.contains_key(&step.id) {
-            // The same line twice, as when a file is read again from its start.
-            return Update::Changed(self.calls[&step.id]);
-        }
-        let mut refused = false;
-        if let Some((mut outcome, place)) = self.orphans.remove(&step.id) {
-            if outcome.detail {
-                self.places.insert(step.id.clone(), place);
-            }
-            refused = outcome.refused;
-            let source = self.source(&step.id, step.kind == StepKind::Read);
-            let pictures = named(std::mem::take(&mut outcome.pictures), source, file.as_deref());
-            settle(&mut step, Outcome { pictures, ..outcome }, place);
-        }
-        let Some(file) = file.filter(|_| step.kind == StepKind::Read) else {
-            self.calls.insert(step.id.clone(), self.items.len());
-            return self.add(Item::Step(step));
-        };
-        let member = Member { call: step.id.clone(), file, pending: step.pending, failed: step.failed, refused };
-        let last = self.items.len().wrapping_sub(1);
-        if let (Some(Item::Step(before)), Some(members)) = (self.items.last_mut(), self.reads.get_mut(&last)) {
-            before.pictures.append(&mut step.pictures);
-            members.push(member);
-            self.calls.insert(step.id, last);
-            self.read_again(last);
-            return Update::Changed(last);
-        }
-        self.calls.insert(step.id.clone(), self.items.len());
-        self.reads.insert(self.items.len(), vec![member]);
-        let update = self.add(Item::Step(step));
-        self.read_again(self.items.len() - 1);
-        update
     }
 
     /// The result of a call. One whose call was not seen is kept for older
@@ -407,25 +365,6 @@ impl Conversation {
         Some(Update::Changed(at))
     }
 
-    /// Says anew what the step at `at` read.
-    fn read_again(&mut self, at: usize) {
-        let (Some(Item::Step(step)), Some(members)) = (self.items.get_mut(at), self.reads.get(&at)) else {
-            return;
-        };
-        let names: Vec<&str> = members.iter().map(|member| file_name(&member.file)).collect();
-        step.title = match names.as_slice() {
-            [one] => one_line(&format!("Read {one}"), limits::TITLE),
-            many => format!("Read {} files", many.len()),
-        };
-        let refused = members.iter().all(|member| member.refused);
-        if refused {
-            step.title = refusal::settled(&step.title, true);
-        }
-        step.result = refused.then(|| refusal::result(step.kind));
-        step.note = (names.len() > 1).then(|| capped(&names.join(", "), limits::NOTE));
-        step.pending = members.iter().any(|member| member.pending);
-        step.failed = members.iter().any(|member| member.failed);
-    }
 }
 
 /// `step` came out as `outcome`, in the line at `place`.

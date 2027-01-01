@@ -79,14 +79,14 @@ pub struct Wait {
 impl Wait {
     /// `view` is the conversation before the agent is asked.
     pub fn new(view: &Result<AgentView, AgentGone>, now: Instant) -> Self {
-        let before = view.iter().flat_map(|view| &view.items).map(|item| id(item).to_string()).collect();
+        let before = view.iter().flat_map(|view| &view.items).map(|item| item.id().to_string()).collect();
         Self { before, asked: false, said: None, began: now, rests: None }
     }
 
     /// How it is with it `now`: the message, once the agent is done.
     pub fn look(&mut self, view: Result<AgentView, AgentGone>, now: Instant) -> Option<Result<String, String>> {
         let Ok(view) = view else { return Some(Err(ENDED.into())) };
-        for item in view.items.iter().filter(|item| !self.before.contains(id(item))) {
+        for item in view.items.iter().filter(|item| !self.before.contains(item.id())) {
             match item {
                 AgentItem::Prompt { text, .. } if text.contains(prompts::MESSAGE) => (self.asked, self.said) = (true, None),
                 AgentItem::Message { markdown, .. } if self.asked => self.said = Some(markdown.clone()),
@@ -125,13 +125,6 @@ impl Wait {
             }
             std::thread::sleep(LOOKS);
         }
-    }
-}
-
-fn id(item: &AgentItem) -> &str {
-    match item {
-        AgentItem::Prompt { id, .. } | AgentItem::Message { id, .. } => id,
-        AgentItem::Step(step) => &step.id,
     }
 }
 

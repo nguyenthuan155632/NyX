@@ -4,9 +4,9 @@ use std::path::Path;
 
 use nyx_agents::hook::Subagent;
 use nyx_agents::state::{Ask, AskKind};
-use nyx_agents::transcript::{self, Item, Step};
+use nyx_agents::transcript::{self, Item, Notice, NoticeKind, Step};
 use nyx_agents::{AgentState, Decision, Info, Status};
-use nyx_remote::{AgentAsk, AgentChoice, AgentInfo, AgentItem, AgentOption, AgentPermission, AgentPicture, AgentStatus, AgentStep, AskedBy, EditKind, EditLine, PictureSource, State, StepDetail, StepKind, SubState};
+use nyx_remote::{AgentAsk, AgentChoice, AgentInfo, AgentItem, AgentNotice, AgentNoticeKind, AgentOption, AgentPermission, AgentPicture, AgentStatus, AgentStep, AskedBy, EditKind, EditLine, PictureSource, State, StepDetail, StepKind, SubState};
 
 use super::Known;
 use super::subs::Subs;
@@ -144,7 +144,24 @@ pub fn item(item: &Item, subs: &Subs) -> AgentItem {
         }
         Item::Message { id, markdown } => AgentItem::Message { id: id.clone(), markdown: markdown.clone() },
         Item::Step(step) => AgentItem::Step(self::step(step, subs)),
+        Item::Thought { id, text, seconds } => AgentItem::Thought { id: id.clone(), text: text.clone(), seconds: *seconds },
+        Item::Notice(notice) => AgentItem::Notice(self::notice(notice)),
     }
+}
+
+fn notice(notice: &Notice) -> AgentNotice {
+    let kind = match notice.kind {
+        NoticeKind::Interrupted => AgentNoticeKind::Interrupted,
+        NoticeKind::Compacted => AgentNoticeKind::Compacted,
+        NoticeKind::Summary => AgentNoticeKind::Summary,
+        NoticeKind::Recap => AgentNoticeKind::Recap,
+        NoticeKind::Info => AgentNoticeKind::Info,
+        NoticeKind::Task => AgentNoticeKind::Task,
+        NoticeKind::Agent => AgentNoticeKind::Agent,
+        NoticeKind::Worked => AgentNoticeKind::Worked,
+        NoticeKind::Scheduled => AgentNoticeKind::Scheduled,
+    };
+    AgentNotice { id: notice.id.clone(), kind, title: notice.title.clone(), text: notice.text.clone() }
 }
 
 fn step(step: &Step, subs: &Subs) -> AgentStep {

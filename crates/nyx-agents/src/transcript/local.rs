@@ -13,11 +13,6 @@ const PRINTED: [&str; 4] = ["local-command-stdout", "local-command-stderr", "bas
 const SHELL: &str = "bash-input";
 const NO_SUCH: &str = "Unknown command: ";
 
-/// Whether `line` can be one of type `system` that [`of_system`] reads.
-pub(super) fn may_be(line: &str) -> bool {
-    line.contains("\"local_command\"") || line.contains(NO_SUCH)
-}
-
 /// The command in `text`, as the person typed it.
 pub(super) fn typed(text: &str) -> Option<String> {
     let text = text.trim_start();
@@ -143,7 +138,7 @@ mod tests {
 
     /// As Claude Code 2.1.358 writes them.
     #[test]
-    fn the_conversation_has_the_commands_and_not_the_summary() {
+    fn the_conversation_has_the_commands_and_the_summary_apart() {
         let user = |id: &str, content: &str| json!({"type": "user", "uuid": id, "message": {"role": "user", "content": content}});
         let system = |id: &str, kind: &str, content: &str| json!({"type": "system", "subtype": kind, "uuid": id, "content": content, "isMeta": false});
         let mut summary = user("s", "This session is being continued from a previous conversation");
@@ -169,7 +164,8 @@ mod tests {
             Item::Prompt { id, text, .. } => format!("{id}> {text}"),
             Item::Message { id, markdown } => format!("{id}: {markdown}"),
             Item::Step(step) => step.title.clone(),
+            note => crate::transcript::notice_tests::noted(note),
         }).collect();
-        assert_eq!(told, ["a> /say mango", "b> /context", "c: 9%", "d: Unknown command: /zzz", "g> /compact", "h: Compacted"]);
+        assert_eq!(told, ["a> /say mango", "b> /context", "c: 9%", "d: Unknown command: /zzz", "Info e: Something else | -", "Compacted f: Conversation compacted | -", "Summary s: - | This session is being continued from a previous conversation", "g> /compact", "h: Compacted"]);
     }
 }

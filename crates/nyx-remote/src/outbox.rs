@@ -22,12 +22,15 @@ use crate::term::{TermScreen, TermStatus};
 use crate::topic::{Shot, Topic};
 use crate::views::{Due, Views};
 use crate::whose::Whose;
-use crate::wire::{self, FromMac};
+use crate::wire::{self, FromMac, feature};
 
 #[derive(Default)]
 pub(crate) struct Outbox {
     state: Mutex<State>,
     ready: Condvar,
+    /// Whether the phone at the other end knows the [notes](crate::AgentItem::is_note) of a
+    /// conversation.
+    notes_known: bool,
 }
 
 #[derive(Default)]
@@ -88,6 +91,15 @@ impl State {
 }
 
 impl Outbox {
+    /// For a phone that said it knows these [features](crate::feature).
+    pub(crate) fn knowing(knows: &[String]) -> Self {
+        Self { notes_known: knows.iter().any(|feature| feature == feature::AGENT_NOTES), ..Self::default() }
+    }
+
+    pub(crate) fn knows_notes(&self) -> bool {
+        self.notes_known
+    }
+
     /// Send `message` after what waits already. `false` when it is not taken:
     /// too much waits, or the connection ends.
     pub(crate) fn send(&self, message: Vec<u8>) -> bool {

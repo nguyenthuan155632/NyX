@@ -30,6 +30,7 @@ impl Chance {
 /// One of each kind, but for those that end the connection when they are right.
 const REQUESTS: &[&str] = &[
     r#"{"t":"hello","id":1,"app":"0.1","proto":1}"#,
+    r#"{"t":"hello","id":1,"app":"0.1","proto":1,"knows":["agent_notes"]}"#,
     r#"{"t":"ping","id":1}"#,
     r#"{"t":"watch","id":1}"#,
     r#"{"t":"new_tab","id":1,"window":1}"#,

@@ -11,6 +11,7 @@ use super::shared::Shared;
 use super::terminal::{Outcome, value};
 use super::uploads;
 use crate::agent::AgentStarted;
+use crate::agent_notes;
 use crate::clip::check;
 use crate::limits::{MAX_AGENT_ITEMS, MAX_AGENT_SUBS, MAX_AGENTS, MAX_ID, MAX_REPLY};
 use crate::outbox::Outbox;
@@ -109,13 +110,14 @@ fn of(sub: Option<&str>) -> Result<(), String> {
 }
 
 /// Never more than was asked for, and of items so long that they do not fit
-/// into a reply only the last ones.
-pub(crate) fn older(shared: &Shared, pane: u64, sub: Option<&str>, before: &str, count: u32) -> Outcome {
+/// into a reply only the last ones. `notes` says whether the phone knows those.
+pub(crate) fn older(shared: &Shared, notes: bool, pane: u64, sub: Option<&str>, before: &str, count: u32) -> Outcome {
     check("id", before, MAX_ID)?;
     let count = count.min(MAX_AGENT_ITEMS as u32);
     of(sub)?;
     let host = &shared.host;
-    let page = sub.map_or_else(|| host.agent_older(pane, before, count), |sub| host.agent_sub_older(pane, sub, before, count))?;
+    let read = |before: &str, count| sub.map_or_else(|| host.agent_older(pane, before, count), |sub| host.agent_sub_older(pane, sub, before, count));
+    let page = if notes { read(before, count)? } else { agent_notes::plain_page(before, count, read)? };
     value(page.tidy(count as usize))
 }
 

@@ -153,12 +153,12 @@ pub(super) fn resumed(beside: Option<&Value>, at: Option<Millis>) -> Option<SubN
 }
 
 /// What stands between `<name>` and the last `</name>` of `text`.
-fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
+pub(super) fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let rest = &text[text.find(&format!("<{name}>"))? + name.len() + 2..];
     Some(rest[..rest.rfind(&format!("</{name}>"))?].trim())
 }
 
-const NOTICE: &str = "<task-notification>";
+pub(super) const NOTICE: &str = "<task-notification>";
 
 /// What a line says of a subagent that ended in the background. The same words
 /// tell of a command there, whose id is no subagent's: nobody asks for that.
@@ -193,7 +193,7 @@ fn said(top: &Map<String, Value>) -> Option<&str> {
     text.map(str::trim_start).filter(|text| text.starts_with(NOTICE))
 }
 
-fn report(notice: &str) -> Option<&str> {
+pub(super) fn report(notice: &str) -> Option<&str> {
     tag(notice, "result").filter(|report| !report.is_empty())
 }
 

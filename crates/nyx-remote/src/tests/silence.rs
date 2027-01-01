@@ -76,7 +76,7 @@ fn a_byte_now_and_then_does_not_buy_time() {
 
 /// A phone that goes by other times than the Mac.
 fn session(mac: &Mac, timing: &Timing) -> Session {
-    connect_with(&mac.addr(), &mac.pair("Phone"), "0.1", LONG, timing).unwrap()
+    connect_with(&mac.addr(), &mac.pair("Phone"), "0.1", &[], LONG, timing).unwrap()
 }
 
 #[test]

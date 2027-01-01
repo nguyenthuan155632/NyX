@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
+use super::notice_tests::noted;
 use super::*;
 use crate::hook::Agent;
 use crate::text::CUT;
@@ -51,6 +52,7 @@ fn told(items: &[Item]) -> Vec<String> {
     let one = |item: &Item| match item {
         Item::Prompt { id, text, .. } => format!("prompt {id}: {text}"),
         Item::Message { id, markdown } => format!("message {id}: {markdown}"),
+        Item::Thought { .. } | Item::Notice(_) => noted(item),
         Item::Step(step) => {
             let mut line = format!("{:?} {}: {}", step.kind, step.id, step.title);
             for (name, part) in [("note", &step.note), ("result", &step.result)] {
@@ -81,6 +83,7 @@ fn a_transcript_of_claude_is_read_as_a_conversation() {
         told(all.items()),
         [
             "prompt u1: The auth tests time out. Find out why and fix it.",
+            "thought u2: The person wants the timeout found.",
             "message u3: I'll read the auth code first.",
             "Read toolu_r0: Read 3 files | note timeout.ts, session.ts, auth.test.ts",
             "message u10: The timeout is **50 ms**, which is shorter than the slowest login. I'll raise it.",
@@ -92,6 +95,8 @@ fn a_transcript_of_claude_is_read_as_a_conversation() {
             "Read toolu_i1: Read login.png",
             "Edit toolu_w1: Created timeouts.md | +3 -0 | detail",
             "Search toolu_g1: Searched for TIMEOUT_MS",
+            "Worked sys1: Worked for 41s | -",
+            "Interrupted u29: Request interrupted by user for tool use | -",
             "prompt u30: Now build it.",
             "Run toolu_p1: Run pnpm build | note Build the project | pending",
         ]
@@ -271,6 +276,7 @@ fn a_rollout_of_codex_is_read_as_a_conversation() {
         told(all.items()),
         [
             "prompt i1: The auth tests time out. Find out why and fix it.",
+            "thought i2: -",
             "message i3: I'll look at the timeout first.",
             "Read i4: Read 2 files | note timeout.ts, session.ts",
             "Edit i6: Edited timeout.ts | +2 -1 | detail",
@@ -281,6 +287,7 @@ fn a_rollout_of_codex_is_read_as_a_conversation() {
             "Read i11: Read login.png",
             "Search i12: Searched for TIMEOUT_MS | result exit 0 | detail",
             "message i13: The timeout was 50 ms. It is 5 seconds now, and the tests pass.",
+            "Worked 01a2b575-466e-7301-a00a-7ec7dda09752:end: Worked for 30s | -",
         ]
     );
     let detail = |id: &str| all.detail(&file.0, id).unwrap();
@@ -436,9 +443,7 @@ fn codex_asks_meanwhile_and_is_given_a_skill() {
     // What it asks is in the text, too.
     let questions = json!([{ "title": "Which cart?", "options": ["The old one", "Both"] }]);
     all.feed(&line(json!({ "type": "AgentMessage", "id": "a", "phase": "final_answer", "delivery": "async", "questions": questions, "content": [{ "type": "Text", "text": "Which cart?\n- The old one\n- Both" }] })));
-    for other in [json!({ "type": "Extension", "id": "z", "kind": "clock.sleep", "durationMs": 5 }), json!({ "type": "ContextCompaction", "id": "k" }), json!({ "type": "Reasoning", "id": "r", "summary_text": ["hm"], "raw_content": [] })] {
-        assert!(all.feed(&line(other)).is_empty());
-    }
+    assert!(all.feed(&line(json!({ "type": "Extension", "id": "z", "kind": "clock.sleep", "durationMs": 5 }))).is_empty());
     let [Item::Prompt { text, .. }, Item::Message { markdown, .. }] = all.items() else { panic!("{:?}", all.items()) };
     assert_eq!((text.as_str(), markdown.as_str()), ("$tidy the cart", "Which cart?\n- The old one\n- Both"));
 }

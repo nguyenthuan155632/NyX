@@ -61,6 +61,7 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
         Request::TermClose { pane } => terminal::close(visit, outbox, pane),
         Request::AgentOpen { pane } => return agent::open(visit, outbox, pane.into()),
         Request::AgentClose { pane } => agent::close(visit, outbox, &pane.into()),
+        Request::AgentOlder { pane, before, count, sub } => agent::older(shared, outbox.knows_notes(), pane, sub.as_deref(), &before, count),
         Request::AgentSub { pane, item } => return agent::open_sub(visit, outbox, pane, item),
         Request::AgentSubClose { pane, item } => agent::close(visit, outbox, &Whose::sub(pane, item)),
         Request::GitWatch { repo } => match repo.as_deref().map_or(Ok(()), git::known) {
@@ -99,7 +100,6 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         Request::TermResize { pane, cols, rows } => terminal::resize(shared, pane, cols, rows),
         Request::PaneSplit { pane, right } => host.pane_split(pane, right).map(Value::from),
         Request::PaneClose { pane, force } => terminal::close_pane(shared, pane, force),
-        Request::AgentOlder { pane, before, count, sub } => agent::older(shared, pane, sub.as_deref(), &before, count),
         Request::AgentDetail { pane, item, sub } => agent::detail(shared, pane, sub.as_deref(), &item),
         Request::AgentPicture { pane, item, picture, max, sub } => agent::picture(shared, pane, sub.as_deref(), &item, &picture, max),
         Request::AgentReply { pane, text, files } => agent::reply(shared, pane, &text, &files),
@@ -151,6 +151,7 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         | Request::TermClose { .. }
         | Request::AgentOpen { .. }
         | Request::AgentClose { .. }
+        | Request::AgentOlder { .. }
         | Request::AgentSub { .. }
         | Request::AgentSubClose { .. }
         | Request::GitWatch { .. }

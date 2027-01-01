@@ -97,6 +97,10 @@ pub mod feature {
     pub const AGENT: &str = "agent";
     /// Starting another agent like one that is there: `agent_like`.
     pub const AGENT_LIKE: &str = "agent_like";
+    /// What the agent thinks and what its terminal says beside the conversation: the
+    /// items `thought` and `notice`. Only a phone that has this in the `knows` of
+    /// its `hello` is sent any.
+    pub const AGENT_NOTES: &str = "agent_notes";
     /// The repositories: every request that begins with `git_`.
     pub const GIT: &str = "git";
     /// Discarding changes there: `git_discard` and `git_undo_discard`, and the

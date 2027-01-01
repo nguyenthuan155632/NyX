@@ -251,7 +251,13 @@ file is its own bookkeeping, and one session can be tens of megabytes.
   not let run),
   a `note`, the lines `added` and `removed`, a `result`, `failed`, `pending`, an
   `excerpt` of its output, a `detail_ref` and its `pictures`. One of the kind `Agent` has
-  also the [subagent](#subagents) that it started, as `agent`.
+  also the [subagent](#subagents) that it started, as `agent`;
+- `Thought { id, text, seconds }`: the agent thought before it went on. Claude Code writes
+  the words down only when it shows them, and most often it does not. `seconds` is what
+  the transcript itself gives (`thinkingDurationMs`, or the two times of a `Reasoning` of
+  Codex), never a guess from the times of the lines;
+- `Notice { id, kind, title, text }`: what the terminal says [beside the
+  conversation](#what-the-terminal-says-beside-it).
 
 What holds:
 
@@ -266,15 +272,17 @@ What holds:
 - **A pasted text is shown without the marks** (`<pasted_content id="…">`) that
   Claude Code puts around it for the agent.
 - **Files read one after another are one step**, `Read 3 files` with their names
-  for its note, under the id of the first.
+  for its note, under the id of the first. What the agent thought between two of them, or a
+  notice, does not part them: it follows the step.
 - **A command of Claude Code is a prompt**, as it was typed: `/compact keep the names`. What
   one of its own printed follows as a `Message`, without its colours and as a block of code
   when it has several lines. So does `Unknown command: /zzz`. A command of the shell is
   `! ls`, with what it printed. What the agent is told
-  because of a command, and the summary it goes on from after `/compact`, are left out.
-- **Left out**: what the agent thinks, lines Claude Code writes for itself
-  (reminders), what a plugin, a schedule or another agent says to it, what a subagent does, which is [a conversation of its
-  own](#subagents), and the whole of a file that was changed.
+  because of a command is left out.
+- **What a plugin sends for the person is a prompt** too: its `origin` says `"asUser":true`.
+- **Left out**: lines Claude Code writes for itself (reminders, caveats, what hooks said or
+  did), what a plugin or a schedule says to the agent, what a subagent does, which is [a
+  conversation of its own](#subagents), and the whole of a file that was changed.
 - **A result is told only where it can be read honestly.** A command that failed
   says `exit 1`. A count (`25 passed`, `1 failed`) is told only from the summary
   line of cargo, pytest, Jest, Vitest or Mocha at the end of the output. Anything
@@ -282,10 +290,38 @@ What holds:
 - **Only places are kept.** The conversation holds no diff and no output, only
   where the line with it is. `detail(path, id)` reads that line again and gives
   `StepDetail::Diff(lines)` or `StepDetail::Output(text)`.
-- **Every text is cut**, and ends with `… (truncated)` where it was: prompts and
-  messages at 32 KiB, an output at 16 KiB (its start and its end are kept), a diff
+- **Every text is cut**, and ends with `… (truncated)` where it was: prompts,
+  messages, thoughts and the text of a notice at 32 KiB, an output at 16 KiB (its start and its end are kept), a diff
   at 2,000 lines of 1 KiB, an excerpt at 8 lines. See `transcript::limits`.
 - `keep_last(n)` forgets the oldest items, for a pane that runs for days.
+
+### What the terminal says beside it
+
+`src/transcript/notice.rs` in the crate reads these. `id` is that of the line.
+
+| `kind` | From | `title` | `text` |
+| --- | --- | --- | --- |
+| `Interrupted` | A `user` line `[Request interrupted by user]`, or `… for tool use]` | Those words | |
+| `Compacted` | `system`, `compact_boundary` | `Conversation compacted` | |
+| `Summary` | A `user` line with `isCompactSummary` | | The whole summary, without the reminder in it |
+| `Recap` | `system`, `away_summary` | | What was done so far |
+| `Info` | `system`, `informational`, but for `Unknown command`, which is a `Message`; and `model_refusal_fallback`, when another model goes on | The first line | All of it, when there is more |
+| `Task` | `<task-notification>`, of a subagent or a command in the background | Its `<summary>` | Its `<result>`, or else its `<event>` |
+| `Agent` | A line whose `origin` is a `peer`: another agent speaks to this one | The name of that agent, which can be its type, such as `Explore` | What it said, without what Claude Code puts around it |
+| `Worked` | `system`, `turn_duration` | `Worked for 2m 3s`; nothing for less than a second | |
+| `Scheduled` | `system`, `scheduled_task_fire` | The first line | As for `Info` |
+
+- A title is one line of at most 200 characters. What says nothing is no notice.
+- `Task` and `Agent` come as a `user` line, or, while the agent works, as an `attachment` of
+  type `queued_command` alone. Several tasks in one line have the ids `id`, `id#1`, `id#2`.
+- A notice of a task also changes the step that started the [subagent](#subagents), as before.
+- `stop_hook_summary` and every other `system` line give nothing. Most of them are not even
+  parsed.
+- Of Codex there are `Compacted` (`ContextCompaction`), `Interrupted` (`turn_aborted`) and
+  `Worked` (`duration_ms` of `task_complete`). The last two have the id of the turn with `:end`
+  after it.
+- Only a phone that says it knows them gets thoughts and notices: see
+  [the notes](remote.md#the-notes).
 
 ### What is said while it works
 
@@ -319,6 +355,7 @@ never becomes one. `src/transcript/queue.rs` in the crate reads the lines that t
 - Commands and `! ls` wait too, until the turn ends. `/model` and others with a menu do not
   wait, and leave no line at all.
 - `<task-notification>` and `<agent-message>` wait in the same queue, and are nobody's words.
+  They are [notices](#what-the-terminal-says-beside-it) once the agent read them, never before.
 - Codex writes such a message as any other prompt, within the turn. That it waits is not
   written down, so there it is never `queued`.
 - To a subagent, what the agent or the person says while it works is such an `attachment`
@@ -682,6 +719,7 @@ within the turn, taken back, after Escape, with a picture, a file and a command,
 | Who wins, a hook or what was seen | `src/state/fallback.rs` | A hook goes first, for `HOOK_LEAD` and within one kind of status | `cargo test -p nyx-agents state::` |
 | What is printed or typed for an answer | `src/answer.rs` | Only for the question that waits. The JSON is exactly what the agent documents | `cargo test -p nyx-agents answer::` |
 | How a transcript line becomes an item | `src/transcript/claude.rs`, `src/transcript/codex.rs` | No contents are kept, only places. Every text is cut | `cargo test -p nyx-agents transcript::` |
+| What is told of the terminal beside the conversation | `src/transcript/notice.rs` in the crate, and its kinds in [`crates/nyx-remote/src/agent.rs`](../crates/nyx-remote/src/agent.rs) | Who passes over thoughts and notices sees the same as without them. Nothing the terminal does not show | `cargo test -p nyx-agents notice_tests` |
 | What is shown of a message that waits | `src/transcript/queue.rs` in the crate | Once, where it was sent, and only what the agent got | `cargo test -p nyx-agents queue`, and `steer` of `tests/remote_live.rs` |
 | Which pictures there are, and how one is read | `src/transcript/picture.rs`, and `pictures` in `src/transcript/claude.rs` | Only places are kept. Of a file only what is a picture is given | `cargo test -p nyx-agents picture` |
 | How the file is read | `src/transcript/tail.rs` | Never the whole file, never half a line | `cargo test -p nyx-agents tail::` |

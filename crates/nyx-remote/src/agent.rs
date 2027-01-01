@@ -3,7 +3,8 @@
 //!
 //! As in [`model`](crate::Workspace), the names of the fields are the protocol.
 //! What is as usual is left out. A new status, item, detail or ask is not
-//! understood by the apps that are installed.
+//! understood by the apps that are installed: one is only sent to a phone that
+//! said it [`knows`](crate::Request::Hello) it, as the [notes](AgentItem::is_note).
 
 use serde::{Deserialize, Serialize};
 
@@ -60,6 +61,59 @@ pub enum AgentItem {
     Message { id: String, markdown: String },
     /// Something the agent did.
     Step(AgentStep),
+    /// What the agent thought before it went on. The text is left out when it does
+    /// not show it, as is most often so.
+    Thought {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        /// How long it thought, when the agent wrote that down.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<u32>,
+    },
+    /// What the terminal says beside the conversation.
+    Notice(AgentNotice),
+}
+
+/// Something that is neither said nor done by the person or the agent, such as that
+/// the conversation was compacted.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentNotice {
+    pub id: String,
+    pub kind: AgentNoticeKind,
+    /// One line: "Worked for 51s".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// What there is to read below it. It may have Markdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentNoticeKind {
+    /// The person stopped the agent.
+    Interrupted,
+    /// The conversation was compacted here.
+    Compacted,
+    /// What is left of the conversation from before.
+    Summary,
+    /// What was done while the person was away.
+    Recap,
+    Info,
+    /// How a task in the background went: the title is what it was, and the text
+    /// what came of it.
+    Task,
+    /// What another agent says to this one: the title is who it is.
+    Agent,
+    /// How long the agent worked for the last prompt.
+    Worked,
+    /// Something began that was planned for this time.
+    Scheduled,
+    /// One that this crate does not know: it is shown as [`Info`](Self::Info) is.
+    #[default]
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

@@ -117,6 +117,7 @@ fn a_subagent_has_a_conversation_of_its_own() {
         Item::Prompt { text, .. } => format!("prompt {text}"),
         Item::Message { markdown, .. } => format!("message {markdown}"),
         Item::Step(step) => format!("step {}", step.title),
+        note => crate::transcript::notice_tests::noted(note),
     }).collect();
     assert_eq!(said, ["prompt Look at it.", "step Ran pnpm count", "message 41 queries.", "prompt And with the index?", "step Ran pnpm count --index", "step Agent: Check the count"]);
     assert_eq!((all.info().model.as_deref(), all.info().effort.as_deref()), (Some("Sonnet 5.6"), Some("medium")));

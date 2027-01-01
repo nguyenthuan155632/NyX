@@ -28,8 +28,9 @@ impl AgentInfo {
 impl AgentItem {
     pub fn id(&self) -> &str {
         match self {
-            AgentItem::Prompt { id, .. } | AgentItem::Message { id, .. } => id,
+            AgentItem::Prompt { id, .. } | AgentItem::Message { id, .. } | AgentItem::Thought { id, .. } => id,
             AgentItem::Step(step) => &step.id,
+            AgentItem::Notice(notice) => &notice.id,
         }
     }
 
@@ -54,6 +55,13 @@ impl AgentItem {
                 clip::maybe(&mut step.excerpt, MAX_SAID);
                 tidy_pictures(&mut step.pictures);
                 step.agent = step.agent.take().map(SubAgent::tidy);
+            }
+            AgentItem::Thought { text, .. } => {
+                clip::maybe(text, MAX_SAID);
+            }
+            AgentItem::Notice(notice) => {
+                clip::maybe(&mut notice.title, MAX_LINE);
+                clip::maybe(&mut notice.text, MAX_SAID);
             }
         }
         (self.id().len() <= MAX_ID).then_some(self)

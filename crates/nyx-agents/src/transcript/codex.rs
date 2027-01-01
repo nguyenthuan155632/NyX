@@ -7,6 +7,8 @@
 
 use serde_json::Value;
 
+use super::claude::seconds;
+use super::notice::Notice;
 use super::picture::{Picture, PictureSource};
 use super::queue::From;
 use super::result::{counted, diff, excerpt, of_command, output};
@@ -14,15 +16,19 @@ use super::{Row, Step, StepDetail, StepKind, limits, refusal, step};
 use crate::info::{self, Info, Rights};
 use crate::text::{capped, file_name, one_line};
 
-/// The item in `line`, when it is one that was completed.
-fn item(line: &str) -> Option<Value> {
+/// What `line` says, when it is of an item that was completed.
+fn completed(line: &str) -> Option<Value> {
     if !line.contains("item_completed") {
         return None;
     }
     let mut top: Value = serde_json::from_str(line).ok()?;
-    let payload = top.get_mut("payload")?;
-    let completed = top_is(payload, "item_completed");
-    payload.get_mut("item").filter(|_| completed).map(Value::take).filter(Value::is_object)
+    let payload = top.get_mut("payload").map(Value::take)?;
+    (top_is(&payload, "item_completed") && payload.get("item").is_some_and(Value::is_object)).then_some(payload)
+}
+
+/// That item.
+fn item(line: &str) -> Option<Value> {
+    completed(line)?.get_mut("item").map(Value::take)
 }
 
 fn top_is(payload: &Value, kind: &str) -> bool {
@@ -41,31 +47,61 @@ fn words(item: &Value) -> String {
 
 /// What `line` adds to the conversation.
 pub(super) fn rows(line: &str) -> Vec<Row> {
-    let Some(item) = item(line) else {
-        return runs(line).map(Row::Runs).into_iter().collect();
+    let Some(payload) = completed(line) else {
+        return runs(line).map(Row::Runs).or_else(|| ended(line).map(Row::Notice)).into_iter().collect();
     };
-    let Some(id) = text_of(&item, "id") else {
+    let item = &payload["item"];
+    let Some(id) = text_of(item, "id") else {
         return Vec::new();
     };
-    let row = match text_of(&item, "type").unwrap_or_default() {
-        "UserMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|text| Row::Prompt { id: id.into(), text, pictures: Vec::new(), from: From::Typed, at: None }),
-        "AgentMessage" => Some(words(&item)).filter(|text| !text.is_empty()).map(|markdown| Row::Message { id: id.into(), markdown }),
-        "CommandExecution" => Some(command(id, &item)),
-        "FileChange" => Some(change(id, &item)),
-        "Extension" if text_of(&item, "kind") == Some("web.search") => {
-            let title = format!("Searched the web for {}", text_of(&item, "query").unwrap_or("something"));
+    let row = match text_of(item, "type").unwrap_or_default() {
+        "UserMessage" => Some(words(item)).filter(|text| !text.is_empty()).map(|text| Row::Prompt { id: id.into(), text, pictures: Vec::new(), from: From::Typed, at: None }),
+        "AgentMessage" => Some(words(item)).filter(|text| !text.is_empty()).map(|markdown| Row::Message { id: id.into(), markdown }),
+        "CommandExecution" => Some(command(id, item)),
+        "FileChange" => Some(change(id, item)),
+        "Extension" if text_of(item, "kind") == Some("web.search") => {
+            let title = format!("Searched the web for {}", text_of(item, "query").unwrap_or("something"));
             Some(Row::Done { step: done(step(id, StepKind::Search, title)), file: None, detail: false })
         }
-        "ImageView" => text_of(&item, "path").map(|path| {
+        "ImageView" => text_of(item, "path").map(|path| {
             let mut step = done(step(id, StepKind::Read, format!("Read {}", file_name(path))));
             // The rollout has only the name of the file.
             step.pictures = vec![Picture::file(format!("{id}:0"), PictureSource::Read, path)];
             Row::Done { step, file: Some(path.to_string()), detail: false }
         }),
-        // What it thinks, and its own housekeeping.
+        "Reasoning" => Some(Row::Thought { id: id.into(), text: summary(item), seconds: seconds(took(&payload)) }),
+        "ContextCompaction" => Notice::compacted(id).map(Row::Notice),
+        // Its own housekeeping.
         _ => None,
     };
     row.into_iter().collect()
+}
+
+/// What it says of what it thought.
+fn summary(item: &Value) -> Option<String> {
+    let parts = item.get("summary_text").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    Some(parts.collect::<Vec<_>>().join("\n\n").trim().to_string()).filter(|text| !text.is_empty())
+}
+
+/// How long an item took, in milliseconds.
+fn took(payload: &Value) -> Option<u64> {
+    let at = |key: &str| payload.get(key).and_then(Value::as_u64);
+    at("completed_at_ms")?.checked_sub(at("started_at_ms")?)
+}
+
+/// How a turn ended: that the person stopped it, or how long it took.
+fn ended(line: &str) -> Option<Notice> {
+    if !line.contains("\"turn_aborted\"") && !line.contains("\"task_complete\"") {
+        return None;
+    }
+    let top: Value = serde_json::from_str(line).ok()?;
+    let payload = top.get("payload")?;
+    let id = format!("{}:end", text_of(payload, "turn_id")?);
+    match text_of(payload, "type")? {
+        "turn_aborted" if text_of(payload, "reason") == Some("interrupted") => Notice::interrupted(&id),
+        "task_complete" => Notice::worked(&id, payload.get("duration_ms")?.as_u64()?),
+        _ => None,
+    }
 }
 
 /// What it runs with: each turn says its settings, and so does each change of them

@@ -380,7 +380,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 
 | Request | What it does | `result` |
 | --- | --- | --- |
-| `{"t":"hello","id":1,"app":"1.0","proto":1}` | Has to be the first. `app` is the version of the app | `{"mac":"Studio","nyx":"0.1.0","proto":1,"features":["term"],"run":"5f0c9a7be21d4408"}`, and [`limits`](#what-may-be-sent) with the feature `upload`. [`run`](#the-run-of-nyx) is another one after each start of NyX |
+| `{"t":"hello","id":1,"app":"1.0","proto":1,"knows":["agent_notes"]}` | Has to be the first. `app` is the version of the app. [`knows`](#what-a-phone-knows) may be left out | `{"mac":"Studio","nyx":"0.1.0","proto":1,"features":["term"],"run":"5f0c9a7be21d4408"}`, and [`limits`](#what-may-be-sent) with the feature `upload`. [`run`](#the-run-of-nyx) is another one after each start of NyX |
 | `{"t":"watch","id":2}` | Sends the workspace now and whenever it changes. Again, it sends it again | |
 | `{"t":"new_tab","id":3,"window":1}` | Opens a tab in the window with this id | |
 | `{"t":"answer","id":4,"pane":7,"text":"yes"}` | Types the text into the pane of an agent that waits, and presses Return | |
@@ -395,6 +395,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | `term_pictures` | [The pictures in them](#the-pictures-in-a-terminal) |
 | `agent` | [The conversations of the agents](#the-conversations-of-the-agents) |
 | `agent_like` | [Another agent like one that is there](#another-agent-like-it) |
+| `agent_notes` | [What the agent thinks, and what its terminal says](#the-notes). Only for a phone that `knows` it |
 | `git` | [The repositories](#the-repositories) |
 | `git_discard` | [Discarding changes](#discarding-changes) there |
 | `findings` | [The reviews](#the-reviews) |
@@ -405,6 +406,18 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 It is the app that lists what it really does, in `Host::features`. A Mac that leaves
 `features` out has none of them, and a phone passes over a name that it does not know.
 All of them are in `crates/nyx-remote`. NyX does what all of these names stand for.
+
+#### What a phone knows
+
+`features` is what the Mac can do. `knows` in `hello` is the other way round: the features of which
+the phone understands what the Mac sends unasked. It is for what the apps that were installed earlier
+cannot read, such as a new type of item.
+
+- A Mac sends nothing of such a feature to a phone that did not name it. That phone sees what it
+  always saw.
+- Left out it is empty. A Mac from before there was `knows` passes over it, and has no such feature.
+- A name that the Mac does not know is passed over, so a phone names all that it knows each time.
+- So far there is one: `agent_notes`.
 
 #### The run of NyX
 
@@ -614,8 +627,10 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 | | Fields |
 | --- | --- |
 | Status | `{"type":"loading"}`, `ready`, `waiting`, `finished`, `unavailable`, `working` with an `activity`, or `stopped` with a `reason`; both may be left out |
-| Item | `{"type":"prompt","id":…,"text":…}` with `queued`, [`pictures`](#pictures-in-it) and [`files`](#what-nyx-does-with-another-file) where there are any, `{"type":"message","id":…,"markdown":…}` or a step |
+| Item | `{"type":"prompt","id":…,"text":…}` with `queued`, [`pictures`](#pictures-in-it) and [`files`](#what-nyx-does-with-another-file) where there are any, `{"type":"message","id":…,"markdown":…}` or a step; and for a phone that knows [the notes](#the-notes) a thought or a notice |
 | Step | `{"type":"step","id":…,"kind":…,"title":…}`, where `kind` is `Read`, `Edit`, `Run`, `Search` or `Other`, and what there is of `note`, `added`, `removed`, `result`, `failed`, `pending`, `excerpt`, `pictures`, [`agent`](#subagents) |
+| Thought | `{"type":"thought","id":…}`, and what there is of `text` and `seconds` |
+| Notice | `{"type":"notice","id":…,"kind":…}`, and what there is of `title` and `text` |
 | Info | What the agent runs with: what is known of `model`, `effort`, `context_pct`, `cost`, `mode`, `cwd`, `branch`. See [below](#what-it-runs-with) |
 | Agents running | `agents_running`: how many [subagents](#subagents) work now. Left out when none does |
 | Line of a diff | `kind` (`Same`, `Added`, `Removed` or `Gap`), `text`, and `number` if it has one |
@@ -640,6 +655,42 @@ app on the Mac that knows and has to see to this; the crate only passes it on.
 - What is too long is cut and ends with `…`, also the command of an ask. Of an output the
   end is sent, after a line with `…`. A diff that is too long ends with a `Gap`. There is
   no other sign that something is missing, and no `truncated`, as the app has no place for it.
+
+### The notes
+
+With the feature `agent_notes` a conversation also has what the agent thought and what its
+terminal says beside the conversation. They are items like the others, each in its place:
+
+```
+{"type":"thought","id":"a1","text":"The **unit** is wrong.","seconds":4}
+{"type":"thought","id":"a2"}
+{"type":"notice","id":"b1","kind":"worked","title":"Worked for 51s"}
+{"type":"notice","id":"b2","kind":"recap","text":"The login is fixed. Next is the timeout."}
+{"type":"notice","id":"b3","kind":"task","title":"Agent \"Read the cart\" finished","text":"It has **three** lines."}
+```
+
+| `kind` | What it says | Has |
+| --- | --- | --- |
+| `interrupted` | The person stopped the agent | `title` |
+| `compacted` | The conversation was compacted here | `title` |
+| `summary` | The summary that the agent goes on from. It is long | `text` |
+| `recap` | What was done, for a person who was away | `text` |
+| `info` | Something else | `title`, and `text` when that has more |
+| `task` | What came of something in the background | `title`, and `text` when it reported something |
+| `agent` | Another agent speaks to this one | `title`, its name, and `text` |
+| `worked` | The turn is over, and how long it took | `title` |
+| `scheduled` | A prompt that was planned for now | `title`, and `text` when that has more |
+
+- `title` is plain text on one line, and `text` is Markdown, at most 32 KiB. What there is none of
+  is left out. `text` of a thought is most often left out: the agent does not write it down.
+- `seconds` is a whole number from 1, and left out when nothing says it.
+- A `kind` that a phone does not know is shown as `info` is.
+- They have no detail and no pictures, and count among the 200 items of a conversation and the
+  `count` of `agent_older`.
+- **A phone without `agent_notes` in its [`knows`](#what-a-phone-knows)** gets none of them: not
+  in `agent_open`, `agent_older` and `agent_sub`, nor in what changes. It has 200 of the other
+  items, and a page with `count` of them, as before there were notes.
+- A thought between two files that were read follows the one step that both are.
 
 ### What it runs with
 
@@ -1391,6 +1442,7 @@ In the crate:
 | Change what is told of the pictures in a terminal | [`src/term_picture.rs`](../crates/nyx-remote/src/term_picture.rs) | Both ends move them with the rows in the same way, and leave out what does not show | `tests/term_pictures.rs`, `the_phone_always_shows_what_the_mac_does` |
 | Change when a terminal is looked at, and by whom | [`src/server/terms.rs`](../crates/nyx-remote/src/server/terms.rs) and [`src/server/pump.rs`](../crates/nyx-remote/src/server/pump.rs); what each phone still has to be sent is in [`src/views.rs`](../crates/nyx-remote/src/views.rs) | `term_changed` never waits for the host or a phone. A pane counts as unchanged before the host is asked, not after | `tests/term_flow.rs` |
 | Change what a conversation has | [`src/agent.rs`](../crates/nyx-remote/src/agent.rs), and how long it may be in [`src/agent_tidy.rs`](../crates/nyx-remote/src/agent_tidy.rs) | As for the workspace, and `AgentConversation.kt` has to have it too. What has a length is cut | `tests/agent_wire.rs`, `what_is_too_much_for_a_phone_is_cut` |
+| Send something that the installed apps cannot read | A name in `feature` that the phone gives in `knows`, kept by [`src/outbox.rs`](../crates/nyx-remote/src/outbox.rs) for its connection. [`src/agent_notes.rs`](../crates/nyx-remote/src/agent_notes.rs) does so for the notes | It is taken out in one place, and a phone that does not know it sees what it always saw, pages too | `tests/agent_notes.rs` |
 | Change what is said of a picture, or how one is sent | `AgentPicture` in [`src/agent.rs`](../crates/nyx-remote/src/agent.rs), and [`src/picture.rs`](../crates/nyx-remote/src/picture.rs) | Its bytes are never in a conversation. The host scales, the crate only refuses | `tests/pictures.rs` |
 | Change how a conversation is followed | [`src/agent_news.rs`](../crates/nyx-remote/src/agent_news.rs) and [`src/latest.rs`](../crates/nyx-remote/src/latest.rs); who has one open is in [`src/server/agents.rs`](../crates/nyx-remote/src/server/agents.rs) | `news` and `apply` take the same steps. What changes while the host reads one is kept until it has | `tests/agent_flow.rs` |
 | Change what a phone has of git | [`src/git.rs`](../crates/nyx-remote/src/git.rs), and [`src/server/git.rs`](../crates/nyx-remote/src/server/git.rs) for what is checked first | As for the workspace, and `Git.kt` has to have it too. What the app gives no default is written also when it is null | `tests/git_wire.rs`, `tests/git.rs` |

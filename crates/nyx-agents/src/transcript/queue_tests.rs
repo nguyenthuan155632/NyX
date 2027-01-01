@@ -73,6 +73,7 @@ fn told(all: &Conversation) -> Vec<String> {
         Item::Prompt { text, queued, pictures, .. } => format!("{} {text}{}", if *queued { '?' } else { '>' }, " +picture".repeat(pictures.len())),
         Item::Message { markdown, .. } => markdown.clone(),
         Item::Step(step) => step.title.clone(),
+        note => super::notice_tests::noted(note),
     };
     all.items().iter().map(one).collect()
 }
@@ -153,7 +154,7 @@ fn a_turn_that_is_stopped_goes_on_with_what_waits() {
     let mut told_so = user(2_020, "queued", "<system-reminder>\nThe user sent their latest message while you were working…");
     told_so["isMeta"] = true.into();
     let of = [user(0, "typed", "Write on lakes"), waits(1_000, "Say pear"), queue("dequeue", 2_000, None), says("Lakes…"), stopped, user(2_010, "queued", "Say pear"), told_so, says("pear")];
-    assert_eq!(told(&read(&of)), ["> Write on lakes", "> Say pear", "Lakes…", "pear"]);
+    assert_eq!(told(&read(&of)), ["> Write on lakes", "> Say pear", "Lakes…", "Interrupted i: Request interrupted by user | -", "pear"]);
     holds_in_pages(&of);
 }
 
@@ -250,7 +251,8 @@ fn what_others_say_to_the_agent_is_not_of_the_person() {
         plugin,
         says("Hm"),
     ];
-    assert_eq!(told(&read(&of)), ["> Go", "Hm"]);
+    let peer = "Agent a-<agent-message from=\"a1\">Done</agent-message>: a1 | Done";
+    assert_eq!(told(&read(&of)), ["> Go", peer, "Hm"]);
 }
 
 #[test]

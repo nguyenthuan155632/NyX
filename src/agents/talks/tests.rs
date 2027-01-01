@@ -248,6 +248,7 @@ fn told(items: &[AgentItem]) -> Vec<String> {
         AgentItem::Prompt { text, .. } => text.clone(),
         AgentItem::Message { markdown, .. } => markdown.clone(),
         AgentItem::Step(step) => step.title.clone(),
+        AgentItem::Thought { .. } | AgentItem::Notice(_) => panic!("{item:?}"),
     };
     items.iter().map(one).collect()
 }
