@@ -160,6 +160,7 @@ fn notice(notice: &Notice) -> AgentNotice {
         NoticeKind::Agent => AgentNoticeKind::Agent,
         NoticeKind::Worked => AgentNoticeKind::Worked,
         NoticeKind::Scheduled => AgentNoticeKind::Scheduled,
+        NoticeKind::Error => AgentNoticeKind::Error,
     };
     AgentNotice { id: notice.id.clone(), kind, title: notice.title.clone(), text: notice.text.clone() }
 }

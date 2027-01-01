@@ -94,6 +94,12 @@ impl Swarm {
         self.runs.iter().filter(|(_, r)| r.open && gone.contains(&r.parent)).map(|(&id, _)| id).collect()
     }
 
+    /// The pages of those runs, which close with them.
+    pub fn pages_of(&self, gone: &[u64]) -> Vec<u64> {
+        let runs = self.runs.values().filter(|r| r.open && gone.contains(&r.parent));
+        runs.flat_map(|run| &run.tasks).flat_map(|task| &task.attempts).filter_map(|session| session.page).collect()
+    }
+
     /// The pages of sessions that have ended: those that are to close, and those
     /// that stay to be looked at. These are of tasks that failed or ran out of
     /// time, the newest of each run, until the run closes.

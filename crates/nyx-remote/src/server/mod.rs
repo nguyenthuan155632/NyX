@@ -25,6 +25,7 @@ mod pump;
 mod session;
 mod shared;
 mod store;
+mod tabs;
 mod terminal;
 mod terms;
 mod threads;

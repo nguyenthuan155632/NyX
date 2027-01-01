@@ -24,6 +24,8 @@ pub fn old() -> Vec<AgentItem> {
         (Task, Some("Agent \"Read the cart\" finished"), Some("The cart has **three** places that keep a price:\n\n- `cart.ts`\n- `line.ts`\n- `total.ts`")),
         (Agent, Some("Explore"), Some("Should I read the tests too?")),
         (Scheduled, Some("Running the check that was planned for 9:00"), None),
+        (Info, Some("Read docs/login.md (48 lines)"), None),
+        (Error, Some("API Error: the limit of this session is reached"), None),
         (Worked, Some("Worked for 2m 3s"), None),
     ];
     let thoughts = thoughts.into_iter().enumerate().map(|(n, (text, seconds))| thought(format!("t{n}"), text, seconds));

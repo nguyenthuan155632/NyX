@@ -25,6 +25,7 @@ use crate::Millis;
 use crate::info::Info;
 use subagent::{SubNews, SubOutcome};
 
+mod attached;
 mod base64;
 mod claude;
 mod codex;
@@ -75,7 +76,12 @@ impl Item {
     /// Whether it stands beside the conversation: a thought or a notice. The other items
     /// are the same whether these are there or not.
     pub fn is_note(&self) -> bool {
-        matches!(self, Item::Thought { .. } | Item::Notice(_))
+        match self {
+            Item::Thought { .. } => true,
+            // It is in the place of an answer: nobody is to miss it.
+            Item::Notice(notice) => notice.kind != NoticeKind::Error,
+            _ => false,
+        }
     }
 
     pub fn pictures(&self) -> &[Picture] {
@@ -207,6 +213,8 @@ pub(crate) fn step(id: &str, kind: StepKind, title: String) -> Step {
     Step { id: id.to_string(), kind, title: crate::text::one_line(&title, limits::TITLE), note: None, added: None, removed: None, result: None, failed: false, pending: true, excerpt: None, detail_ref: None, pictures: Vec::new(), agent: None }
 }
 
+#[cfg(test)]
+mod attached_tests;
 #[cfg(test)]
 mod notice_tests;
 #[cfg(test)]

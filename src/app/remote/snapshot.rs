@@ -43,6 +43,7 @@ impl App {
         Some(TabTold {
             id: tab.id,
             title: self.title_told(tab),
+            named: tab.name.is_some(),
             folder: folder.map(tilde),
             branch: git.and_then(|git| git.branch.clone()),
             layout: shape::layout(&walk)?,

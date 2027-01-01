@@ -35,6 +35,14 @@ pub struct Place {
     pub config: Option<PathBuf>,
 }
 
+impl Place {
+    /// Of an agent that is to start in `cwd`.
+    pub fn new(agent: Agent, cwd: PathBuf) -> Self {
+        let config = if agent == Agent::Claude { sight::config() } else { None };
+        Self { agent, cwd: Some(cwd), config }
+    }
+}
+
 /// What the thread of the windows knows of the agent in a pane. The rest is seen apart
 /// from it.
 pub struct At {

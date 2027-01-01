@@ -10,7 +10,7 @@ use crate::agents::of_kind;
 use crate::pilot::destination::Held;
 use crate::pilot::payload::Payload;
 use crate::remote::host::too_late;
-use crate::remote::starting::{LOOKS, Next, like, next};
+use crate::remote::starting::{LOOKS, Next, Start, like, next};
 
 /// A command for the shell of a tab that was just opened.
 pub(super) struct Starting {
@@ -35,6 +35,12 @@ impl App {
         let folder = held.and_then(Held::cwd).or_else(|| pane.cwd.clone());
         let start = like(self.agents.is_kept(id), agent, &info, folder)?;
 
+        self.tab_with(wid, start)
+    }
+
+    /// Opens a tab in window `wid` for `start`, whose line is typed once the shell there
+    /// reads it. The pane of it.
+    pub(super) fn tab_with(&mut self, wid: WindowId, start: Start) -> Result<u64, String> {
         let before = self.focused_pane(wid);
         self.add_tab(wid, Some(start.folder)).map_err(|error| format!("no tab could be opened: {error}"))?;
         let new = self.focused_pane(wid).filter(|new| Some(*new) != before).ok_or("no tab could be opened")?;
@@ -42,7 +48,9 @@ impl App {
         if self.panes.get(&new).is_none_or(|pane| pane.ended) {
             return Err("no shell could be started in the new tab".into());
         }
-        self.remote.starting.push(Starting { pane: new, line: start.line, since: Instant::now() });
+        if !start.line.is_empty() {
+            self.remote.starting.push(Starting { pane: new, line: start.line, since: Instant::now() });
+        }
         self.remote_changed();
         Ok(new)
     }
@@ -61,10 +69,14 @@ impl App {
                 Next::Wait => self.remote.starting.push(starting),
                 Next::Type => {
                     if let Err(why) = self.type_line(starting.pane, &Payload::plain(&starting.line)) {
+                        self.forget_first(starting.pane);
                         self.say(format!("The agent was not started: {why}"));
                     }
                 }
-                Next::GiveUp => self.say("The agent was not started: something else runs in its tab".into()),
+                Next::GiveUp => {
+                    self.forget_first(starting.pane);
+                    self.say("The agent was not started: something else runs in its tab".into());
+                }
             }
         }
         (!self.remote.starting.is_empty()).then(|| now + LOOKS)

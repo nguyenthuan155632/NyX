@@ -95,7 +95,7 @@ fn the_workspace_is_written_as_the_phone_reads_it() {
         second: Box::new(Layout::Split { vertical: false, ratio: 0.5, first: Box::new(Layout::Pane { pane: 12 }), second: Box::new(Layout::Pane { pane: 13 }) }),
     };
     let panes = vec![agent, pane(12, "zsh", Kind::Shell, State::Idle), pane(13, "cargo", Kind::Command, State::Failed)];
-    let tab = Tab { id: 2, title: "shop".into(), folder: Some("/src/shop".into()), branch: None, layout, panes };
+    let tab = Tab { id: 2, title: "shop".into(), named: false, folder: Some("/src/shop".into()), branch: None, layout, panes };
     let workspace = Workspace { windows: vec![Window { id: 1, number: 1, tabs: vec![tab] }] };
 
     let fixture = r#"{"t":"workspace","workspace":{"windows":[{"id":1,"number":1,"tabs":[{"id":2,"title":"shop","folder":"/src/shop","branch":null,

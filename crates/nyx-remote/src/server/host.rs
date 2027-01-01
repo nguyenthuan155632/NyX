@@ -4,6 +4,7 @@ use super::agent::{AgentAnswer, AgentGone, NO_AGENTS, NO_LIKE};
 use super::findings::{FindingMark, NO_FINDINGS};
 use super::git::NO_GIT;
 use super::look::NO_LOOK;
+use super::tabs::{NO_SESSIONS, NO_TAB_MENU};
 use super::terminal::{NO_PICTURES, TermGone, TermInput, UNSUPPORTED};
 use super::uploads::{NO_UPLOAD, Upload};
 use super::Notice;
@@ -17,6 +18,7 @@ use crate::git::{CommitAnswer, FileDiff, GitDiscarded, GitRefusal, GitStatus, Re
 use crate::look::{LookAct, LookOffer, LookTarget, Shot};
 use crate::model::Workspace;
 use crate::picture::{self, Mime, Picture};
+use crate::tabs::{NewSession, SessionOptions, TabCloseAnswer};
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
 
 /// NyX, as the server needs it. Everything here is called on a thread of the
@@ -40,6 +42,34 @@ pub trait Host: Send + Sync + 'static {
     /// are all here. Those of a family that is left out refuse by themselves.
     fn features(&self) -> &'static [&'static str] {
         &[]
+    }
+
+    /// The folders and programs that a phone can have a new tab with, and what can be set
+    /// of each. **A folder is told by an id that is no path**, and never one that only what
+    /// the person keeps off the phones is in.
+    /// A host that does it has [`feature::NEW_SESSION`](crate::feature::NEW_SESSION).
+    fn session_options(&self) -> Result<SessionOptions, String> {
+        Err(NO_SESSIONS.into())
+    }
+    /// Open a tab with this in it, and give its pane, which need not run the program yet.
+    /// All of it is from the phone: what is not among the options of this moment has to be
+    /// refused. The prompt is for the agent alone: **where that does not come up, nothing
+    /// else may get it**.
+    fn new_session(&self, new: &NewSession) -> Result<u64, String> {
+        let _ = new;
+        Err(NO_SESSIONS.into())
+    }
+    /// Call the tab with the id `tab` so, or as it calls itself when nothing is left of
+    /// `name`, which is as the phone sent it.
+    /// A host that does this and the next has [`feature::TAB_MENU`](crate::feature::TAB_MENU).
+    fn rename_tab(&self, tab: u64, name: &str) -> Result<(), String> {
+        let _ = (tab, name);
+        Err(NO_TAB_MENU.into())
+    }
+    /// Close this tab with all its panes. Without `force`, not when something runs in one.
+    fn close_tab(&self, tab: u64, force: bool) -> Result<TabCloseAnswer, String> {
+        let _ = (tab, force);
+        Err(NO_TAB_MENU.into())
     }
 
     /// The screen of `pane`, all of it. Asked for when a phone opens the pane,

@@ -11,7 +11,7 @@ use std::ops::Range;
 use serde_json::{Map, Value};
 
 use super::subagent::{NOTICE, report, tag};
-use super::{Row, limits};
+use super::{Row, attached, limits};
 use crate::text::{capped, one_line};
 
 /// Something that neither the person nor the agent said in the conversation.
@@ -45,18 +45,21 @@ pub enum NoticeKind {
     Worked,
     /// A prompt is given again at its time.
     Scheduled,
+    /// The turn could not go on, such as at a limit, in the words that stand in the place of
+    /// an answer.
+    Error,
 }
 
 impl Notice {
     /// `None` when it says nothing.
-    fn new(id: &str, kind: NoticeKind, title: Option<&str>, text: Option<&str>) -> Option<Self> {
+    pub(super) fn new(id: &str, kind: NoticeKind, title: Option<&str>, text: Option<&str>) -> Option<Self> {
         let title = title.map(|title| one_line(title, limits::NOTICE_TITLE)).filter(|title| !title.is_empty());
         let text = text.map(str::trim).filter(|text| !text.is_empty()).map(|text| capped(text, limits::TEXT));
         (title.is_some() || text.is_some()).then(|| Self { id: id.into(), kind, title, text })
     }
 
     /// One that says `text`: as its title, and as a whole when that has no room for it.
-    fn saying(id: &str, kind: NoticeKind, text: &str) -> Option<Self> {
+    pub(super) fn saying(id: &str, kind: NoticeKind, text: &str) -> Option<Self> {
         let text = text.trim();
         let first = text.lines().next().unwrap_or_default();
         let whole = first.len() < text.len() || first.chars().count() > limits::NOTICE_TITLE;
@@ -88,10 +91,10 @@ fn rows(notices: impl IntoIterator<Item = Notice>) -> Vec<Row> {
     notices.into_iter().map(Row::Notice).collect()
 }
 
-/// Whether `line` can be one of type `system` that anything is read of. Most of them tell
-/// of hooks, and are long.
+/// Whether `line` can be one of type `system` or an attachment that anything is read of.
+/// Most of the first tell of hooks, and are long.
 pub(super) fn may_be(line: &str) -> bool {
-    line.contains("\"type\":\"system\"") && !line.contains("\"stop_hook_summary\"")
+    attached::may_be(line) || line.contains("\"type\":\"system\"") && !line.contains("\"stop_hook_summary\"")
 }
 
 /// What a line of type `system` says, but for [commands](super::local).
@@ -101,8 +104,11 @@ pub(super) fn of_system(id: &str, top: &Map<String, Value>) -> Vec<Row> {
     rows(match text("subtype").unwrap_or_default() {
         "compact_boundary" => Notice::compacted(id),
         "away_summary" => Notice::new(id, NoticeKind::Recap, None, Some(said)),
+        // The terminal keeps these to itself: a plugin writes down what it knows.
+        "informational" if text("level") == Some("info") => None,
         // The second says that another model goes on, and why.
         "informational" | "model_refusal_fallback" => Notice::saying(id, NoticeKind::Info, said),
+        "agents_killed" => Notice::new(id, NoticeKind::Info, Some("Background agents stopped"), None),
         "scheduled_task_fire" => Notice::saying(id, NoticeKind::Scheduled, said),
         "turn_duration" => top.get("durationMs").and_then(Value::as_u64).and_then(|millis| Notice::worked(id, millis)),
         _ => None,
@@ -153,9 +159,13 @@ pub(super) fn of_user(id: &str, top: &Map<String, Value>, text: &str) -> Vec<Row
     }
 }
 
-/// The same for what came while the agent worked, in an `attachment`.
+/// The same for what came while the agent worked, in an `attachment`, and what the
+/// terminal says of [the other ones](attached).
 pub(super) fn of_attachment(id: &str, top: &Map<String, Value>) -> Vec<Row> {
-    let Some(attachment) = top.get("attachment").filter(|is| is.get("type").and_then(Value::as_str) == Some("queued_command")) else { return Vec::new() };
+    let Some(attachment) = top.get("attachment").and_then(Value::as_object) else { return Vec::new() };
+    if attachment.get("type").and_then(Value::as_str) != Some("queued_command") {
+        return rows(attached::notice(id, attachment));
+    }
     let Some(text) = attachment.get("prompt").and_then(Value::as_str) else { return Vec::new() };
     let origin = attachment.get("origin");
     match from(origin) {

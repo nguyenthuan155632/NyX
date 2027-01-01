@@ -16,6 +16,7 @@ mod note;
 mod pairing;
 mod reader;
 mod session;
+mod tabs;
 mod talks;
 mod terminal;
 mod upload;

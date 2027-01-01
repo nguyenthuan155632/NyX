@@ -10,9 +10,14 @@ use super::*;
 impl App {
     /// The folders of the panes, tab for tab.
     pub(super) fn open_folders(&self) -> Vec<PathBuf> {
+        self.folders_of(|_| true)
+    }
+
+    /// Those of the panes of which `is` says so.
+    pub(super) fn folders_of(&self, is: impl Fn(u64) -> bool) -> Vec<PathBuf> {
         let mut windows: Vec<(i64, &Win)> = self.windows.values().map(|win| (listed_number(&win.window).unwrap_or(i64::MAX), win)).collect();
         windows.sort_by_key(|(number, _)| *number);
-        let panes = windows.into_iter().flat_map(|(_, win)| &win.tabs).flat_map(|tab| tab.tree.ids()).filter_map(|id| self.panes.get(&id));
+        let panes = windows.into_iter().flat_map(|(_, win)| &win.tabs).flat_map(|tab| tab.tree.ids()).filter(|id| is(*id)).filter_map(|id| self.panes.get(&id));
         let mut folders = Vec::new();
         for folder in panes.filter(|pane| pane.web.is_none()).filter_map(|pane| pane.cwd.as_ref().or(pane.git.cwd.as_ref())) {
             if !folders.contains(folder) {

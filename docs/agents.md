@@ -305,18 +305,36 @@ What holds:
 | `Compacted` | `system`, `compact_boundary` | `Conversation compacted` | |
 | `Summary` | A `user` line with `isCompactSummary` | | The whole summary, without the reminder in it |
 | `Recap` | `system`, `away_summary` | | What was done so far |
-| `Info` | `system`, `informational`, but for `Unknown command`, which is a `Message`; and `model_refusal_fallback`, when another model goes on | The first line | All of it, when there is more |
+| `Info` | `system`, `informational`, but for one with the `level` `info` and for `Unknown command`, which is a `Message`; and `model_refusal_fallback`, when another model goes on | The first line | All of it, when there is more |
 | `Task` | `<task-notification>`, of a subagent or a command in the background | Its `<summary>` | Its `<result>`, or else its `<event>` |
 | `Agent` | A line whose `origin` is a `peer`: another agent speaks to this one | The name of that agent, which can be its type, such as `Explore` | What it said, without what Claude Code puts around it |
 | `Worked` | `system`, `turn_duration` | `Worked for 2m 3s`; nothing for less than a second | |
 | `Scheduled` | `system`, `scheduled_task_fire` | The first line | As for `Info` |
+| `Info` | `system`, `agents_killed` | `Background agents stopped` | |
+| `Error` | An `assistant` line with `isApiErrorMessage`. It is in the place of an answer, so it is no note (`Item::is_note`) | The first line | As for `Info` |
+
+An `attachment` is for the agent, but the terminal draws some
+(`src/transcript/attached.rs`):
+
+| Type | `kind` and `title` | `text` |
+| --- | --- | --- |
+| `file`, `directory` | `Info`, `Read a.md (12 lines)`, `Listed directory src/`: what the person named with an `@` | |
+| `invoked_skills` | `Info`, `Skills restored (loop, run)`, after the conversation was compacted | |
+| `task_status` | `Task`, `Task "Read the cart" completed in background`, or `failed`, `stopped`, `pending`, `still running in background` | |
+| `goal_status` | `Info`, `Goal achieved`, `Goal not yet met… continuing` or `Goal couldn't be achieved`. Nothing for the line that sets it (`sentinel`) | Why it could not be |
+| `hook_system_message` | `Info`, `PostToolUse:Bash says: …` | As for `Info` |
+| `hook_non_blocking_error` | `Info`, `PostToolUse:Bash hook failed`, when it said anything | How it ended, and the first line it printed |
+| `hook_permission_decision` | `Info`, `Allowed by PermissionRequest hook`, or `Denied …`. Also for an answer from a phone | |
 
 - A title is one line of at most 200 characters. What says nothing is no notice.
 - `Task` and `Agent` come as a `user` line, or, while the agent works, as an `attachment` of
   type `queued_command` alone. Several tasks in one line have the ids `id`, `id#1`, `id#2`.
 - A notice of a task also changes the step that started the [subagent](#subagents), as before.
-- `stop_hook_summary` and every other `system` line give nothing. Most of them are not even
-  parsed.
+- `stop_hook_summary` and every other `system` line give nothing, nor do the other attachments, such as
+  `auto_mode`, `edited_text_file`, `hook_cancelled`, `plan_mode_exit`, `read_truncation_notice`, `skill_mention` and
+  `blocked_prompts_withdrawn`: the terminal does not draw them. Nor does it draw lines of the types
+  `pr-link`, `custom-title`, `declined-call` and `continued-in`, or the `No response requested.` of the model
+  `<synthetic>`. Most of all these are not even parsed.
 - Of Codex there are `Compacted` (`ContextCompaction`), `Interrupted` (`turn_aborted`) and
   `Worked` (`duration_ms` of `task_complete`). The last two have the id of the turn with `:end`
   after it.

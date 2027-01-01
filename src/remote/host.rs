@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use nyx_remote::{
     AgentAnswer, AgentCommands, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
-    Picture, Repo, Review, Shot, Size, StepDetail, TermGone,
+    NewSession, Picture, Repo, Review, SessionOptions, Shot, Size, StepDetail, TabCloseAnswer, TermGone,
     TermHistory, TermInput, TermScreen, Upload, Workspace, feature,
 };
 
@@ -21,9 +21,10 @@ use super::repos::{self, Repos};
 use super::reviews::{Checks, Known};
 use super::route::Way;
 use crate::agents::NOBODY;
-use crate::agents::commands::{At, Cache};
+use crate::agents::commands::{At, Cache, Place};
 use crate::agents::talks::Talks;
 use super::screen::Screens;
+use super::sessions::{Open, Session};
 use super::uploads::{PICTURES_OFF, Sent, Uploads};
 use crate::instance::{self, BUSY, QUITTING};
 
@@ -33,6 +34,12 @@ pub enum Event {
     Workspace(SyncSender<Workspace>),
     /// A phone asks for something. With when that was: see `too_late`.
     NewTab { window: u64, asked: Instant, reply: Reply },
+    /// What a new session can be made of.
+    Open(SyncSender<Open>),
+    /// A tab with this in it, whose pane is the answer.
+    NewSession { window: u64, session: Session, asked: Instant, reply: SyncSender<Result<u64, String>> },
+    RenameTab { tab: u64, name: String, asked: Instant, reply: Reply },
+    CloseTab { tab: u64, force: bool, asked: Instant, reply: SyncSender<Result<TabCloseAnswer, String>> },
     Answer { pane: u64, text: String, asked: Instant, reply: Reply },
     AgentAnswer { pane: u64, ask: String, answer: AgentAnswer, asked: Instant, reply: Reply },
     /// Which agent is in a pane, and where it works.
@@ -134,7 +141,7 @@ impl Link {
         self.talks.end();
     }
 
-    fn ask<T>(&self, limit: Duration, event: impl FnOnce(SyncSender<T>) -> Event) -> Result<T, String> {
+    pub(super) fn ask<T>(&self, limit: Duration, event: impl FnOnce(SyncSender<T>) -> Event) -> Result<T, String> {
         let (reply, answer) = mpsc::sync_channel(1);
         let until = Instant::now() + limit;
         if self.over.load(Ordering::Relaxed) || !(self.send)(event(reply)) {
@@ -184,7 +191,15 @@ impl Link {
         }
         let at = self.ask(instance::ANSWER_WAIT, |reply| Event::AgentAt { pane, reply })?;
         let place = at.ok().filter(|at| !at.asks).and_then(At::place);
-        place.and_then(|place| self.commands.of(place).refuses(text)).map_or(Ok(()), Err)
+        place.map_or(Ok(()), |place| self.is_whole_there(place, text))
+    }
+
+    /// The same for an agent that is known to be at `place`.
+    pub(super) fn is_whole_there(&self, place: Place, text: &str) -> Result<(), String> {
+        if !text.trim_start().starts_with('/') {
+            return Ok(());
+        }
+        self.commands.of(place).refuses(text).map_or(Ok(()), Err)
     }
 
     fn takers(&self) -> Result<Vec<Taker>, String> {
@@ -236,6 +251,24 @@ impl Host for Link {
         self.ask(instance::ANSWER_WAIT, |reply| Event::NewTab { window, asked, reply })?
     }
 
+    fn session_options(&self) -> Result<SessionOptions, String> {
+        self.session_options_now()
+    }
+
+    fn new_session(&self, new: &NewSession) -> Result<u64, String> {
+        self.start_session(new)
+    }
+
+    fn rename_tab(&self, tab: u64, name: &str) -> Result<(), String> {
+        let (asked, name) = (Instant::now(), name.to_string());
+        self.ask(instance::ANSWER_WAIT, |reply| Event::RenameTab { tab, name, asked, reply })?
+    }
+
+    fn close_tab(&self, tab: u64, force: bool) -> Result<TabCloseAnswer, String> {
+        let asked = Instant::now();
+        self.ask(instance::ANSWER_WAIT, |reply| Event::CloseTab { tab, force, asked, reply })?
+    }
+
     fn answer(&self, pane: u64, text: &str) -> Result<(), String> {
         let asked = Instant::now();
         self.is_whole(pane, text)?;
@@ -244,7 +277,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
+        &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -529,6 +562,8 @@ mod tests {
                 Event::Answer { pane, text, reply, .. } => drop(reply.try_send(if (pane, &*text) == (3, "yes") { Ok(()) } else { Err("no".into()) })),
                 Event::Input { pane, input, reply, .. } => drop(reply.try_send(if (pane, input) == (3, TermInput::Type("ls".into())) { Ok(()) } else { Err("no".into()) })),
                 Event::AgentLike { pane, reply, .. } => drop(reply.try_send(if pane == 3 { Ok(12) } else { Err(NOBODY.into()) })),
+                Event::RenameTab { tab, name, reply, .. } => drop(reply.try_send(if (tab, &*name) == (5, "Shop") { Ok(()) } else { Err("no".into()) })),
+                Event::CloseTab { force, reply, .. } => drop(reply.try_send(if force { Ok(TabCloseAnswer::Closed) } else { Err("no".into()) })),
                 Event::Split { pane, right, reply, .. } => drop(reply.try_send(if (pane, right) == (3, true) { Ok(()) } else { Err("no".into()) })),
                 Event::Close { force, reply, .. } => drop(reply.try_send(Ok(if force { CloseAnswer::Closed } else { CloseAnswer::Running { command: None } }))),
                 _ => {}
@@ -538,6 +573,8 @@ mod tests {
         assert_eq!(link.term_input(3, TermInput::Type("ls".into())), Ok(()));
         assert_eq!((link.pane_split(3, true), link.pane_split(3, false)), (Ok(()), Err("no".into())));
         assert_eq!((link.pane_close(3, true), link.pane_close(3, false)), (Ok(CloseAnswer::Closed), Ok(CloseAnswer::Running { command: None })));
+        assert_eq!((link.rename_tab(5, "Shop"), link.rename_tab(5, "")), (Ok(()), Err("no".into())));
+        assert_eq!((link.close_tab(5, true), link.close_tab(5, false)), (Ok(TabCloseAnswer::Closed), Err("no".into())));
         assert_eq!((link.agent_like(3), link.agent_like(4)), (Ok(12), Err(NOBODY.into())));
         assert_eq!(link.term_screen(3), Err(TermGone::Closed), "no pane was named");
         assert!(link.term_history(3, 9, 9).is_err() && link.term_resize(3, 80, 24).is_err());

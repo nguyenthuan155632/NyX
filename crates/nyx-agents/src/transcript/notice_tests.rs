@@ -45,7 +45,7 @@ fn user(id: &str, content: Value) -> Value {
 }
 
 fn system(id: &str, subtype: &str, content: &str) -> Value {
-    json!({ "type": "system", "subtype": subtype, "uuid": id, "content": content, "level": "info", "isMeta": false })
+    json!({ "type": "system", "subtype": subtype, "uuid": id, "content": content, "level": "notice", "isMeta": false })
 }
 
 fn thinks(id: &str, text: &str, millis: Option<u64>) -> Value {
@@ -83,6 +83,8 @@ fn what_a_system_line_says_is_a_notice() {
     let worked = |id: &str, millis: u64| json!({ "type": "system", "subtype": "turn_duration", "uuid": id, "durationMs": millis });
     let mut plugin = system("g", "informational", "");
     plugin["pluginRow"] = json!({ "plugin": "p" });
+    let mut hidden = system("n", "informational", "The terminal does not show this");
+    hidden["level"] = "info".into();
     let long = format!("{}.\n\nMore of it.", "word ".repeat(50).trim());
     let all = read(&[
         system("a", "compact_boundary", "Conversation compacted"),
@@ -98,6 +100,10 @@ fn what_a_system_line_says_is_a_notice() {
         worked("k", 999),
         system("l", "stop_hook_summary", "1 hook ran"),
         system("m", "something_new", "Nobody knows"),
+        hidden,
+        system("o", "agents_killed", ""),
+        // The error after it says so.
+        system("q", "model_refusal_no_fallback", ""),
     ]);
     let title = format!("{}…", "word ".repeat(40).trim());
     assert_eq!(
@@ -112,6 +118,7 @@ fn what_a_system_line_says_is_a_notice() {
             "Worked h: Worked for 51s | -".into(),
             "Worked i: Worked for 2m 3s | -".into(),
             "Worked j: Worked for 1h 2m 3s | -".into(),
+            "Info o: Background agents stopped | -".into(),
         ]
     );
 }

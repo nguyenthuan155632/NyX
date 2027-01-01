@@ -6,6 +6,7 @@ use crate::git::GitRefusal;
 use crate::key::TermKey;
 use crate::base64;
 use crate::look::{LookKey, LookNav, LookTarget};
+use crate::tabs::NewSession;
 use crate::upload::UploadKind;
 
 /// What a phone asks. A new one is a variant here and an arm in `answer` of
@@ -30,6 +31,17 @@ pub enum Request {
     Watch,
     /// Open a tab in the window with this id.
     NewTab { window: u64 },
+    /// What a [`NewSession`](crate::NewSession) can be made of. The reply has
+    /// [`SessionOptions`](crate::SessionOptions).
+    SessionOptions,
+    /// Open a tab with this in it. The reply has an
+    /// [`AgentStarted`](crate::AgentStarted), once the tab is open.
+    NewSession(NewSession),
+    /// Give the tab with this id a name; an empty one takes it away again.
+    RenameTab { tab: u64, name: String },
+    /// Close this tab with all its panes. Without `force`, not when something runs in
+    /// one. The reply has a [`TabCloseAnswer`](crate::TabCloseAnswer).
+    CloseTab { tab: u64, force: bool },
     /// Type `text` into the pane of an agent that waits, and press Return.
     Answer { pane: u64, text: String },
     /// Unpair this phone. The Mac replies and closes the connection.

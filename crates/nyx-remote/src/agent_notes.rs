@@ -2,20 +2,28 @@
 //! beside it. They came after the first apps, which do not understand them. For those
 //! they are taken out here, so that they get what they always got.
 
-use crate::agent::{AgentChange, AgentItem, AgentPage, AgentView};
+use crate::agent::{AgentChange, AgentItem, AgentNotice, AgentNoticeKind, AgentPage, AgentView};
 use crate::limits::MAX_AGENT_ITEMS;
 
 impl AgentItem {
     /// Whether only a phone that knows [`AGENT_NOTES`](crate::feature::AGENT_NOTES) is
     /// sent this.
     pub fn is_note(&self) -> bool {
-        matches!(self, AgentItem::Thought { .. } | AgentItem::Notice(_))
+        match self {
+            AgentItem::Thought { .. } => true,
+            AgentItem::Notice(notice) => notice.kind != AgentNoticeKind::Error,
+            _ => false,
+        }
     }
 }
 
-fn plain(mut items: Vec<AgentItem>) -> Vec<AgentItem> {
-    items.retain(|item| !item.is_note());
-    items
+/// What is left of a notice is an error, which those phones know as something the agent says.
+fn plain(items: Vec<AgentItem>) -> Vec<AgentItem> {
+    let said = |item| match item {
+        AgentItem::Notice(AgentNotice { id, title, text, .. }) => AgentItem::Message { id, markdown: text.or(title).unwrap_or_default() },
+        other => other,
+    };
+    items.into_iter().filter(|item| !item.is_note()).map(said).collect()
 }
 
 impl AgentView {

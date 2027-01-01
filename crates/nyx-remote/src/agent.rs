@@ -110,6 +110,9 @@ pub enum AgentNoticeKind {
     Worked,
     /// Something began that was planned for this time.
     Scheduled,
+    /// The agent could not go on, such as at a limit. A phone that does not know the
+    /// notes gets it as a message.
+    Error,
     /// One that this crate does not know: it is shown as [`Info`](Self::Info) is.
     #[default]
     #[serde(other)]

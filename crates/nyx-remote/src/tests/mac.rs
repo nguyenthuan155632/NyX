@@ -115,7 +115,7 @@ impl Host for Fake {
 /// A workspace with one tab, called `title`.
 pub(super) fn workspace(title: &str) -> Workspace {
     let pane = Pane { id: 7, name: "agent".into(), kind: Kind::Agent, state: State::Waiting, detail: None, since: Some(1_790_000_000), question: Some("Go on?".into()), ask: None, info: None };
-    let tab = Tab { id: 3, title: title.into(), folder: Some("/src/shop".into()), branch: Some("main".into()), layout: Layout::Pane { pane: 7 }, panes: vec![pane] };
+    let tab = Tab { id: 3, title: title.into(), named: false, folder: Some("/src/shop".into()), branch: Some("main".into()), layout: Layout::Pane { pane: 7 }, panes: vec![pane] };
     Workspace { windows: vec![Window { id: 1, number: 1, tabs: vec![tab] }] }
 }
 

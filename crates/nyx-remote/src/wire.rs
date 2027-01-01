@@ -97,6 +97,10 @@ pub mod feature {
     pub const AGENT: &str = "agent";
     /// Starting another agent like one that is there: `agent_like`.
     pub const AGENT_LIKE: &str = "agent_like";
+    /// Opening a tab with a program in it: `session_options` and `new_session`.
+    pub const NEW_SESSION: &str = "new_session";
+    /// What can be done with a tab: `rename_tab` and `close_tab`, and the `named` of a tab.
+    pub const TAB_MENU: &str = "tab_menu";
     /// What the agent thinks and what its terminal says beside the conversation: the
     /// items `thought` and `notice`. Only a phone that has this in the `knows` of
     /// its `hello` is sent any.

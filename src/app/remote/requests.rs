@@ -38,8 +38,7 @@ impl App {
         if too_late(asked, instance::ANSWER_WAIT, Instant::now()) {
             return Err(instance::BUSY.into());
         }
-        let is = |win: &&Win| listed_number(&win.window).is_some_and(|number| number as u64 == window);
-        let wid = self.windows.values().find(is).map(|win| win.window.id()).ok_or("this window is closed")?;
+        let wid = self.window_numbered(window)?;
         let cwd = self.focused_pane(wid).and_then(|pane| self.pane_cwd(pane));
         self.add_tab(wid, cwd).map_err(|error| format!("no tab could be opened: {error}"))
     }
@@ -59,18 +58,22 @@ impl App {
         if let Err(why) = self.agents.takes(id).and_then(|ask| ask.map_or(Ok(()), |_| Err(ASKS))) {
             return drop(reply.try_send(Err(why.into())));
         }
-        let said = text;
-        let text = Payload::plain(text);
-        let agent = match self.agent_to_answer(id) {
-            Ok(agent) => agent,
-            Err(why) => return drop(reply.try_send(Err(why))),
-        };
+        match self.agent_to_answer(id) {
+            Ok(Some(to)) => self.type_for_agent(to, text, asked, reply),
+            Ok(None) => {
+                self.end_words_to(id);
+                let _ = reply.try_send(self.type_line(id, &Payload::plain(text)));
+            }
+            Err(why) => drop(reply.try_send(Err(why))),
+        }
+    }
+
+    /// The same for the agent `to` and nobody else, once it is seen that it can take it.
+    pub(super) fn type_for_agent(&mut self, to: Agent, said: &str, asked: Instant, reply: Reply) {
+        let id = to.pane;
         // What was said to it before does not go after this, or send it.
         self.end_words_to(id);
-        let Some(to) = agent else {
-            return drop(reply.try_send(self.type_line(id, &text)));
-        };
-        if text.is_empty() {
+        if Payload::plain(said).is_empty() {
             return drop(reply.try_send(self.press_return(to)));
         }
         let (first, rest) = in_parts(said);

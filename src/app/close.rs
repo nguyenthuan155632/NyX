@@ -438,7 +438,7 @@ impl App {
         Some(false)
     }
 
-    fn close_tab(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, index: usize) {
+    pub(super) fn close_tab(&mut self, event_loop: &ActiveEventLoop, wid: WindowId, index: usize) {
         let Some((tab, ids)) = self.windows.get(&wid).and_then(|w| w.tabs.get(index)).map(|t| (t.id, t.tree.ids())) else {
             return;
         };

@@ -33,6 +33,7 @@ impl App {
     /// Something of the agent in pane `id` may be different: `state` when that
     /// is known.
     pub(super) fn agent_changed(&mut self, id: u64, state: bool) {
+        self.model_seen(id);
         self.post_agent(id);
         self.pane_worked(id);
         if state {

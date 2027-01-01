@@ -7,12 +7,12 @@ use crate::hook::Agent;
 use crate::info::Info;
 
 /// The levels that `claude --effort` takes. With another word it warns and goes on.
-const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+pub(crate) const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 /// What `claude --permission-mode` takes, by the words of [`Info::mode`]. It ends at
 /// once with any other. `default` is what its help calls `manual`: older versions know
 /// only the one.
-const MODES: [(&str, &str); 6] = [
+pub(crate) const MODES: [(&str, &str); 6] = [
     ("default", "default"),
     ("accept edits", "acceptEdits"),
     ("plan", "plan"),

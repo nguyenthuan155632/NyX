@@ -42,7 +42,7 @@ fn the_notes_are_written_as_the_phone_reads_them() {
     both(notice(2, AgentNoticeKind::Worked, "Worked for 51s"), r#"{"type":"notice","id":"2","kind":"worked","title":"Worked for 51s"}"#);
     both(AgentItem::Notice(AgentNotice { id: "3".into(), kind: AgentNoticeKind::Recap, title: None, text: Some("All is done.".into()) }), r#"{"type":"notice","id":"3","kind":"recap","text":"All is done."}"#);
     use AgentNoticeKind::*;
-    both(vec![Interrupted, Compacted, Summary, Recap, Info, Task, Agent, Worked, Scheduled], r#"["interrupted","compacted","summary","recap","info","task","agent","worked","scheduled"]"#);
+    both(vec![Interrupted, Compacted, Summary, Recap, Info, Task, Agent, Worked, Scheduled, Error], r#"["interrupted","compacted","summary","recap","info","task","agent","worked","scheduled","error"]"#);
     assert_eq!(serde_json::from_value::<AgentNoticeKind>(json!("of tomorrow")).unwrap(), Other);
     assert_eq!(feature::AGENT_NOTES, "agent_notes");
 }
@@ -67,6 +67,19 @@ fn a_phone_that_does_not_know_notes_sees_what_it_always_saw() {
     // Also in another conversation.
     mac.happen(7, AgentChange { reset: true, ..upserts(vec![thought("x"), message("y", "Anew")]) });
     assert_eq!((ids(&shown(&new).items), ids(&shown(&old).items)), (vec!["x", "y"], vec!["y"]));
+}
+
+#[test]
+fn an_error_is_a_message_to_a_phone_that_does_not_know_it() {
+    let mac = Office::new();
+    let (old, new) = (mac.session(&mac.pair("Old")), mac.knowing(&mac.pair("New"), &[feature::AGENT_NOTES]));
+    let long = AgentItem::Notice(AgentNotice { id: "b".into(), kind: AgentNoticeKind::Error, title: Some("The limit".into()), text: Some("The limit\nis reached".into()) });
+    mac.happen(7, upserts(vec![notice("a", AgentNoticeKind::Error, "API Error"), long]));
+    assert_eq!(new.agent_open(7, LONG).unwrap(), mac.view(7));
+    assert_eq!(old.agent_open(7, LONG).unwrap().items, [message("a", "API Error"), message("b", "The limit\nis reached")]);
+    shown(&old);
+    mac.happen(7, upserts(vec![notice("c", AgentNoticeKind::Error, "Again")]));
+    assert_eq!(shown(&old).items[2..], [message("c", "Again")]);
 }
 
 #[test]

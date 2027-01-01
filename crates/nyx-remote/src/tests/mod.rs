@@ -37,6 +37,7 @@ mod talk;
 mod shell;
 mod sights;
 mod store;
+mod tabs;
 mod term_delta;
 mod term_flow;
 mod term_pictures;

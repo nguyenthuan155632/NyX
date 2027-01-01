@@ -14,6 +14,7 @@ use super::picture::{Picture, PictureSource, inline};
 use super::queue::{self, From};
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::subagent::{self, SubAgent, millis};
+use super::notice::{Notice, NoticeKind};
 use super::{Outcome, Row, StepDetail, StepKind, limits, local, notice, pasted, refusal, step};
 use crate::Millis;
 use crate::info::{self, Info};
@@ -191,7 +192,12 @@ fn of_assistant(id: &str, blocks: &[Value], top: &Map<String, Value>) -> Vec<Row
     let row = |(i, block): (usize, &Value)| match kind_of(block)? {
         "text" => {
             let markdown = text_of(block, "text")?.trim();
-            (!markdown.is_empty()).then(|| Row::Message { id: id(i), markdown: markdown.to_string() })
+            if top.get("isApiErrorMessage").and_then(Value::as_bool) == Some(true) {
+                return Notice::saying(&id(i), NoticeKind::Error, markdown).map(Row::Notice);
+            }
+            // It stands where the agent was not asked for an answer, and the terminal does not show it.
+            let unasked = markdown == "No response requested." && top.get("message").and_then(|message| text_of(message, "model")) == Some("<synthetic>");
+            (!markdown.is_empty() && !unasked).then(|| Row::Message { id: id(i), markdown: markdown.to_string() })
         }
         "tool_use" => call(text_of(block, "id")?, text_of(block, "name").unwrap_or_default(), block.get("input").unwrap_or(&Value::Null), at(top)),
         _ if thinks(block) => {

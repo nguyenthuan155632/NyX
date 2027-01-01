@@ -25,6 +25,7 @@ mod changes;
 mod commands;
 mod gallery;
 mod helper;
+mod sessions;
 mod shell;
 mod sights;
 mod talk;
@@ -41,7 +42,7 @@ use serde_json::Value;
 
 use nyx_remote::{
     AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines,
-    FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Note, Notice, Options, Pane, Picture, Repo, Review, Server, Shot, State, StepDetail, Tab, TermColor, TermGone,
+    FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, NewSession, Note, Notice, Options, Pane, Picture, Repo, Review, Server, SessionOptions, Shot, State, StepDetail, Tab, TabCloseAnswer, TermColor, TermGone,
     TermHistory, TermInput, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
 };
 
@@ -82,6 +83,7 @@ struct FakeMac {
     workspace: Mutex<Workspace>,
     shells: Mutex<BTreeMap<u64, Shell>>,
     talk: Mutex<Talk>,
+    started: sessions::Started,
     /// To the agent.
     said: Mutex<Sender<Said>>,
     changes: Mutex<Changes>,
@@ -210,6 +212,26 @@ impl Host for FakeMac {
         Ok(())
     }
 
+    fn session_options(&self) -> Result<SessionOptions, String> {
+        println!("request: what a session can be made of");
+        Ok(sessions::options())
+    }
+
+    fn new_session(&self, new: &NewSession) -> Result<u64, String> {
+        println!("request: {new:?}");
+        self.start(new)
+    }
+
+    fn rename_tab(&self, tab: u64, name: &str) -> Result<(), String> {
+        println!("request: call tab {tab} {name:?}");
+        self.rename(tab, name)
+    }
+
+    fn close_tab(&self, tab: u64, force: bool) -> Result<TabCloseAnswer, String> {
+        println!("request: close tab {tab}, by force: {force}");
+        self.close(tab, force)
+    }
+
     fn answer(&self, pane: u64, text: &str) -> Result<(), String> {
         println!("request: answer {text:?} into pane {pane}");
         if pane != AGENT || self.talk.lock().unwrap().ask().is_none() {
@@ -277,6 +299,9 @@ impl Host for FakeMac {
     }
 
     fn agent_view(&self, pane: u64) -> Result<AgentView, AgentGone> {
+        if let Some(view) = self.started.view(pane) {
+            return Ok(view);
+        }
         // One that `agent_like` started, which says nothing.
         if pane != AGENT && self.with_pane(pane, |pane| pane.kind == Kind::Agent && pane.name == "claude") == Some(true) {
             return Ok(AgentView { status: AgentStatus::Ready, ..AgentView::default() });
@@ -519,12 +544,13 @@ fn main() -> io::Result<()> {
     let host = Arc::new(FakeMac {
         features: match () {
             () if has("--bare") => &[],
-            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
-            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
+            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
+            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
         },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),
         talk: Mutex::new(Talk::new()),
+        started: sessions::Started::default(),
         said: Mutex::new(said),
         changes: Mutex::new(Changes::new()),
         reviews: Arc::new(Mutex::new(Reviews::new())),
@@ -722,7 +748,7 @@ fn workspace() -> Workspace {
 }
 
 fn tab(id: u64, title: &str, folder: &str, branch: Option<&str>, layout: Layout, panes: Vec<Pane>) -> Tab {
-    Tab { id, title: title.into(), folder: Some(folder.into()), branch: branch.map(Into::into), layout, panes }
+    Tab { id, title: title.into(), named: false, folder: Some(folder.into()), branch: branch.map(Into::into), layout, panes }
 }
 
 fn pane(id: u64, name: &str, kind: Kind, state: State, detail: Option<&str>) -> Pane {

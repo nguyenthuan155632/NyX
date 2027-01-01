@@ -28,11 +28,18 @@ pub struct Window {
 pub struct Tab {
     pub id: u64,
     pub title: String,
+    /// It has a name of its own, and `title` is that. Left out when it makes the title itself.
+    #[serde(default, skip_serializing_if = "is_not")]
+    pub named: bool,
     pub folder: Option<String>,
     pub branch: Option<String>,
     pub layout: Layout,
     /// The panes that `layout` names.
     pub panes: Vec<Pane>,
+}
+
+fn is_not(this: &bool) -> bool {
+    !this
 }
 
 /// How the panes of a tab share its room.

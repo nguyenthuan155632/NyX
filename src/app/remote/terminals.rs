@@ -1,8 +1,8 @@
 //! The terminals of the panes, for a phone: which there are, that one of them
-//! changed, and what the phone types, splits and closes. What they show is read
+//! changed, and what the phone types and splits. What they show is read
 //! without the app (see `crate::remote::screen`).
 
-use nyx_remote::{CloseAnswer, TermInput, TermKey, TermStatus};
+use nyx_remote::{TermInput, TermKey, TermStatus};
 
 use super::pictures::ON_ITS_WAY;
 use super::*;
@@ -11,7 +11,8 @@ use crate::app::keyboard::to_typing;
 use crate::remote::host::too_late;
 use crate::remote::keys;
 
-fn in_time(asked: Instant) -> Result<(), String> {
+/// Whoever asked still waits.
+pub(super) fn in_time(asked: Instant) -> Result<(), String> {
     if too_late(asked, instance::ANSWER_WAIT, Instant::now()) { Err(instance::BUSY.into()) } else { Ok(()) }
 }
 
@@ -102,35 +103,6 @@ impl App {
         self.split(wid, if right { Split::Right } else { Split::Down });
         self.redraw(wid);
         if self.panes.len() > count { Ok(()) } else { Err("no pane could be opened".into()) }
-    }
-
-    /// Closes pane `id`. Nobody is asked on the Mac: what would be lost is told
-    /// to the phone, which can say `force` then.
-    pub(super) fn close_for_phone(&mut self, event_loop: &ActiveEventLoop, id: u64, force: bool, asked: Instant) -> Result<CloseAnswer, String> {
-        in_time(asked)?;
-        let pane = self.panes.get(&id).ok_or("this pane is closed")?;
-        // NyX quits with its last pane, and nobody is at the Mac to start it.
-        if self.windows.values().flat_map(|win| &win.tabs).map(|tab| tab.tree.len()).sum::<usize>() <= 1 {
-            return Err("this is the last pane: closing it would quit NyX on the Mac".into());
-        }
-        if !force {
-            // That something runs, and not what.
-            if self.agents.is_kept(id) {
-                let runs = !pane.ended && (pane.modified || !self.running([id]).is_empty());
-                if runs {
-                    return Ok(CloseAnswer::Running { command: None });
-                }
-            } else if !pane.ended && pane.modified {
-                let file = pane.edit_file.as_deref().and_then(|file| Path::new(file).file_name()).map(|name| name.to_string_lossy());
-                let command = file.map_or("the editor, with unsaved changes".into(), |name| format!("the editor, with unsaved changes in {name}"));
-                return Ok(CloseAnswer::Running { command: Some(command) });
-            } else if let Some(command) = self.running([id]).into_iter().next() {
-                return Ok(CloseAnswer::Running { command });
-            }
-        }
-        self.close_pane(event_loop, id);
-        self.drive_closing(event_loop);
-        Ok(CloseAnswer::Closed)
     }
 }
 

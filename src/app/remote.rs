@@ -3,7 +3,7 @@
 //! `crate::remote::host`). `snapshot` is what a phone is shown, `watch` finds
 //! out what runs in the panes, `requests` does what a phone asks for and
 //! `terminals` what it does in a terminal, `agents` what it does with an agent,
-//! `like` starts another agent, `repos` what it does with the repositories and `findings` with the reviews,
+//! `like` starts another agent, `sessions` what a phone chose, `tab_menu` is what can be done with a tab, `repos` what it does with the repositories and `findings` with the reviews,
 //! `pictures` what it does with a picture that it sent, `look` what it looks at
 //! and `notes` what an agent shows it, `shown` is the panel and `command` is `nyx remote`.
 
@@ -18,8 +18,10 @@ mod notes;
 mod pictures;
 mod repos;
 mod requests;
+mod sessions;
 mod shown;
 mod snapshot;
+mod tab_menu;
 mod terminals;
 mod watch;
 
@@ -45,6 +47,10 @@ pub(crate) struct Remote {
     typing: Vec<requests::Typing>,
     /// Agents whose command is typed once the shell of their tab reads it.
     starting: Vec<like::Starting>,
+    /// What those are told first, once they read it.
+    first: Vec<sessions::Prompt>,
+    /// What agents ran with so far.
+    models: crate::remote::sessions::Models,
     /// Pictures on their way to one.
     handing: Vec<pictures::Handing>,
     /// The last picture that came, as the panel says it, and when.
@@ -273,6 +279,7 @@ impl App {
         self.remote.typing.clear();
         self.remote.handing.clear();
         self.remote.keys.clear();
+        self.remote.first.clear();
         self.remote.recheck = None;
         self.remote.running = None;
         self.remote.ticket = None;
@@ -334,6 +341,10 @@ impl App {
             Event::NewTab { window, asked, reply } => {
                 let _ = reply.try_send(self.tab_for_phone(window, asked));
             }
+            Event::Open(reply) => drop(reply.try_send(self.open_for_sessions())),
+            Event::NewSession { window, session, asked, reply } => drop(reply.try_send(self.session_for_phone(window, session, asked))),
+            Event::RenameTab { tab, name, asked, reply } => drop(reply.try_send(self.rename_for_phone(tab, &name, asked))),
+            Event::CloseTab { tab, force, asked, reply } => drop(reply.try_send(self.close_tab_for_phone(event_loop, tab, force, asked))),
             Event::Answer { pane, text, asked, reply } => self.answer_from_phone(pane, &text, asked, reply),
             Event::AgentAnswer { pane, ask, answer, asked, reply } => self.agent_answer_from_phone(pane, ask, answer, asked, reply),
             Event::AgentAt { pane, reply } => drop(reply.try_send(self.agent_at(pane))),
@@ -393,7 +404,7 @@ impl App {
         let ticket = self.remote.ticket.as_ref().and_then(|ticket| ticket.ends(now));
         let retry = self.retry_due(now);
         let way = self.way_due(now);
-        [ticket, retry, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.starting_due(now), self.handing_due(now), self.keys_due(now), self.recheck_due(now)].into_iter().flatten().min()
+        [ticket, retry, way, self.panel_due(now), self.watch_due(now), self.typing_due(now), self.starting_due(now), self.first_due(now), self.handing_due(now), self.keys_due(now), self.recheck_due(now)].into_iter().flatten().min()
     }
 
     /// Phones can pair exactly while a panel is open or `nyx remote pair` waits,

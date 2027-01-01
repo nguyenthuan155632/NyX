@@ -221,6 +221,7 @@ fn the_runs_of_a_terminal_are_those_it_started_and_that_are_open() {
     let now = swarm.now;
     swarm.close_run(a, now);
     assert_eq!((swarm.runs_of(&[TERMINAL]), swarm.runs_of(&[OTHER])), (vec![b], vec![c]));
+    assert!(swarm.pages_of(&[TERMINAL]).is_empty(), "no session of them has a page yet");
 }
 
 #[test]

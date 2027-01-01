@@ -1,0 +1,120 @@
+//! A phone wants a new session: what there is to choose from, the tab with what it chose,
+//! and the first prompt once the agent reads it (see `crate::remote::sessions` and
+//! `crate::remote::first`).
+
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+use nyx_vt::TermMode;
+
+use super::terminals::in_time;
+use super::*;
+use crate::agents::of_kind;
+use crate::remote::first::{Front, LOOKS, Look, Next, Waits};
+use crate::remote::sessions::{First, Open, Session};
+
+/// A first prompt that waits for its agent.
+pub(super) struct Prompt {
+    pane: u64,
+    first: First,
+    /// When the command of the agent was typed, which is not yet.
+    since: Option<Instant>,
+    waits: Waits,
+    /// It is on its way: what comes of it.
+    sent: Option<Receiver<Result<(), String>>>,
+}
+
+impl App {
+    /// What a session can be made of. Of a pane that is kept on the Mac a phone does not
+    /// learn that a folder is open there.
+    pub(super) fn open_for_sessions(&self) -> Open {
+        let told = |id: &u64| !self.agents.is_kept(*id);
+        let (mut models, mut unsaid) = (self.remote.models.clone(), Vec::new());
+        for id in self.agents.panes().filter(told) {
+            match (self.agents.of(id).map(|known| known.state.agent), self.agent_runs_with(id).and_then(|info| info.model_id)) {
+                (Some(agent), Some(model)) => models.saw(agent, &model),
+                (Some(agent), None) => unsaid.push((id, agent)),
+                (None, _) => {}
+            }
+        }
+        Open { folders: self.folders_of(|id| told(&id)), models, unsaid }
+    }
+
+    /// Remembers what the agent in pane `id` runs with, for when it has ended.
+    pub(in crate::app) fn model_seen(&mut self, id: u64) {
+        if !self.agents.is_kept(id)
+            && let Some(agent) = self.agents.of(id).map(|known| known.state.agent)
+            && let Some(model) = self.agent_runs_with(id).and_then(|info| info.model_id)
+        {
+            self.remote.models.saw(agent, &model);
+        }
+    }
+
+    /// Opens the tab, and says which pane it has.
+    pub(super) fn session_for_phone(&mut self, window: u64, session: Session, asked: Instant) -> Result<u64, String> {
+        in_time(asked)?;
+        let wid = self.window_numbered(window)?;
+        let pane = self.tab_with(wid, session.start)?;
+        self.remote.first.extend(session.first.map(|first| Prompt { pane, first, since: None, waits: Waits::default(), sent: None }));
+        Ok(pane)
+    }
+
+    /// The command of the agent in pane `id` was not typed, so nobody is there for what it
+    /// was to be told.
+    pub(super) fn forget_first(&mut self, id: u64) {
+        self.remote.first.retain(|prompt| prompt.pane != id);
+    }
+
+    /// Hands a first prompt to its agent when that reads it. When to look again.
+    pub(super) fn first_due(&mut self, now: Instant) -> Option<Instant> {
+        for mut prompt in std::mem::take(&mut self.remote.first) {
+            match self.prompt_goes_on(&mut prompt, now) {
+                Ok(true) => self.remote.first.push(prompt),
+                Ok(false) => {}
+                Err(why) => self.say(format!("The first prompt was not sent: {why}")),
+            }
+        }
+        (!self.remote.first.is_empty()).then(|| now + LOOKS)
+    }
+
+    /// The next step of `prompt`: whether there is one after it, or why it ends here.
+    fn prompt_goes_on(&mut self, prompt: &mut Prompt, now: Instant) -> Result<bool, String> {
+        let id = prompt.pane;
+        if let Some(sent) = &prompt.sent {
+            return match sent.try_recv() {
+                Ok(done) => done.map(|()| false),
+                Err(TryRecvError::Empty) => Ok(true),
+                Err(TryRecvError::Disconnected) => Ok(false),
+            };
+        }
+        if self.is_starting(id) {
+            return Ok(true);
+        }
+        let since = *prompt.since.get_or_insert(now);
+        let pane = self.panes.get(&id).filter(|pane| !pane.ended).ok_or("its pane is closed")?;
+        // Kept since then: what a phone says does not get there.
+        let takes = self.agents.takes(id).map(|ask| ask.is_none());
+        if self.agents.is_kept(id) {
+            return Err(crate::agents::KEPT.into());
+        }
+        let to = self.agent_to_answer(id).ok().flatten().filter(|to| of_kind(to.job.kind) == prompt.first.agent);
+        let front = match to {
+            Some(_) => Front::Agent,
+            None if pane.pty.shell_in_foreground() => Front::Shell,
+            None => Front::Other,
+        };
+        let known = self.agents.of(id).filter(|known| known.is_told() && known.state.agent == prompt.first.agent && known.state.session.is_some());
+        let does = known.map(|known| known.state.status.clone());
+        let reads = pane.mode().contains(TermMode::BRACKETED_PASTE) && takes == Ok(true) && !self.is_on_its_way(id);
+        match (prompt.waits.next(&Look { front, does, reads }, now.saturating_duration_since(since)), to) {
+            (Next::GiveUp(why), _) => Err(why.into()),
+            (Next::Type, Some(to)) => {
+                let (reply, sent) = mpsc::sync_channel(1);
+                // Only to that one: where it has ended since, a shell would run it.
+                self.type_for_agent(to, &prompt.first.text, now, reply);
+                prompt.sent = Some(sent);
+                Ok(true)
+            }
+            _ => Ok(true),
+        }
+    }
+}
