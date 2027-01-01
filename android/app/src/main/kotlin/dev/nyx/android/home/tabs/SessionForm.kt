@@ -14,7 +14,7 @@ import dev.nyx.android.words.Words
 /** Something beside the program that can be chosen from a list. */
 enum class Pick { Folder, Model, Effort, Mode }
 
-/** [folder] and [program] are null only when the Mac offers none. */
+/** [folder] is null when the one that was chosen is not offered any more, and [program] only when the Mac offers none. */
 data class SessionForm(val options: SessionOptions, val folder: SessionFolder?, val program: SessionProgram?, val picks: SessionPicks) {
     /** What is to be asked for this program. */
     val asks: List<Pick>
@@ -43,7 +43,8 @@ data class SessionForm(val options: SessionOptions, val folder: SessionFolder?, 
 
     /** The same as it is shown. */
     fun shown(pick: Pick, words: Words): String =
-        chosen(pick)?.let { id -> offers(pick).find { it.first == id }?.second } ?: words.text(R.string.session_unset)
+        chosen(pick)?.let { id -> offers(pick).find { it.first == id }?.second }
+            ?: words.text(if (pick == Pick.Folder) R.string.session_choose_folder else R.string.session_unset)
 
     /** A shell gets no prompt. */
     fun order(window: Long, prompt: String): TabOrder? {
@@ -54,7 +55,7 @@ data class SessionForm(val options: SessionOptions, val folder: SessionFolder?, 
 
 /**
  * What was chosen last, without what the Mac does not offer any more. [folder] is the one that was tapped here, and [at] what the
- * tab that it began from says of its own.
+ * tab that it began from says of its own. When that one is gone there is none: a session must not start where nobody meant it to.
  */
 fun formOf(options: SessionOptions, last: SessionChoice, folder: String?, at: String?): SessionForm {
     val folders = options.folders
@@ -62,7 +63,11 @@ fun formOf(options: SessionOptions, last: SessionChoice, folder: String?, at: St
     val picks = program?.let { last.options[it.program] } ?: SessionPicks()
     return SessionForm(
         options,
-        folders.find { it.id == folder } ?: folders.find { it.label == at } ?: folders.firstOrNull(),
+        when {
+            folder != null -> folders.find { it.id == folder }
+            at != null -> folders.find { it.label == at }
+            else -> folders.firstOrNull()
+        },
         program,
         SessionPicks(
             picks.model?.takeIf { id -> program?.models.orEmpty().any { it.id == id } },

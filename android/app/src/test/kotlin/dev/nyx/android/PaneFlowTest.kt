@@ -11,11 +11,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.nyx.android.link.Pane
 import dev.nyx.android.link.fake.FakeLink.Scene
+import dev.nyx.android.link.fake.changePane
 import dev.nyx.android.notify.OpenRequest
 import dev.nyx.android.screens.FOLDABLE
 import dev.nyx.android.screens.LARGE_TABLET
+import java.util.concurrent.TimeUnit
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -24,7 +28,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
-import java.util.concurrent.TimeUnit
 
 /** What stands in the place of a pane that is no terminal for the phone: a web page, or one kept on the Mac. */
 @RunWith(RobolectricTestRunner::class)
@@ -143,5 +146,43 @@ class PaneFlowTest {
         settle()
         compose.onNodeWithContentDescription("Picture of Checkout").assertExists()
         picture("tablet-page-in-the-split")
+    }
+
+    private fun turns(pane: Long, kind: Pane.Kind) {
+        compose.runOnUiThread { container.sampleLink().change { now -> now.changePane(pane) { it.copy(kind = kind) } } }
+        settle()
+    }
+
+    @Test
+    fun `an agent whose pane is an editor for a while is not closed, and its conversation comes back`() {
+        open(OpenRequest.Agent(1, 1, 11))
+        compose.onNodeWithContentDescription("Reply").performTextInput("Try again")
+        settle()
+        turns(11, Pane.Kind.Editor)
+        sees("This pane is an editor")
+        sees("claude")
+        seesNo("Closed")
+        picture("agent-pane-is-editor")
+        turns(11, Pane.Kind.Agent)
+        seesNo("This pane is an editor")
+        seesNo("Closed")
+        sees("Try again")
+    }
+
+    @Test
+    @Config(qualifiers = FOLDABLE)
+    fun `beside the tabs a pane that is an editor for a while is not closed`() = isEditorBeside()
+
+    @Test
+    @Config(qualifiers = LARGE_TABLET)
+    fun `nor is it on a tablet`() = isEditorBeside()
+
+    private fun isEditorBeside() {
+        turns(11, Pane.Kind.Editor)
+        sees("This pane is an editor")
+        seesNo("This pane was closed")
+        turns(11, Pane.Kind.Agent)
+        seesNo("This pane is an editor")
+        sees("Conversation")
     }
 }

@@ -19,7 +19,7 @@ of your own. Every component has a preview in `design/gallery/`, and
 | Terminal | `TerminalColors.of(dark)` | Background, text, cursor, selection and the 16 ANSI colours. Only inside a terminal. |
 | Code | `TerminalColors.of(dark)`, by `diff/CodeLine.kt` | Words in a diff have the colours of the terminal that goes with the theme. |
 | Text | `NyxType` | One style per role. Do not change the size of a style in place. |
-| Space | `Space.s4` to `Space.s48` | Also by role: `touch` (48 dp, the least a finger needs). |
+| Space | `Space.s4` to `Space.s48` | Also by role: `touch` (48 dp, the least a finger needs) and `quietRow` (30 dp, only for the quiet lines of a conversation). |
 | Corners | `Corners`, `TagShape`, `KeyShape`, `FieldShape`, `CardShape`, `QuestionShape`, `SheetShape` | 8, 12, 16, 20, 24 and 28 dp. |
 | Window | `windowShape()` | Which arrangement to use: `Phone`, `Low`, `Medium`, `TwoPane` or `Large`. Do not compare widths yourself. |
 
@@ -112,6 +112,10 @@ switch to the terminal are theirs. The rest reads as a chat:
   table and code scroll sideways in their own box and never widen the page.
 - Steps between two messages are one line in words. Those that were denied, and those that are not done yet, are counted apart. Pictures stand below that line, never inside it. What the agent does
   now is the last line, with `WorkingDots`.
+- All quiet lines stand as close as those of a log: the folded line of steps, each step and thought in it, and a notice are
+  `Space.quietRow` high, 30 dp, and grow with their words. Two of them have nothing between them. All of the width can be
+  tapped, as the height is less than a finger needs. There are 12 dp to what the person said and 4 dp to an answer, which look
+  like 17 and 9.
 - A thought is among those steps, in its place, and the folded line begins with it: "Thought for 10s, read 3 files". It has an
   arrow only when there is a text to read. Thoughts between two subagents come after their row, which stays whole.
 - What the terminal says beside the conversation, such as "Worked for 51s" or that the agent was interrupted, is a quiet line
@@ -207,7 +211,7 @@ Each slot is given the `OpenPane` it draws. Until it is filled, a slot shows the
 state of the pane.
 
 When the open pane is closed on the Mac its place stays empty until the user opens another: keys must not reach a pane
-that nobody chose.
+that nobody chose. A pane in which an editor was started on the Mac is not closed: its page says so, and is back when the editor ends.
 
 ## Words
 

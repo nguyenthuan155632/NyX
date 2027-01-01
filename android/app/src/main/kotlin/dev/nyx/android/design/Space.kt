@@ -16,6 +16,12 @@ object Space {
 
     /** The least height and width of anything that can be tapped, with the room around it. */
     val touch = s48
+
+    /**
+     * The least height of a quiet row in a conversation: the lines stand as close as those of a log, which is worth more there
+     * than the height of a finger. All of the width can be tapped instead.
+     */
+    val quietRow = 30.dp
 }
 
 /** The corner radii, named by what has them. */

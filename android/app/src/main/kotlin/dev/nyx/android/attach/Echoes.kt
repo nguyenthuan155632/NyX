@@ -129,10 +129,14 @@ class Echoes {
         all = all + Echo(++last, it.text, emptyList(), it.after.toSet(), if (it.sent) Echo.State.Sent else Echo.State.Unsure(it.why ?: why))
     }
 
-    /** What was to be told [First][Echo.State.First] is not there after all that time. Not every command leaves a trace. */
+    /**
+     * What was to be told [First][Echo.State.First] is not there after all that time. Not every command leaves a trace: one goes
+     * without a word when something else came into the conversation since.
+     */
     fun giveUp(id: String, why: String) {
         val echo = this[id]?.takeIf { it.state == Echo.State.First } ?: return
-        if (echo.text.startsWith("/")) remove(id) else change(id, Echo.State.Unsure(why, missed = true))
+        val went = echo.text.startsWith("/") && known.any { it !in echo.known }
+        if (went) remove(id) else change(id, Echo.State.Unsure(why, missed = true))
     }
 
     fun change(id: String, state: Echo.State) {

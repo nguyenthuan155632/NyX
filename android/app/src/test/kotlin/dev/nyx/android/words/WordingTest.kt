@@ -98,6 +98,7 @@ class WordingTest {
     @Test
     fun `no tabs is not the same as quiet`() {
         assertEquals("No tabs open", headline(Workspace(emptyList()), words).title)
+        assertEquals("Only editors are open", headline(Workspace(listOf(Window(1, 1, emptyList())), editors = setOf(5)), words).title)
     }
 
     @Test
@@ -117,6 +118,7 @@ class WordingTest {
     fun `tabs are counted`() {
         assertEquals("1 tab", tabCount(1, words))
         assertEquals("2 tabs", tabCount(2, words))
-        assertEquals("0 tabs", tabCount(0, words))
+        assertEquals("1 tab", tabsIn(workspace().windows.single(), words))
+        assertEquals("Only editors", tabsIn(Window(1, 1, emptyList()), words))
     }
 }

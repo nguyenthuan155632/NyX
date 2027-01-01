@@ -10,6 +10,9 @@ fun Workspace.withoutEditors(): Workspace {
     return Workspace(windows.map { window -> window.copy(tabs = window.tabs.mapNotNull { it.without(editors) }) }, editors)
 }
 
+/** An editor runs in [pane] on the Mac. It was not closed, and is what it was once the editor ends. */
+fun Workspace?.isEditor(pane: Long): Boolean = this != null && pane in editors
+
 private fun Tab.without(hidden: Set<Long>): Tab? {
     if (panes.none { it.id in hidden }) return this
     return layout.without(hidden)?.let { copy(layout = it, panes = panes.filter { pane -> pane.id !in hidden }) }

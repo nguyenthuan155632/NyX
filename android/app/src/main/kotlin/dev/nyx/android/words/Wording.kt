@@ -6,6 +6,7 @@ import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Pane.Kind
 import dev.nyx.android.link.Pane.State
 import dev.nyx.android.link.Tab
+import dev.nyx.android.link.Window
 import dev.nyx.android.link.Workspace
 
 // The words the workspace screen derives from a snapshot. Pure functions: "now" comes in, in Unix seconds, and
@@ -35,7 +36,11 @@ val Workspace.isEmpty: Boolean get() = windows.all { it.tabs.isEmpty() }
 fun headline(workspace: Workspace, words: Words): Headline {
     val waiting = workspace.waitingPanes().size
     if (waiting > 0) return Headline(words.plural(R.plurals.home_waiting, waiting, countWord(waiting, words)))
-    if (workspace.isEmpty) return Headline(words.text(R.string.home_empty), words.text(R.string.home_empty_text))
+    if (workspace.isEmpty) {
+        // Those are left out here, and the person sees them on the Mac.
+        if (workspace.editors.isNotEmpty()) return Headline(words.text(R.string.home_only_editors), words.text(R.string.home_only_editors_text))
+        return Headline(words.text(R.string.home_empty), words.text(R.string.home_empty_text))
+    }
 
     val busy = workspace.windows.flatMap { it.tabs }.flatMap { it.panes }
         .filter { it.state == State.Working || it.state == State.Running }
@@ -88,6 +93,10 @@ fun elapsed(since: Long, now: Long, words: Words): String? {
 }
 
 fun tabCount(count: Int, words: Words): String = words.plural(R.plurals.home_tabs, count, count)
+
+/** How many tabs of [window] are shown. The Mac has no window without any, so one that seems to be has only editors. */
+fun tabsIn(window: Window, words: Words): String =
+    if (window.tabs.isEmpty()) words.text(R.string.home_window_editors) else tabCount(window.tabs.size, words)
 
 /** A number at the start of a sentence: a word up to ten, digits above. */
 fun countWord(count: Int, words: Words): String = words.list(R.array.numbers).getOrNull(count) ?: count.toString()

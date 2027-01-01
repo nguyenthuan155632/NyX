@@ -51,12 +51,9 @@ fun linesOf(entries: List<Entry>): List<Line> = buildList {
 
 /** Room around what the person said, less between what the agent did and said. */
 private fun spaceBetween(above: Entry, entry: Entry): Dp = when {
-    // A quiet line has room of its own around its words: two of them stand close, and so does what is beside one.
+    // A quiet line has a little room of its own around its words, so each of these looks some 5 dp wider.
     above.isQuiet && entry.isQuiet -> 0.dp
-    (above is Entry.Said && entry is Entry.Noted) || (above is Entry.Noted && entry is Entry.Said) -> Space.s12
-    above is Entry.Noted || entry is Entry.Noted -> Space.s4
-    above is Entry.Said && entry is Entry.Steps -> Space.s4
-    above is Entry.Steps && entry is Entry.Said -> Space.s8
+    above.isQuiet || entry.isQuiet -> if (above is Entry.Said || entry is Entry.Said) Space.s12 else Space.s4
     above is Entry.Said || entry is Entry.Said -> Space.s20
     else -> Space.s8
 }

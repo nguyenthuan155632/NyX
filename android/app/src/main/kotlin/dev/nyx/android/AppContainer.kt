@@ -40,6 +40,7 @@ import dev.nyx.android.voice.Dictation
 import dev.nyx.android.voice.Voice
 import dev.nyx.android.voice.spokenLanguage
 import dev.nyx.android.words.ResourceWords
+import dev.nyx.android.words.Words
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -70,7 +71,7 @@ class AppContainer(app: Application) {
     )
 
     /** For what is said where no page is at hand. */
-    private val words = ResourceWords(app.resources)
+    val words: Words = ResourceWords(app.resources)
 
     private val samples by lazy {
         val album = FakeAlbum()

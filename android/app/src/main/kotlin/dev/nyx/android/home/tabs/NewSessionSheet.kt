@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -53,6 +54,8 @@ class SessionState(
     val starting: Boolean,
     val refused: String?,
     val online: Boolean,
+    /** The first prompt of one that was not opened, after its sheet was put away. */
+    val unsent: String? = null,
 )
 
 class SessionSheetActions(
@@ -62,6 +65,8 @@ class SessionSheetActions(
     /** An empty tab, where there is nothing to choose from. */
     val newTab: () -> Unit,
     val dismiss: () -> Unit,
+    /** The sheet has what was [unsent][SessionState.unsent]. */
+    val takeUnsent: () -> Unit = {},
 )
 
 /** Asks where, what and with which first prompt. One button starts it. */
@@ -70,6 +75,11 @@ fun NewSessionSheet(place: SessionPlace, state: SessionState, actions: SessionSh
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var prompt by rememberSaveable { mutableStateOf("") }
     var picking by rememberSaveable { mutableStateOf<Pick?>(null) }
+    LaunchedEffect(state.unsent) {
+        val unsent = state.unsent ?: return@LaunchedEffect
+        prompt = listOf(unsent, prompt).filter { it.isNotBlank() }.joinToString("\n")
+        actions.takeUnsent()
+    }
     NyxSheet(actions.dismiss, if (picking == null) stringResource(R.string.new_session) else null) { close ->
         val options = when (val read = state.options) {
             Loaded.Loading -> return@NyxSheet Reading()
@@ -77,7 +87,7 @@ fun NewSessionSheet(place: SessionPlace, state: SessionState, actions: SessionSh
             is Loaded.Ready -> read.value
         }
         val form = formOf(options, state.last, folder, place.folder)
-        if (form.folder == null || form.program == null) {
+        if (options.folders.isEmpty() || form.program == null) {
             return@NyxSheet Instead(stringResource(R.string.session_no_folder), R.string.home_new_tab) { close(actions.newTab) }
         }
         picking?.let { pick ->
@@ -92,10 +102,14 @@ fun NewSessionSheet(place: SessionPlace, state: SessionState, actions: SessionSh
         }
         NyxButton(
             stringResource(if (state.starting) R.string.new_session_starting else if (form.program.isShell) R.string.session_open_shell else R.string.session_start),
-            { form.order(place.window, prompt)?.let(actions.start) },
+            {
+                // After a refusal it is this one or none, also when the person left it as it was.
+                folder = form.folder?.id ?: folder
+                form.order(place.window, prompt)?.let(actions.start)
+            },
             Modifier.fillMaxWidth(),
             size = ButtonSize.Main,
-            enabled = state.online && !state.starting,
+            enabled = state.online && !state.starting && form.folder != null,
         )
     }
 }

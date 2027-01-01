@@ -296,12 +296,11 @@ private fun Whole(
     is Entry.Answer -> Unit
 }
 
-/** Above what it does now: nothing below a line of steps, which has room of its own. */
+/** Above what it does now: nothing below a quiet line, which has room of its own. */
 private val Line.members: List<AgentItem.Step> get() = ((content as? Line.Content.Whole)?.entry as? Entry.Agents)?.steps.orEmpty()
 
 private fun goesOn(last: AgentItem?, space: Dp): Dp = when {
-    last is AgentItem.Thought -> 0.dp
-    last is AgentItem.Notice -> Space.s8
+    last is AgentItem.Thought || last is AgentItem.Notice -> 0.dp
     last !is AgentItem.Step -> space
     last.agent != null -> Space.s8
     else -> 0.dp

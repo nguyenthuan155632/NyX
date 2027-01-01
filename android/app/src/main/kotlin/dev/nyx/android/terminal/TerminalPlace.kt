@@ -5,6 +5,7 @@ import dev.nyx.android.link.Layout
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.isEditor
 import dev.nyx.android.words.Words
 
 /** Where the terminal is: a pane of a tab. The [tab] is null when it is not known, or gone. */
@@ -40,7 +41,7 @@ data class TerminalPlace(
 fun Workspace?.place(tab: Long, pane: Long) = TerminalPlace(
     tab = this?.windows.orEmpty().flatMap { it.tabs }.find { it.id == tab },
     pane = pane,
-    isEditor = this != null && pane in editors,
+    isEditor = isEditor(pane),
 )
 
 private fun Layout.panes(): List<Long> = when (this) {

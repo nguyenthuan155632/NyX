@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.design.Nyx
+import dev.nyx.android.home.EditorPane
 import dev.nyx.android.home.HomeColumn
 import dev.nyx.android.home.HomeView
 import dev.nyx.android.home.fadedUnless
@@ -25,7 +26,7 @@ private val ListWidth = 372.dp
 /** An open foldable: the tabs as on a phone, and the pane that is open beside them. */
 @Composable
 internal fun TwoPaneHome(home: HomeView, slots: DetailSlots) {
-    val (open, choose) = rememberOpenPane(home.workspace)
+    val (open, choose, isEditor) = rememberOpenPane(home.workspace)
     Row(Modifier.fillMaxSize()) {
         HomeColumn(home.choosingWith(choose), modifier = Modifier.width(ListWidth))
         UprightLine()
@@ -42,6 +43,8 @@ internal fun TwoPaneHome(home: HomeView, slots: DetailSlots) {
                     CompositionLocalProvider(LocalNow provides home.now) { slots.single(open) }
                 }
                 slots.below(open)
+            } else if (isEditor) {
+                EditorPane(home.bottom)
             } else if (home.workspace?.hasPanes == true) {
                 ClosedPane(home.bottom)
             }

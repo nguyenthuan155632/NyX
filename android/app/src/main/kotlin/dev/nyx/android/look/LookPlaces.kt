@@ -8,7 +8,7 @@ import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.link.pane
 import dev.nyx.android.words.Words
-import dev.nyx.android.words.tabCount
+import dev.nyx.android.words.tabsIn
 
 /** What to look at from a pane of a tab: the page of that tab when it has one, else the window. */
 fun Workspace?.lookFrom(window: Long, tab: Long): LookTarget {
@@ -48,7 +48,7 @@ fun lookNote(offer: LookOffer, workspace: Workspace?, words: Words): String? = w
     LookTarget.Kind.Pane -> offer.address?.let(::shortAddress)
         ?: workspace.tabOf(offer.target.id)?.second?.title?.takeIf { it.isNotBlank() }?.let { words.text(R.string.look_in_tab, it) }
     LookTarget.Kind.Window -> workspace?.windows?.find { it.id == offer.target.id }?.let {
-        words.text(R.string.look_window_tabs, words.text(R.string.home_window, it.number), tabCount(it.tabs.size, words))
+        words.text(R.string.look_window_tabs, words.text(R.string.home_window, it.number), tabsIn(it, words))
     }
     LookTarget.Kind.Screen -> if (offer.width != null && offer.height != null) words.text(R.string.look_size, offer.width, offer.height) else null
 }

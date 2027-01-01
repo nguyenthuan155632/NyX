@@ -4,7 +4,10 @@ import dev.nyx.android.agent.markdown.Block
 import dev.nyx.android.agent.markdown.Documents
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentItem.Message
+import dev.nyx.android.link.AgentItem.Notice
 import dev.nyx.android.link.AgentItem.Prompt
+import dev.nyx.android.link.AgentItem.Thought
+import dev.nyx.android.link.NoticeKind
 import dev.nyx.android.link.fake.SampleAnswers
 import dev.nyx.android.link.fake.SampleLong
 import org.junit.Assert.assertEquals
@@ -45,6 +48,13 @@ class LinesTest {
         for (earlier in listOf(Message("m0", "Done."), Prompt("p0", "Begin"))) {
             assertEquals(lines(*now), lines(earlier, *now).drop(1))
         }
+    }
+
+    @Test
+    fun `quiet lines stand close, and what the person said has room`() {
+        val worked = Notice("n", NoticeKind.Worked)
+        val spaces = lines(worked, Prompt("p", "Why?"), Thought("t"), worked.copy(id = "n2"), worked.copy(id = "n3"), Message("m", "Because."), Prompt("q", "And?"))
+        assertEquals(listOf(12, 12, 0, 0, 4, 20, 0), spaces.map { it.space.value.toInt() })
     }
 
     @Test

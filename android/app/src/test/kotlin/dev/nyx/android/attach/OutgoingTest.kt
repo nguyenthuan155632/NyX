@@ -607,10 +607,26 @@ class OutgoingTest {
         out.begins("/review")
         assertEquals(listOf(Echo.State.First, Echo.State.First), out.echoes.all.map { it.state })
         pass(Outgoing.FIRST_MS + 1)
-        // A command leaves no trace in every agent.
-        val missed = out.echoes.all.single()
-        assertEquals("Fix the login", missed.text)
-        assertTrue((missed.state as Echo.State.Unsure).missed)
+        assertEquals(listOf("Fix the login", "/review"), out.echoes.all.map { it.text })
+        assertTrue(out.echoes.all.all { (it.state as Echo.State.Unsure).missed })
         assertTrue("nothing is sent from here", mac.handed.isEmpty())
+    }
+
+    @Test
+    fun `a first command goes without a word only when something came into the conversation since`() = with { out ->
+        out.begins("/model opus")
+        out.begins("Fix the login")
+        out.echoes.tell(listOf(AgentItem.Message("m", "Done.")), emptyMap())
+        pass(Outgoing.FIRST_MS + 1)
+        assertEquals(listOf("Fix the login"), out.echoes.all.map { it.text })
+    }
+
+    @Test
+    fun `in another run a first prompt is given back`() = with { out ->
+        out.runs("a")
+        out.begins("Fix the login")
+        out.runs("b")
+        assertTrue(out.echoes.all.isEmpty())
+        assertEquals("Fix the login", out.left?.text)
     }
 }

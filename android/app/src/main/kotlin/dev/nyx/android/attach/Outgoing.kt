@@ -162,7 +162,7 @@ class Outgoing(
         val echo = echoes.add(text, state = Echo.State.First)
         scope.launch {
             delay(FIRST_MS)
-            echoes.giveUp(echo, words.text(R.string.agent_first_missed))
+            echoes.giveUp(echo, words.text(if (text.startsWith("/")) R.string.agent_first_unseen else R.string.agent_first_missed))
         }
     }
 
@@ -319,7 +319,7 @@ class Outgoing(
         if (before == null || before == word) return
         unpack()
         // What is on its way comes back by itself.
-        val unsure = echoes.all.filter { it.state is Echo.State.Unsure }
+        val unsure = echoes.all.filter { it.state is Echo.State.Unsure || it.state == Echo.State.First }
         unsure.asReversed().forEach { putBefore(it.text) }
         val sending = echoes.all.filter { it.state == Echo.State.Sending }.map { it.id }
         val text = draft.text.trim()

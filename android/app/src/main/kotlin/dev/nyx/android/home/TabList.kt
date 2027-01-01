@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -28,7 +29,7 @@ import dev.nyx.android.home.tabs.TabMenu
 import dev.nyx.android.link.Window
 import dev.nyx.android.words.headline
 import dev.nyx.android.words.rememberWords
-import dev.nyx.android.words.tabCount
+import dev.nyx.android.words.tabsIn
 
 /** While the Mac is away its last state is shown, but faded. */
 internal fun Modifier.fadedUnless(online: Boolean): Modifier = alpha(if (online) 1f else 0.6f)
@@ -58,13 +59,16 @@ internal fun LazyListScope.windows(home: HomeView, columns: Int = 1, modifier: M
         items(window.tabs.chunked(columns), key = { "tab ${it.first().id}" }, contentType = { "tab" }) { row ->
             Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 for (tab in row) {
-                    TabCard(
-                        tab,
-                        home.now,
-                        onOpen = { home.onOpen(window.id, tab, it) },
-                        Modifier.weight(1f),
-                        menu = home.actions.tabMenu?.let { { TabMenu(window.id, tab, it, enabled = home.online) } },
-                    )
+                    // A tab before it can go: what is open at this one must not stay behind for the next.
+                    key(tab.id) {
+                        TabCard(
+                            tab,
+                            home.now,
+                            onOpen = { home.onOpen(window.id, tab, it) },
+                            Modifier.weight(1f),
+                            menu = home.actions.tabMenu?.let { { TabMenu(window.id, tab, it, enabled = home.online) } },
+                        )
+                    }
                 }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -101,7 +105,7 @@ private fun WindowHeader(window: Window, home: HomeView, modifier: Modifier) {
             color = colors.muted,
         )
         Text(
-            tabCount(window.tabs.size, rememberWords()),
+            tabsIn(window, rememberWords()),
             Modifier.weight(1f),
             style = NyxType.small,
             color = colors.muted,

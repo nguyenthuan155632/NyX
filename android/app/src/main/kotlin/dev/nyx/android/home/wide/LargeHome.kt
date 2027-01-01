@@ -33,6 +33,7 @@ import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.SplitPanes
+import dev.nyx.android.home.EditorPane
 import dev.nyx.android.home.HomeView
 import dev.nyx.android.home.LoadingHeadline
 import dev.nyx.android.home.MacStatus
@@ -48,7 +49,7 @@ private val ListWidth = 380.dp
 /** A large tablet: the tabs, and all the panes of the open one in the places they have on the Mac. */
 @Composable
 internal fun LargeHome(home: HomeView, slots: DetailSlots) {
-    val (open, choose) = rememberOpenPane(home.workspace)
+    val (open, choose, isEditor) = rememberOpenPane(home.workspace)
     Row(Modifier.fillMaxSize()) {
         TabColumn(home.choosingWith(choose))
         UprightLine()
@@ -71,6 +72,8 @@ internal fun LargeHome(home: HomeView, slots: DetailSlots) {
                     }
                 }
                 slots.below(open)
+            } else if (isEditor) {
+                EditorPane(home.bottom)
             } else if (home.workspace?.hasPanes == true) {
                 ClosedPane(home.bottom)
             }

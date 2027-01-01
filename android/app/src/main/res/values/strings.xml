@@ -103,6 +103,9 @@
     <string name="home_loading">Getting your tabs</string>
     <string name="home_empty">No tabs open</string>
     <string name="home_empty_text">NyX is running on your Mac, with nothing in it yet.</string>
+    <!-- The app leaves the editors out -->
+    <string name="home_only_editors">Only editors are open</string>
+    <string name="home_only_editors_text">What is open in an editor of NyX can be seen on your Mac, not here.</string>
     <string name="home_update">Update NyX on your Mac</string>
     <string name="home_update_text">This app needs NyX %1$s or later. Your Mac has %2$s.</string>
     <string name="home_update_both">NyX on your Mac and this app don’t fit together. Bring both up to date.</string>
@@ -132,6 +135,8 @@
         <item quantity="one">%1$d tab</item>
         <item quantity="other">%1$d tabs</item>
     </plurals>
+    <!-- In the place of the number of tabs -->
+    <string name="home_window_editors">Only editors</string>
     <string name="home_new_tab">New tab</string>
     <string name="home_split">Split</string>
     <string name="home_branch">Branch</string>
@@ -411,6 +416,8 @@
     <!-- Under the first prompt of a new session -->
     <string name="agent_first_waits">Goes to the agent once it is ready</string>
     <string name="agent_first_missed">The agent was not ready in time, so the Mac did not give it this.</string>
+    <!-- The same for a command, which can leave no trace -->
+    <string name="agent_first_unseen">The conversation shows nothing of this command. The agent may not have got it.</string>
     <string name="agent_echo_closed">Android closed NyX before the Mac answered.</string>
     <string name="agent_echo_take_back">Put it back in the field</string>
     <string name="agent_may_have_it">The agent may have it already. Look before you send it again.</string>
@@ -1042,6 +1049,7 @@
     <string name="session_prompt">Describe a task</string>
     <string name="session_start">Start session</string>
     <string name="session_open_shell">Open a shell</string>
+    <string name="session_choose_folder">Choose a folder</string>
     <string name="session_unset">As set on the Mac</string>
     <string name="session_unset_note">What the program uses by itself</string>
     <string name="session_no_folder">No folder is open on your Mac that a session could start in.</string>

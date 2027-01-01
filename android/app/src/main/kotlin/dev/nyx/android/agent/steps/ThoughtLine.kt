@@ -41,8 +41,10 @@ internal fun QuietLine(glyph: Glyph, text: String, onOpen: (() -> Unit)?, inside
             .fillMaxWidth()
             .clip(KeyShape)
             .then(if (onOpen == null) Modifier else Modifier.clickable(onClickLabel = stringResource(R.string.open), role = Role.Button, onClick = onOpen))
-            .heightIn(min = if (onOpen == null) 30.dp else Space.touch)
-            .then(inside),
+            .heightIn(min = Space.quietRow)
+            .then(inside)
+            // Without it two that take more than one line would read as one text.
+            .padding(vertical = Space.s4),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

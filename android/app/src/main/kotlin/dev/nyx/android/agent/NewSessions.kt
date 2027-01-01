@@ -59,8 +59,28 @@ class NewSessions(
 
     private val _refused = MutableStateFlow<String?>(null)
 
-    /** Why the Mac did not open what was chosen at the tabs last, as a sentence for the user. */
+    /** Why the Mac did not open what was chosen at the tabs last, as a sentence for the sheet that is open there. */
     val refused: StateFlow<String?> = _refused.asStateFlow()
+
+    private val _unsent = MutableStateFlow<String?>(null)
+
+    /** The first prompt of what was not opened, when its sheet was gone by then. It is for the next one. */
+    val unsent: StateFlow<String?> = _unsent.asStateFlow()
+
+    fun takeUnsent() {
+        _unsent.value = null
+    }
+
+    /** Where the person is, as [isAt] was told last. */
+    private var place: Long? = null
+
+    /** The sheet for a new session that is open at the tabs. */
+    private var sheet: Int? = null
+
+    /** The sheet with this [number] is open at the tabs, or none. Each has a number of its own. */
+    fun showsSheet(number: Int?) {
+        sheet = number
+    }
 
     /** The person begins anew. */
     fun forgetRefusal() {
@@ -68,9 +88,19 @@ class NewSessions(
     }
 
     /** What was chosen at the tabs. */
-    fun start(order: TabOrder) = start(TABS, order.isShell, order.prompt) {
-        forgetRefusal()
-        tabs().start(order).onFailure { _refused.value = notDone(it).text(words) }.getOrNull()
+    fun start(order: TabOrder) {
+        val from = sheet
+        start(TABS, order.isShell, order.prompt) {
+            forgetRefusal()
+            tabs().start(order).onFailure { refuse(notDone(it).text(words), order.prompt, from) }.getOrNull()
+        }
+    }
+
+    /** Says [why] where the person sees it, and keeps the [prompt] unless it still stands in the sheet it came [from]. */
+    private fun refuse(why: String, prompt: String?, from: Int?) {
+        val open = sheet.takeIf { place == TABS }
+        if (prompt != null && (open == null || open != from)) _unsent.update { listOfNotNull(it, prompt).joinToString("\n") }
+        if (open != null) _refused.value = why else say(why)
     }
 
     private fun start(from: Long, isShell: Boolean, prompt: String? = null, open: suspend () -> Long?) {
@@ -94,6 +124,7 @@ class NewSessions(
 
     /** The page of the agent in [place] is open now, or the tabs for [TABS], or neither for null. */
     fun isAt(place: Long?) {
+        this.place = place
         waitedFor.retainAll { it == place }
     }
 

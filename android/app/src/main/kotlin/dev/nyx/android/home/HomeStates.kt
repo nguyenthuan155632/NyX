@@ -39,7 +39,10 @@ import dev.nyx.android.design.Tone
 import dev.nyx.android.design.UnderBar
 import dev.nyx.android.link.LinkState
 import dev.nyx.android.link.NyxLink
+import dev.nyx.android.link.Workspace
+import dev.nyx.android.words.headline
 import dev.nyx.android.words.inPhoneLanguage
+import dev.nyx.android.words.rememberWords
 import java.util.TimeZone
 
 /** The Mac is away. What is below is how it was at [lastSeen], in Unix seconds. */
@@ -74,22 +77,21 @@ internal fun sameDay(a: Long, b: Long, zone: TimeZone): Boolean {
     return day(a) == day(b)
 }
 
-/** The Mac is connected and has no tab open. */
+/** The Mac is connected and has no tab open that the app shows. */
 @Composable
-internal fun NoTabs(home: HomeView, modifier: Modifier = Modifier) = EmptyState(
-    Glyphs.Workspace,
-    stringResource(R.string.home_empty),
-    stringResource(R.string.home_empty_text),
-    modifier,
-    bottom = home.bottom,
-) {
-    NyxButton(
-        stringResource(R.string.home_new_tab),
-        { home.actions.newTab(home.workspace?.windows?.firstOrNull()?.id ?: NyxLink.NEW_WINDOW) },
-        Modifier.fillMaxWidth(),
-        enabled = home.online,
-        glyph = Glyphs.Plus,
-    )
+internal fun NoTabs(home: HomeView, workspace: Workspace, modifier: Modifier = Modifier) {
+    val headline = headline(workspace, rememberWords())
+    val window = workspace.windows.firstOrNull()?.id
+    EmptyState(Glyphs.Workspace, headline.title, headline.note.orEmpty(), modifier, bottom = home.bottom) {
+        NyxButton(
+            if (window == null) stringResource(R.string.home_new_tab) else home.actions.newLabel,
+            // A session needs a window to go to.
+            { if (window == null) home.actions.newTab(NyxLink.NEW_WINDOW) else home.actions.openNew(window) },
+            Modifier.fillMaxWidth(),
+            enabled = home.online,
+            glyph = Glyphs.Plus,
+        )
+    }
 }
 
 /** The app was started and the Mac does not answer, so there is nothing of it to show. */

@@ -29,7 +29,7 @@ class SessionFormTest {
     @Test
     fun `it begins with an agent, in the folder of the tab, and the one that was tapped goes before`() {
         assertEquals("claude", form().program?.program)
-        assertEquals(listOf("a", "b", "a", "a"), listOf(form(), form(at = "~/b"), form(folder = "a", at = "~/b"), form(at = "~/gone")).map { it.folder?.id })
+        assertEquals(listOf("a", "b", "a"), listOf(form(), form(at = "~/b"), form(folder = "a", at = "~/b")).map { it.folder?.id })
     }
 
     @Test
@@ -67,5 +67,14 @@ class SessionFormTest {
         assertEquals(listOf("pnpm dev", "and 2 more"), lines(listOf("pnpm dev"), 2))
         assertEquals(listOf("1 program"), lines(emptyList(), 1))
         assertEquals("and 3 more", lines(List(8) { "c$it" }, 1).last())
+    }
+
+    @Test
+    fun `a folder that was chosen and is gone leaves none, and nothing can be started`() {
+        for (gone in listOf(form(at = "~/gone"), form(folder = "gone"), form(folder = "gone", at = "~/b"))) {
+            assertNull(gone.folder)
+            assertNull(gone.order(1, "Go"))
+            assertEquals("Choose a folder", gone.shown(Pick.Folder, phoneWords()))
+        }
     }
 }

@@ -62,8 +62,10 @@ import dev.nyx.android.findings.FindingsScreen
 import dev.nyx.android.findings.PageActions
 import dev.nyx.android.findings.findingsLeft
 import dev.nyx.android.home.HomeActions
+import dev.nyx.android.home.UnlessEditor
 import dev.nyx.android.home.NotAnswering
 import dev.nyx.android.home.WorkspaceScreen
+import dev.nyx.android.home.tabs.TabsModel
 import dev.nyx.android.home.tabs.tabsHost
 import dev.nyx.android.home.wide.DetailSlots
 import dev.nyx.android.home.wide.OpenPane
@@ -142,16 +144,21 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
         ) {
             composable<WorkspaceRoute> { entry ->
                 val go: (() -> Unit) -> Unit = { nav.from(entry, it) }
+                val asked = viewModel(key = "tabs $sampling") {
+                    TabsModel({ container.tabs }, container.words, { link.run.value.word }, container::hint, createSavedStateHandle())
+                }
+                val run by link.run.collectAsStateWithLifecycle()
                 val tabs = tabsHost(
+                    asked,
                     container.tabs,
                     container.newSessions,
                     container.settings,
                     workspace,
+                    run.word,
                     online,
                     startsSessions = features?.contains(Feature.NewTabs) == true,
                     hasMenu = features?.contains(Feature.TabMenu) == true,
                     newTab = link::newTab,
-                    say = container::hint,
                 )
                 WorkspaceScreen(
                     macName = macName,
@@ -246,84 +253,88 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             composable<AgentRoute> { entry ->
                 val route = entry.toRoute<AgentRoute>()
                 TellOpenPane(container.notices, route.pane)
-                if (!has(Feature.Agents)) {
-                    return@composable PlainAgentScreen(
-                        workspace.pane(route.pane),
-                        online,
-                        bottom,
+                UnlessEditor(workspace, route.pane, bottom, onBack = nav.backFrom(entry)) {
+                    if (!has(Feature.Agents)) {
+                        return@UnlessEditor PlainAgentScreen(
+                            workspace.pane(route.pane),
+                            online,
+                            bottom,
+                            onBack = nav.backFrom(entry),
+                            onAnswer = { link.answer(route.pane, it) },
+                        )
+                    }
+                    workspace.pane(route.pane)?.takeIf { it.isKept }?.let {
+                        return@UnlessEditor KeptPane(it, bottom, onBack = nav.backFrom(entry))
+                    }
+                    val outbox = container.outbox
+                    val takesPictures = features?.contains(Feature.Uploads) == true
+                    val takesFiles = link.limits.collectAsStateWithLifecycle().value.file != null
+                    val inTerminal = stringResource(R.string.agent_command_choose)
+                    val startsSessions = features?.contains(Feature.NewSessions) == true
+                    val starting by container.newSessions.starting.collectAsStateWithLifecycle()
+                    // The look in the place of the terminal, on a screen that shows both sides.
+                    var beside by rememberSaveable { mutableStateOf(false) }
+                    AgentScreen(
+                        agents = container.agents,
+                        workspace = workspace,
+                        pane = route.pane,
+                        bottom = bottom,
                         onBack = nav.backFrom(entry),
-                        onAnswer = { link.answer(route.pane, it) },
+                        onTerminal = { nav.from(entry) { nav.otherSide(TerminalRoute(route.window, route.tab, route.pane)) } },
+                        onRetry = link::retry,
+                        terminal = {
+                            TerminalScreen(
+                                at = TerminalAt(route.window, route.tab, route.pane),
+                                terminals = terminals,
+                                onGo = {},
+                                onBack = nav.backFrom(entry),
+                                around = Around.Card,
+                            )
+                        },
+                        insteadOfTerminal = if (beside) {
+                            { LookScreen(looks, workspace.lookFrom(route.window, route.tab), bottom, onBack = null) }
+                        } else {
+                            null
+                        },
+                        onLook = lookFrom(route.window, route.tab),
+                        onLookBeside = if (has(Feature.Look)) ({ beside = !beside }) else null,
+                        attaching = remember(outbox, route.pane, takesPictures, takesFiles) {
+                            Attaching(outbox.agent(route.pane), outbox, takesPictures, takesPictures && takesFiles)
+                        },
+                        newSession = remember(entry, startsSessions, route.pane in starting) {
+                            NewSession(route.pane in starting) { nav.from(entry) { container.newSessions.start(route.pane) } }.takeIf { startsSessions }
+                        },
+                        onSub = { step -> nav.from(entry) { nav.navigate(SubAgentRoute(route.pane, step.id, step.agent?.name.orEmpty())) } },
+                        onMenu = { leaves ->
+                            nav.from(entry) {
+                                container.hint(inTerminal)
+                                if (leaves) nav.otherSide(TerminalRoute(route.window, route.tab, route.pane))
+                            }
+                        },
                     )
                 }
-                workspace.pane(route.pane)?.takeIf { it.isKept }?.let {
-                    return@composable KeptPane(it, bottom, onBack = nav.backFrom(entry))
-                }
-                val outbox = container.outbox
-                val takesPictures = features?.contains(Feature.Uploads) == true
-                val takesFiles = link.limits.collectAsStateWithLifecycle().value.file != null
-                val inTerminal = stringResource(R.string.agent_command_choose)
-                val startsSessions = features?.contains(Feature.NewSessions) == true
-                val starting by container.newSessions.starting.collectAsStateWithLifecycle()
-                // The look in the place of the terminal, on a screen that shows both sides.
-                var beside by rememberSaveable { mutableStateOf(false) }
-                AgentScreen(
-                    agents = container.agents,
-                    workspace = workspace,
-                    pane = route.pane,
-                    bottom = bottom,
-                    onBack = nav.backFrom(entry),
-                    onTerminal = { nav.from(entry) { nav.otherSide(TerminalRoute(route.window, route.tab, route.pane)) } },
-                    onRetry = link::retry,
-                    terminal = {
-                        TerminalScreen(
-                            at = TerminalAt(route.window, route.tab, route.pane),
-                            terminals = terminals,
-                            onGo = {},
-                            onBack = nav.backFrom(entry),
-                            around = Around.Card,
-                        )
-                    },
-                    insteadOfTerminal = if (beside) {
-                        { LookScreen(looks, workspace.lookFrom(route.window, route.tab), bottom, onBack = null) }
-                    } else {
-                        null
-                    },
-                    onLook = lookFrom(route.window, route.tab),
-                    onLookBeside = if (has(Feature.Look)) ({ beside = !beside }) else null,
-                    attaching = remember(outbox, route.pane, takesPictures, takesFiles) {
-                        Attaching(outbox.agent(route.pane), outbox, takesPictures, takesPictures && takesFiles)
-                    },
-                    newSession = remember(entry, startsSessions, route.pane in starting) {
-                        NewSession(route.pane in starting) { nav.from(entry) { container.newSessions.start(route.pane) } }.takeIf { startsSessions }
-                    },
-                    onSub = { step -> nav.from(entry) { nav.navigate(SubAgentRoute(route.pane, step.id, step.agent?.name.orEmpty())) } },
-                    onMenu = { leaves ->
-                        nav.from(entry) {
-                            container.hint(inTerminal)
-                            if (leaves) nav.otherSide(TerminalRoute(route.window, route.tab, route.pane))
-                        }
-                    },
-                )
             }
             composable<SubAgentRoute> { entry ->
                 val route = entry.toRoute<SubAgentRoute>()
                 TellOpenPane(container.notices, route.pane)
-                workspace.pane(route.pane)?.takeIf { it.isKept }?.let {
-                    return@composable KeptPane(it, bottom, onBack = nav.backFrom(entry))
+                UnlessEditor(workspace, route.pane, bottom, onBack = nav.backFrom(entry)) {
+                    workspace.pane(route.pane)?.takeIf { it.isKept }?.let {
+                        return@UnlessEditor KeptPane(it, bottom, onBack = nav.backFrom(entry))
+                    }
+                    SubAgentScreen(
+                        agents = container.agents,
+                        pane = route.pane,
+                        parent = route.parent,
+                        item = route.item,
+                        name = route.name,
+                        closed = workspace != null && workspace.pane(route.pane) == null,
+                        bottom = bottom,
+                        onBack = nav.backFrom(entry),
+                        onRetry = link::retry,
+                        onOpen = { step -> nav.from(entry) { nav.navigate(SubAgentRoute(route.pane, step.id, step.agent?.name.orEmpty(), route.item)) } },
+                        onAnswer = { nav.from(entry) { nav.popBackStack<AgentRoute>(inclusive = false) } },
+                    )
                 }
-                SubAgentScreen(
-                    agents = container.agents,
-                    pane = route.pane,
-                    parent = route.parent,
-                    item = route.item,
-                    name = route.name,
-                    closed = workspace != null && workspace.pane(route.pane) == null,
-                    bottom = bottom,
-                    onBack = nav.backFrom(entry),
-                    onRetry = link::retry,
-                    onOpen = { step -> nav.from(entry) { nav.navigate(SubAgentRoute(route.pane, step.id, step.agent?.name.orEmpty(), route.item)) } },
-                    onAnswer = { nav.from(entry) { nav.popBackStack<AgentRoute>(inclusive = false) } },
-                )
             }
             settingsPages(nav, container, macName, bottom)
             lookPages(nav, container, looks, notePictures, bottom, has = { has(Feature.Look) }) { window, tab, pane ->

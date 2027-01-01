@@ -29,6 +29,7 @@ import dev.nyx.android.home.mainPane
 import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.isEditor
 import dev.nyx.android.words.waitingPanes
 
 /**
@@ -83,16 +84,19 @@ internal fun Workspace.openPane(chosen: Chosen?): OpenPane? {
     return OpenPane(window, tab, tab.mainPane() ?: return null)
 }
 
-/** Remembers the choice, the first one too, and gives the pane to show with the function that chooses another. */
+/** The pane to show, if it is there, and what chooses another. It [isEditor] when one runs in it on the Mac just now. */
+internal data class Beside(val open: OpenPane?, val choose: (tab: Long, pane: Long) -> Unit, val isEditor: Boolean)
+
+/** Remembers the choice, the first one too. */
 @Composable
-internal fun rememberOpenPane(workspace: Workspace?): Pair<OpenPane?, (tab: Long, pane: Long) -> Unit> {
+internal fun rememberOpenPane(workspace: Workspace?): Beside {
     var chosen by rememberSaveable(stateSaver = Chosen.Saver) { mutableStateOf(null) }
     val choose = { tab: Long, pane: Long -> chosen = Chosen(tab, pane) }
     val open = workspace?.openPane(chosen)
     // What is shown stays: another pane must not come under the fingers of the user because its agent began to wait.
     val shown = open?.let { Chosen(it.tab.id, it.pane.id) }
     SideEffect { if (shown != null) chosen = shown }
-    return open?.copy(choose = choose) to choose
+    return Beside(open?.copy(choose = choose), choose, isEditor = open == null && chosen?.pane?.let { workspace.isEditor(it) } == true)
 }
 
 /** Without any there is nothing to open. */

@@ -222,13 +222,47 @@ class NewSessionsTest {
     @Test
     fun `what the Mac says against it is kept until the next try`() = play { _, sessions ->
         answer = null
-        sessions.start(order())
+        sessions.isAt(NewSessions.TABS)
+        sessions.showsSheet(1)
+        sessions.start(order(prompt = "Fix it"))
         wait(ANSWER_MS)
+        assertNull("it stands there still", sessions.unsent.value)
+        assertEquals(emptyList<String>(), said)
         assertEquals("Couldn’t start a new session: no room.", sessions.refused.value)
         assertEquals(emptySet<Long>(), sessions.starting.value)
         sessions.start(order())
         wait(0)
         assertNull(sessions.refused.value)
+    }
+
+    @Test
+    fun `without its sheet a refusal is said, and the prompt is kept for the next one`() = play { _, sessions ->
+        answer = null
+        sessions.isAt(NewSessions.TABS)
+        sessions.showsSheet(1)
+        sessions.start(order(prompt = "Fix it"))
+        sessions.showsSheet(null)
+        wait(ANSWER_MS)
+        assertEquals(listOf("Couldn’t start a new session: no room."), said)
+        assertNull(sessions.refused.value)
+        assertEquals("Fix it", sessions.unsent.value)
+        sessions.takeUnsent()
+
+        // The next one is open already.
+        sessions.showsSheet(2)
+        sessions.start(order(prompt = "Fix it"))
+        sessions.showsSheet(3)
+        wait(ANSWER_MS)
+        assertEquals("Couldn’t start a new session: no room.", sessions.refused.value)
+        assertEquals("Fix it", sessions.unsent.value)
+        sessions.takeUnsent()
+
+        // The page with the sheet was left.
+        sessions.start(order(prompt = "Fix it"))
+        sessions.isAt(CLAUDE)
+        wait(ANSWER_MS)
+        assertEquals(2, said.size)
+        assertEquals("Fix it", sessions.unsent.value)
     }
 
     private companion object {

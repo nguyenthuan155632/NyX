@@ -65,6 +65,7 @@ fun StepGroup(work: List<AgentItem>, open: Boolean, onToggle: () -> Unit, onStep
     Column {
         Row(
             Modifier
+                .fillMaxWidth()
                 .clip(KeyShape)
                 .clickable(
                     enabled = leads,
@@ -73,8 +74,9 @@ fun StepGroup(work: List<AgentItem>, open: Boolean, onToggle: () -> Unit, onStep
                     onClick = { if (alone != null) onStep(alone) else if (single) onThought(told.single()) else onToggle() },
                 )
                 .semantics { if (!single) stateDescription = state }
-                .heightIn(min = Space.touch)
-                .padding(end = Space.s8),
+                .heightIn(min = Space.quietRow)
+                .padding(end = Space.s8)
+                .padding(vertical = Space.s4),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -116,8 +118,9 @@ private fun StepLine(step: Step, onClick: () -> Unit) {
             .clip(KeyShape)
             .clickable(onClickLabel = stringResource(R.string.open), role = Role.Button, onClick = onClick)
             .semantics { if (step.failed) stateDescription = failed }
-            .heightIn(min = Space.touch)
-            .padding(start = 28.dp, end = Space.s8),
+            .heightIn(min = Space.quietRow)
+            .padding(start = 28.dp, end = Space.s8)
+            .padding(vertical = Space.s4),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -155,7 +158,7 @@ private fun StepLine(step: Step, onClick: () -> Unit) {
 /** What the agent does at this moment. Without an [activity] it thinks. */
 @Composable
 fun LiveStep(activity: String?) = Row(
-    Modifier.heightIn(min = 32.dp).semantics { liveRegion = LiveRegionMode.Polite },
+    Modifier.heightIn(min = Space.quietRow).semantics { liveRegion = LiveRegionMode.Polite },
     horizontalArrangement = Arrangement.spacedBy(10.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {

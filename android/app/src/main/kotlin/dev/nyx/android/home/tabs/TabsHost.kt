@@ -2,12 +2,12 @@ package dev.nyx.android.home.tabs
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -15,72 +15,43 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.agent.NewSessions
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.SessionOptions
-import dev.nyx.android.link.Tab
-import dev.nyx.android.link.TabClosing
 import dev.nyx.android.link.TabsLink
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.settings.SettingsStore
 import dev.nyx.android.words.notDone
 import dev.nyx.android.words.rememberWords
-import kotlinx.coroutines.launch
 
 /** What the workspace screen can do with tabs. Each is null while the Mac has no way to do it. */
 class TabsActions(val newSession: ((window: Long) -> Unit)?, val menu: TabMenuActions?)
 
-/** Draws the sheets for the tabs over the workspace screen, and gives what opens them. [say] is for what has no sheet. */
+/** Draws the sheets for the tabs over the workspace screen, and gives what opens them. [run] is what the Mac calls its run now. */
 @Composable
 fun tabsHost(
+    asked: TabsModel,
     tabs: TabsLink,
     sessions: NewSessions,
     store: SettingsStore,
     workspace: Workspace?,
+    run: String?,
     online: Boolean,
     startsSessions: Boolean,
     hasMenu: Boolean,
     newTab: (window: Long) -> Unit,
-    say: (String) -> Unit,
 ): TabsActions {
     var place by rememberSaveable(stateSaver = PlaceSaver) { mutableStateOf(null) }
     var opened by rememberSaveable { mutableIntStateOf(0) }
-    var renaming by rememberSaveable { mutableStateOf<Long?>(null) }
-    var closing by remember { mutableStateOf<Closing?>(null) }
-    var refused by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val words = rememberWords()
-    fun tab(id: Long): Tab? = workspace?.windows.orEmpty().flatMap { it.tabs }.find { it.id == id }
-
-    /** One thing at a time: a second tap while the first is on its way does nothing. */
-    fun <T> ask(what: suspend () -> Result<T>, failed: (String) -> Unit, done: (T) -> Unit) {
-        if (busy) return
-        busy = true
-        refused = null
-        scope.launch {
-            try {
-                what().fold(done) { failed(notDone(it).text(words)) }
-            } finally {
-                busy = false
-            }
-        }
-    }
-
-    fun close(tab: Tab, force: Boolean) = ask({ tabs.close(tab.id, force) }, { if (force) refused = it else say(it) }) {
-        closing = (it as? TabClosing.Running)?.let { running -> Closing(tab.id, tab.title, running) }
-    }
 
     place?.let { at ->
         // Each time anew: what was written for the last one may still be kept from when its page was left.
-        key(opened) { SessionHost(at, tabs, sessions, store, online, newTab) { place = null } }
+        key(opened) {
+            SideEffect { sessions.showsSheet(opened) }
+            SessionHost(at, tabs, sessions, store, online, newTab) {
+                place = null
+                sessions.showsSheet(null)
+            }
+        }
     }
-    renaming?.let { id ->
-        // It was closed on the Mac.
-        val title = tab(id)?.title ?: return@let LaunchedEffect(id) { renaming = null }
-        RenameSheet(title, online, busy, refused, { name -> ask({ tabs.rename(id, name) }, { refused = it }) { renaming = null } }) { renaming = null }
-    }
-    closing?.let { at ->
-        val found = tab(at.tab) ?: return@let LaunchedEffect(at) { closing = null }
-        CloseTabSheet(at.title, at.running, online, busy, refused, { close(found, force = true) }) { closing = null }
-    }
+    TabSheets(asked, workspace, run, online)
 
     val begin = { at: SessionPlace ->
         sessions.forgetRefusal()
@@ -90,19 +61,30 @@ fun tabsHost(
     return TabsActions(
         newSession = if (startsSessions) ({ window -> begin(SessionPlace(window)) }) else null,
         menu = if (!hasMenu) null else TabMenuActions(
-            rename = {
-                refused = null
-                renaming = it.id
-            },
-            resetName = { ask({ tabs.rename(it.id, "") }, say) {} },
-            close = { close(it, force = false) },
+            rename = asked::beginRename,
+            resetName = asked::resetName,
+            close = { asked.close(it) },
             newSession = if (startsSessions) ({ window, tab -> begin(SessionPlace(window, tab.folder)) }) else null,
         ),
     )
 }
 
-/** Something runs in the [tab]. */
-private class Closing(val tab: Long, val title: String, val running: TabClosing.Running)
+/** The name of a tab, and the question whether to close one. Each goes when its tab does. */
+@Composable
+internal fun TabSheets(asked: TabsModel, workspace: Workspace?, run: String?, online: Boolean) {
+    // Nobody knows yet which tabs there are after the system ended the app.
+    if (workspace == null) return
+    fun isThere(tab: Long, of: String?) = (of == null || run == null || of == run) && workspace.windows.any { window -> window.tabs.any { it.id == tab } }
+    asked.renaming?.let { at ->
+        if (!isThere(at.tab, at.run)) return@let LaunchedEffect(at) { asked.endRename() }
+        // Each time anew, as above.
+        key(at.number) { RenameSheet(at.title, online, asked.busy, asked.refused(at.number), { asked.rename(at, it) }, asked::endRename) }
+    }
+    asked.closing?.let { at ->
+        if (!isThere(at.tab, at.run)) return@let LaunchedEffect(at) { asked.endClose() }
+        key(at.number) { CloseTabSheet(at.title, at.running, online, asked.busy, asked.refused(at.number), { asked.close(at) }, asked::endClose) }
+    }
+}
 
 private val PlaceSaver = listSaver<SessionPlace?, Any?>(
     save = { if (it == null) emptyList() else listOf(it.window, it.folder) },
@@ -124,6 +106,7 @@ private fun SessionHost(
     sessions.refused.collectAsStateWithLifecycle().value
     val starting = NewSessions.TABS in sessions.starting.value
     val refused = sessions.refused.value
+    val unsent by sessions.unsent.collectAsStateWithLifecycle()
     val settings by store.settings.collectAsStateWithLifecycle()
     val words = rememberWords()
     var started by rememberSaveable { mutableStateOf(false) }
@@ -142,7 +125,7 @@ private fun SessionHost(
     }
     NewSessionSheet(
         place,
-        SessionState(options, settings.newSession, starting, refused, online),
+        SessionState(options, settings.newSession, starting, refused, online, unsent),
         SessionSheetActions(
             choose = store::chooseSession,
             start = {
@@ -155,6 +138,7 @@ private fun SessionHost(
             },
             newTab = { newTab(place.window) },
             dismiss = onDismiss,
+            takeUnsent = sessions::takeUnsent,
         ),
     )
 }

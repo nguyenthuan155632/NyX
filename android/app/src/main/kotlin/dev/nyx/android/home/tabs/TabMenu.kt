@@ -34,7 +34,7 @@ class TabMenuActions(
 /** The three dots on the card of a [tab]. They take less room than a finger needs, and reach over the padding of the card. */
 @Composable
 internal fun TabMenu(window: Long, tab: Tab, actions: TabMenuActions, enabled: Boolean) {
-    var open by remember { mutableStateOf(false) }
+    var open by remember(tab.id) { mutableStateOf(false) }
     Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
         RoundButton(
             Glyphs.More,

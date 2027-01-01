@@ -33,7 +33,7 @@ import dev.nyx.android.link.TabClosing
 import dev.nyx.android.words.Words
 import dev.nyx.android.words.rememberWords
 
-/** The name of a tab, [title] now. An empty one gives back the one that the tab makes itself. [refused] is what the Mac says. */
+/** The name of a tab, [title] when this was opened. An empty one gives back the one that the tab makes itself. [refused] is what the Mac says. */
 @Composable
 fun RenameSheet(title: String, online: Boolean, busy: Boolean, refused: String?, onRename: (String) -> Unit, onDismiss: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(title) }

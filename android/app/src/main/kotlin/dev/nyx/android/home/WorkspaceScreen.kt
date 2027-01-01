@@ -72,7 +72,7 @@ fun WorkspaceScreen(
             Unreached(home)
         }
         mismatch != null -> WholeScreen(home) { UpdateNeeded(home, mismatch) }
-        workspace != null && workspace.isEmpty -> WholeScreen(home) { NoTabs(home) }
+        workspace != null && workspace.isEmpty -> WholeScreen(home) { NoTabs(home, workspace) }
         shape == WindowShape.Low -> LowHome(home)
         shape == WindowShape.TwoPane -> TwoPaneHome(home, slots)
         shape == WindowShape.Large -> LargeHome(home, slots)
