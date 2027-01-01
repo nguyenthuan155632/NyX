@@ -52,8 +52,9 @@ fn text(path: &Path) -> Option<String> {
 
 impl Choices {
     /// What `file` has. One that is broken is set aside; one that cannot be read is left
-    /// alone, and nothing is kept then.
-    pub fn load(file: PathBuf, now: u64) -> Self {
+    /// alone, and nothing is kept then. A folder with projects that is in `config` by now is
+    /// one of the config file alone: it takes no room of those from phones.
+    pub fn load(file: PathBuf, now: u64, config: &[PathBuf]) -> Self {
         let read = match std::fs::read(&file) {
             Ok(read) => read,
             Err(error) if error.kind() == ErrorKind::NotFound => return Self { file: Some(file), loaded: true, ..Self::default() },
@@ -72,7 +73,7 @@ impl Choices {
         };
         let mut parents: Vec<PathBuf> = Vec::new();
         for path in stored.workspaces.into_iter().map(PathBuf::from) {
-            if path.is_absolute() && !parents.contains(&path) && parents.len() < MOST {
+            if path.is_absolute() && !config.contains(&path) && !parents.contains(&path) && parents.len() < MOST {
                 parents.push(path);
             }
         }
@@ -163,7 +164,7 @@ mod tests {
         }
 
         fn load(&self) -> Choices {
-            Choices::load(self.0.join(FILE), NOW)
+            Choices::load(self.0.join(FILE), NOW, &[])
         }
     }
 

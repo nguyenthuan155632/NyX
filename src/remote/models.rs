@@ -16,6 +16,9 @@ const FORGOTTEN: u64 = 90 * 24 * 60 * 60;
 /// How old the time in the file may be before it is written again, in seconds: agents say
 /// their model with everything that they do.
 const STALE: u64 = 10 * 60;
+/// The same for what is only read in a transcript, each time that a phone asks what there is:
+/// it is written so that it is not [`FORGOTTEN`].
+const STALE_READ: u64 = 24 * 60 * 60;
 
 /// The models that agents ran with, the newest first. Kept over a restart (see `choices`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -51,15 +54,20 @@ impl Models {
     }
 
     /// Those of `read` that are not known come after those that are: nothing says when an
-    /// agent ran with them last. Whether there was one.
+    /// agent ran with them last. One that is known keeps its place, and is not forgotten.
+    /// Whether the file is to have that.
     pub fn add(&mut self, read: impl IntoIterator<Item = (Agent, String)>, now: u64) -> bool {
-        let before = self.0.len();
+        let mut save = false;
         for (agent, id) in read {
-            if self.of(agent).count() < MODELS && !self.of(agent).any(|known| known == id) {
+            if let Some(ran) = self.0.iter_mut().find(|ran| ran.agent == agent && ran.id == id) {
+                ran.at = now;
+                save |= now.abs_diff(ran.written) >= STALE_READ;
+            } else if self.of(agent).count() < MODELS {
                 self.0.push(Ran { agent, id, at: now, written: 0 });
+                save = true;
             }
         }
-        self.0.len() > before
+        save
     }
 
     pub fn of(&self, agent: Agent) -> impl Iterator<Item = &str> {
@@ -80,10 +88,10 @@ impl Models {
         for Stored { program, id, at } in stored {
             let agent = super::sessions::AGENTS.into_iter().find(|agent| agent.program() == program);
             if let Some(agent) = agent.filter(|_| offer::is_model(&id) && now.saturating_sub(at) < FORGOTTEN)
-                && models.add([(agent, id)], at)
-                && let Some(ran) = models.0.last_mut()
+                && models.of(agent).count() < MODELS
+                && !models.of(agent).any(|known| known == id)
             {
-                ran.written = at;
+                models.0.push(Ran { agent, id, at, written: at });
             }
         }
         models
@@ -151,6 +159,7 @@ mod tests {
             models.saw(Agent::Claude, id, NOW);
         }
         assert!(models.add(["read", "old", "new", "read"].map(|id| (Agent::Claude, id.to_string())), NOW));
+        models.stored();
         assert!(!models.add([(Agent::Claude, "read".to_string())], NOW), "nothing is new of it");
         assert_eq!(of(&models, Agent::Claude), ["new", "old", "read"]);
         models.add((0..MODELS).map(|n| (Agent::Claude, n.to_string())), NOW);
@@ -168,6 +177,26 @@ mod tests {
             assert!(!models.saw(Agent::Claude, if n % 2 == 0 { "a" } else { "b" }, NOW + n));
         }
         assert!(models.saw(Agent::Claude, "a", NOW + STALE));
+    }
+
+    /// Of an agent without hooks nothing else says what it runs with.
+    #[test]
+    fn what_is_read_again_and_again_is_not_forgotten() {
+        let mut models = Models::default();
+        for id in ["old", "new"] {
+            models.saw(Agent::Claude, id, NOW);
+        }
+        let mut file = models.stored();
+        for hour in 1..=100 * 24 {
+            let now = NOW + hour * 60 * 60;
+            let save = models.add([(Agent::Claude, "old".to_string())], now);
+            assert_eq!(save, hour % 24 == 0, "once a day");
+            if save {
+                file = models.stored();
+            }
+        }
+        assert_eq!(of(&models, Agent::Claude), ["new", "old"]);
+        assert_eq!(of(&Models::read(file, NOW + 100 * DAY), Agent::Claude), ["old"]);
     }
 
     #[test]

@@ -33,8 +33,8 @@ is under [In NyX](#in-nyx).
 | Signal | From | Says | When it is used |
 |---|---|---|---|
 | Hooks | Claude Code, Codex | Every step: a prompt, a tool, a question, the end of a turn, with the session and its transcript | Always, once [set up](#setting-it-up) |
-| `~/.claude/sessions/<pid>.json` | Claude Code | `idle`, `busy` or `waiting`, and what it waits for | Where no hook spoke |
-| `OSC 7501` | Codex, in its terminal | `idle`, `working`, `blocked` with a kind, `done` | Where no hook spoke |
+| `~/.claude/sessions/<pid>.json` | Claude Code | `idle`, `busy`, `shell`, or `waiting` and what it waits for | Where no hook spoke |
+| `OSC 7501` | Codex, in its terminal | `idle`, `working`, `shell`, `blocked` with a kind, `done` | Where no hook spoke |
 | The status line | Codex | Which session is on the screen, where its transcript is, and whether a turn runs | From the moment Codex is open: [Which pane a Codex is in](#which-pane-a-codex-is-in) |
 | The transcript | Both | What was said and done | For the conversation, never for the state |
 
@@ -106,6 +106,9 @@ so **a hook goes first**:
   says `waiting`, and a pane that works keeps its activity.
 - `idle` never undoes `Finished`: both say the turn is over, and the hook said
   how.
+- `shell` is read as `idle`, in either signal: no turn runs, but a command of an
+  earlier one still does in the background. No dialog is open then, so a pane that
+  waited waits no more.
 - When it moves the status away from `Waiting`, the questions are forgotten. That
   is how an answer given at the Mac is noticed while a long command still runs
   and no hook has come yet.

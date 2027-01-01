@@ -507,6 +507,9 @@ says what there is:
   after it. That of a pane that is [kept on the Mac](agents.md#in-nyx) is not among them, unless another
   pane is there too. Then come the folders in the [folders with projects](#folders-with-projects), whatever panes are
   open. Each is there once, and there are 500 at most. When there is none, `new_tab` is what is left.
+- Links are followed: the id is that of where a folder really is, and a session begins there. So a project has the same id
+  when it is named through a link, in the config file or by a pane, and after a session began in it.
+- A folder that does not answer within 2 seconds is left out, one that is open too, as on a server that is gone.
 - **`open`** says that a pane is open there, or in the repository of which it is the top. **`used`** is when a phone
   began a session there last, in seconds since 1970. Each is left out where it is not so.
 - **The programs** are always these three. NyX does not know which are installed: where one is
@@ -515,11 +518,12 @@ says what there is:
   1. those of `models` in the [config file](configuration.md), under `[remote]`;
   2. for Claude Code `opus`, `sonnet`, `haiku` and `fable`, which are the newest of their kind, and `opusplan`. It
      takes these whatever it ran with before. Your account may not have all of them: then it says so in its pane;
-  3. for Codex the `model` of its `config.toml`, those of the profiles there, those that it lists itself in
-     `models_cache.json`, and what its last 8 sessions began with, but for those in a pane that is kept on the Mac, 20 together. Codex is not run for it;
+  3. for Codex the `model` of its `config.toml`, those of the profiles there, and those that it lists itself in
+     `models_cache.json`, 20 together. Codex is not run for it, and the files of its sessions are not looked at: they do
+     not say which of them ran in a pane that is kept on the Mac;
   4. those that agents ran with, the newest first, 20 at most for each program. After them come those that only a
      transcript says, as of an agent without hooks. NyX keeps them over a restart, but for those that no
-     agent ran with for 90 days.
+     agent ran with for 90 days. One that is found in a transcript when a phone asks counts as one that an agent runs with.
 - What was offered once can be chosen also when its agent is gone. `efforts` and `modes` are the
   words of [`info`](#what-it-runs-with). A list that is empty is left out.
 
@@ -540,6 +544,7 @@ says what there is:
   | --- | --- |
   | `this window is closed` | There is no such window |
   | `this folder is not offered any more: choose another one` | The id is none of a folder that is offered now: ask for the options again |
+  | `this folder does not answer: see whether the Mac shows a question about it, then try again` | The same, but a folder that is open, or one with projects, did not answer within 2 seconds: it may be in that one |
   | `NyX does not start this program: choose one that it offers` | |
   | `NyX does not offer this model for a new session`, and the same with `effort` and `mode` | It is not among those of this program |
   | `a shell takes no model, no effort and no mode` | The program is `shell` |
@@ -591,13 +596,16 @@ folder for each of them, as `~/workspaces` may have. They are named in the [conf
   that the Finder hides, files, and links: a link could lead anywhere. They are read when a phone asks, and nothing
   is looked at further in.
 - **What a phone adds** NyX keeps in `remote-choices.json` in its data folder, `~/Library/Application Support/Nyx`,
-  and never in the config file. There can be 16, beside 16 of the config file.
+  and never in the config file. There can be 16, beside 16 of the config file. One that the config file has as well when NyX
+  starts is not counted, and is one of the config file alone from then on.
 - **The path** is what the person typed, from `~/` or from `/`. Control characters and those that nobody sees are
   taken out, and `..` is worked out, before the disk is asked. Then links are followed, and it has to be in the home
   folder, or on a disk under `/Volumes`, still. What is kept is where they lead. That is looked at again each time
   the folders are read. A path in the config file can be anywhere.
 - A folder that does not answer within 2 seconds is passed over, as one on a server that is gone, or while
-  macOS asks on the Mac whether NyX may look into it. Nobody asks it a second time meanwhile.
+  macOS asks on the Mac whether NyX may look into it. Nobody asks it a second time meanwhile. The folders that are open
+  are looked at in the same 2 seconds, as what is offered of them is not offered again. `workspace_add` looks once before the
+  folder is added, and once after it.
 
 | Refused with | When |
 | --- | --- |
@@ -608,6 +616,7 @@ folder for each of them, as `~/workspaces` may have. They are named in the [conf
 | `this is not a folder` | It is a file, or goes through one |
 | `NyX may not look into this folder: the settings of macOS or of the folder do not let it` | |
 | `this folder does not answer: see whether the Mac shows a question about it, then try again` | See above |
+| `NyX still waits for other folders that do not answer: try again later` | 8 that phones wanted to add have not answered yet |
 | `NyX cannot read this folder` | The disk says something else |
 | `this folder is in the list already` | Also by another path |
 | `there are 16 folders from phones already: remove one first` | |
@@ -1488,7 +1497,8 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Folders that a session can begin in | 500 |
 | Folders with projects | 16 of the config file, and 16 from phones |
 | Path of one, as a phone sends it | 1 KiB |
-| Wait for what is in them | 2 seconds for all together |
+| Wait for what is in them, and for the folders that are open | 2 seconds for all together |
+| Folders that are looked at at once | 64 with projects, 64 that are open, and 8 that phones want to add |
 | Wait for an agent to take its first prompt | 2 minutes |
 | Id that a phone sends | 1 KiB |
 | Text to type | 4 KiB |
@@ -1585,7 +1595,7 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   typed, and after 30 seconds it is given up, which the status bar says.
 - **A new session** is the same with what a phone chose. [`src/remote/sessions.rs`](../src/remote/sessions.rs)
   makes the options and looks up the choice, on a thread of the server and apart from the other requests of the
-  phone; the windows say only which folders are open and which models were seen. Transcripts and the files of Codex
+  phone; the windows say only which folders are open and which models were seen. Transcripts and two files of Codex
   ([`src/remote/codex.rs`](../src/remote/codex.rs)) are read for the
   options, and for a session only when its model is not known. What is offered of them is put together in
   [`src/remote/models.rs`](../src/remote/models.rs). Its first prompt waits in [`src/app/remote/sessions.rs`](../src/app/remote/sessions.rs),
@@ -1593,7 +1603,8 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   It is for the process that was the first with a session (`Job::is_replaced_by`). `Pane::type_in` notes what a
   person typed, of which [`src/remote/typed.rs`](../src/remote/typed.rs) keeps only whether it is text, an answer or neither.
 - **The folders with projects** are in [`src/remote/workspaces.rs`](../src/remote/workspaces.rs), with the checks of a path.
-  They are read in [`src/remote/workspaces/looking.rs`](../src/remote/workspaces/looking.rs), each on a thread of its own.
+  They are read in [`src/remote/workspaces/looking.rs`](../src/remote/workspaces/looking.rs), as are the folders that are
+  open. Each is on a thread of its own, for which [`src/remote/workspaces/looks.rs`](../src/remote/workspaces/looks.rs) waits no longer than it may.
   What is kept over a restart, with the models and the folders of the last sessions, is one file:
   [`src/remote/choices.rs`](../src/remote/choices.rs). Only the thread of the windows changes it.
 - **What a phone says to an agent** is made clean in [`src/remote/saying.rs`](../src/remote/saying.rs), where it

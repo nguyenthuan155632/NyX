@@ -15,7 +15,8 @@ impl Work {
         let path = std::env::temp_dir().join(format!("nyx-sessions-{name}-{}", std::process::id()));
         std::fs::create_dir_all(path.join("shop/.git")).unwrap();
         std::fs::create_dir_all(path.join("shop/web")).unwrap();
-        Self(path)
+        // As the system calls it, and with it a pane.
+        Self(path.canonicalize().unwrap())
     }
 
     fn open(&self, folders: &[&str]) -> Open {

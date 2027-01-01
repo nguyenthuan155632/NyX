@@ -8,6 +8,7 @@
 //! only in a folder that was offered by its id.
 
 pub mod looking;
+pub mod looks;
 
 use std::path::{Component, Path, PathBuf};
 
@@ -103,9 +104,11 @@ impl Link {
         let open = self.ask(instance::ANSWER_WAIT, Event::Open)?;
         let (known, home) = (open.parents, open.home);
         let new = Parent { path: asked(text, &home)?, phone: true };
-        let all: Vec<Parent> = std::iter::once(new).chain(known.iter().cloned()).collect();
-        let mut seen = self.looking.look(&all, &home).into_iter();
-        let new = seen.next().ok_or(GONE)??;
+        if known.contains(&new) {
+            return Err(THERE.into());
+        }
+        let (new, seen) = self.looking.look_at_new(&new, &known, &home);
+        let new = new?;
         if is_known(&new, &known.into_iter().zip(seen).collect::<Vec<_>>()) {
             return Err(THERE.into());
         }

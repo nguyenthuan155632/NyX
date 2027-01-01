@@ -149,6 +149,7 @@ may [look at](remote.md#looking-at-the-mac) and whether it may
 `workspaces` are the folders that hold your projects. Each folder directly in one of them is offered on a phone
 for a [new session](remote.md#folders-with-projects), also when it is not open. A path begins with `~/` or `/`, and
 the first 16 are used. A phone can add others, which NyX keeps in `remote-choices.json` in its data folder, and not here.
+One that a phone added and that you write here as well is yours from the next start: a phone cannot take it out any more.
 `models` are ids of models that are offered before the [others](remote.md#a-new-session), as `claude --model` and
 `codex -m` take them, 20 for each. Both are read when NyX starts.
 

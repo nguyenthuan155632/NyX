@@ -17,7 +17,8 @@ use super::models::{self, Models, Named, is_offered};
 use super::repos::id;
 use super::saying::clean;
 use super::starting::Start;
-use super::workspaces::{self, Parent, looking::Looking};
+use super::workspaces::looking::{Looking, SLOW};
+use super::workspaces::{self, Parent, looks::is_slow};
 use crate::agents::commands::Place as At;
 use crate::config::OwnModels;
 use crate::instance;
@@ -47,23 +48,27 @@ pub struct Open {
     pub unsaid: Vec<(u64, Agent)>,
     /// The models that the person wrote into the config file.
     pub own: OwnModels,
-    /// Where the files of Codex are, and the sessions in it that are kept on the Mac.
+    /// Where the files of Codex are.
     pub codex_home: Option<PathBuf>,
-    pub kept: Vec<String>,
     /// What those files name, once they were read.
     pub codex: Vec<Named>,
     /// The folders with projects.
     pub parents: Vec<Parent>,
     /// The folder of the person: a phone names none outside it.
     pub home: PathBuf,
-    /// Where phones began a session, and when, in seconds since 1970.
+    /// Where phones began a session, without links, and when, in seconds since 1970.
     pub used: Vec<(PathBuf, u64)>,
 }
 
 /// A folder in which a session can begin.
 struct Place {
+    /// Made of `real`: a pane that is opened there says where it is without links, and the
+    /// folder has to keep its id.
     id: String,
+    /// As it is called where it was found, to be shown.
     path: PathBuf,
+    /// Where it is, without links: a session begins there.
+    real: PathBuf,
     open: bool,
 }
 
@@ -71,6 +76,8 @@ struct Place {
 pub struct Places {
     all: Vec<Place>,
     pub parents: Vec<WorkspaceParent>,
+    /// A folder did not answer in time, so what it has is not among them.
+    slow: bool,
 }
 
 /// What a tab is opened with.
@@ -90,7 +97,7 @@ pub struct First {
 
 /// The folders in which a session can begin: those that are open, above each the top of its
 /// repository, and then what is in the folders with projects. Each once, however it is
-/// spelled.
+/// spelled. One whose disk does not say in time that it is there is left out.
 pub fn places(open: &Open, looking: &Looking) -> Places {
     let (mut all, mut known) = (Vec::new(), HashSet::new());
     let mut take = |path: PathBuf, real: PathBuf, open: bool| {
@@ -98,24 +105,22 @@ pub fn places(open: &Open, looking: &Looking) -> Places {
             if all.len() >= FOLDERS {
                 return false;
             }
-            known.insert(real);
-            all.push(Place { id: id(&path), path, open });
+            known.insert(real.clone());
+            all.push(Place { id: id(&real), path, real, open });
         }
         true
     };
-    for folder in &open.folders {
-        for place in [Some(folder.clone()), crate::gitpanel::root_of(folder)].into_iter().flatten().filter(|place| place.is_dir()) {
-            let real = place.canonicalize().unwrap_or_else(|_| place.clone());
-            take(place, real, true);
-        }
+    let (seen, stand) = looking.look(&open.parents, &open.folders, &open.home);
+    let slow = seen.iter().any(is_slow) || stand.iter().any(is_slow);
+    for place in stand.iter().flatten().flat_map(|stand| stand.iter()) {
+        take(place.path.clone(), place.real.clone(), true);
     }
-    let seen = looking.look(&open.parents, &open.home);
     let parents = open.parents.iter().zip(seen).map(|(parent, seen)| {
         let offered = seen.as_ref().map_or(0, |found| found.names.iter().take_while(|name| take(parent.path.join(name), found.real.join(name), false)).count());
         workspaces::told(parent, &seen, offered)
     });
     let parents = parents.collect();
-    Places { all, parents }
+    Places { all, parents, slow }
 }
 
 /// `path` as a phone shows it: on one line, whatever its name has in it.
@@ -127,7 +132,7 @@ pub fn options(open: &Open, looking: &Looking) -> SessionOptions {
     let words = |all: &[&str]| all.iter().map(|word| word.to_string()).collect();
     let agents = AGENTS.map(|agent| SessionProgram { program: agent.program().into(), models: models::offered(agent, open), efforts: words(offer::efforts()), modes: words(&offer::modes(agent)) });
     let used = |path: &Path| open.used.iter().find(|(folder, _)| folder == path).map(|(_, at)| *at);
-    let folders = places(open, looking).all.into_iter().map(|place| SessionFolder { label: label(&place.path), open: place.open, used: used(&place.path), id: place.id });
+    let folders = places(open, looking).all.into_iter().map(|place| SessionFolder { label: label(&place.path), open: place.open, used: used(&place.real), id: place.id });
     let shell = SessionProgram { program: SHELL.into(), ..SessionProgram::default() };
     SessionOptions { folders: folders.collect(), programs: [shell].into_iter().chain(agents).collect() }
 }
@@ -135,7 +140,10 @@ pub fn options(open: &Open, looking: &Looking) -> SessionOptions {
 /// What `new` comes to, or why there is no such session. Everything in it has to be among
 /// the [`options`] of this moment.
 pub fn wanted(new: &NewSession, open: &Open, looking: &Looking) -> Result<Session, String> {
-    let folder = places(open, looking).all.into_iter().find(|place| place.id == new.folder).map(|place| place.path).ok_or(NO_FOLDER)?;
+    let places = places(open, looking);
+    // It may be in the one that did not answer.
+    let none = if places.slow { SLOW } else { NO_FOLDER };
+    let folder = places.all.into_iter().find(|place| place.id == new.folder).map(|place| place.real).ok_or(none)?;
     let prompt = new.prompt.as_deref().map(clean).filter(|prompt| !prompt.trim().is_empty());
     if new.program == SHELL {
         if new.model.is_some() || new.effort.is_some() || new.mode.is_some() {
@@ -190,7 +198,7 @@ impl Link {
     /// That can take seconds. The app remembers the latter: it can be chosen also when that
     /// agent is gone.
     fn read_models(&self, open: &mut Open) {
-        open.codex = open.codex_home.as_deref().map(|home| super::codex::models(home, &open.kept)).unwrap_or_default();
+        open.codex = open.codex_home.as_deref().map(super::codex::models).unwrap_or_default();
         let model = |(pane, agent)| Some((agent, self.talks.runs_with(pane)?.model_id?));
         let read: Vec<(Agent, String)> = std::mem::take(&mut open.unsaid).into_iter().filter_map(model).collect();
         if !read.is_empty() {

@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use nyx_remote::{NewSession, SessionFolder, SessionOptions};
 
-use super::looking::Looking;
+use super::looking::{Looking, SLOW};
 use super::*;
 use crate::remote::choices::{Choices, FILE};
 use crate::remote::sessions::{FOLDERS, Open, options, wanted};
@@ -42,7 +42,7 @@ impl Disk {
     /// A link to an app that keeps what phones add, and has `config` in its config file.
     fn link(&self, config: &[&str]) -> Link {
         let config: Vec<PathBuf> = config.iter().map(|path| self.0.join(path)).collect();
-        let (choices, home) = (Mutex::new(Choices::load(self.0.join(FILE), 0)), self.home());
+        let (choices, home) = (Mutex::new(Choices::load(self.0.join(FILE), 0, &config)), self.home());
         Link::new(move |event| {
             let mut choices = choices.lock().unwrap();
             match event {
@@ -60,6 +60,10 @@ impl Drop for Disk {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+fn shell(folder: &Path) -> NewSession {
+    NewSession { window: 1, folder: id(folder), program: "shell".into(), ..NewSession::default() }
 }
 
 fn names(options: &SessionOptions) -> Vec<&str> {
@@ -248,4 +252,75 @@ fn a_name_with_a_new_line_is_shown_on_one() {
     disk.make("me/odd/a\nb");
     let offered = options(&disk.open(&[], &[("me/odd", false)]), &Looking::default());
     assert_eq!(names(&offered), ["a\u{fffd}b"]);
+}
+
+/// A pane is there on a server that is gone.
+#[test]
+fn an_open_folder_that_does_not_answer_holds_up_nobody() {
+    let disk = Disk::new("hangs");
+    let (open, mut looking) = (disk.open(&["me/work/shop/web", "else"], &[("me/work", false)]), Looking::default());
+    let web = disk.work().join("shop/web");
+    let _hangs = looking.hang(&[], &[], std::slice::from_ref(&web));
+    assert_eq!(names(&options(&open, &looking)), ["else", "Blog", "shop"]);
+    assert_eq!(wanted(&shell(&web), &open, &looking), Err(SLOW.into()));
+    assert_eq!(wanted(&shell(&disk.0.join("else")), &open, &looking).unwrap().start.folder, disk.0.join("else"));
+}
+
+/// The disk of the project takes its time to wake up, and the phone was offered it before.
+#[test]
+fn a_project_whose_folder_does_not_answer_is_not_said_to_be_gone() {
+    let disk = Disk::new("wakes");
+    let (open, mut looking) = (disk.open(&["else"], &[("me/work", true)]), Looking::default());
+    let blog = disk.work().join("Blog");
+    let hangs = looking.hang(&open.parents, &[], &[]);
+    assert_eq!(wanted(&shell(&blog), &open, &looking), Err(SLOW.into()));
+    assert!(wanted(&shell(&disk.0.join("else")), &open, &looking).is_ok(), "that one answers");
+    drop(hangs);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while wanted(&shell(&blog), &open, &looking).is_err() {
+        assert!(std::time::Instant::now() < end);
+    }
+}
+
+#[test]
+fn folders_that_phones_want_to_add_take_no_room_of_those_in_the_list() {
+    let disk = Disk::new("crowd");
+    let mut link = disk.link(&["else"]);
+    let gone: Vec<Parent> = (0..100).map(|n| Parent { path: format!("/Volumes/gone/{n}").into(), phone: true }).collect();
+    let _hangs = link.looking.hang(&[], &gone, &[]);
+    assert_eq!(listed(&link.workspaces_now().unwrap()), [("else", Some(1))]);
+    assert!(link.add_workspace("~/work").unwrap_err().contains("still waits for other folders"));
+}
+
+/// A pane says where it is without links.
+#[test]
+fn a_project_behind_a_link_stays_the_same_once_a_session_began_there() {
+    let disk = Disk::new("behind");
+    symlink(disk.work(), disk.home().join("dev")).unwrap();
+    let looking = Looking::default();
+    let mut open = disk.open(&[], &[("me/dev", false)]);
+    let blog = options(&open, &looking).folders.remove(0);
+    assert!(blog.label.ends_with("dev/Blog"), "it is shown as the person calls it: {}", blog.label);
+    let new = NewSession { folder: blog.id.clone(), ..shell(Path::new("")) };
+    let began = wanted(&new, &open, &looking).unwrap().start.folder;
+    assert_eq!(began, disk.work().join("Blog"));
+    (open.folders, open.used) = (vec![began.clone()], vec![(began.clone(), 7)]);
+    let again = options(&open, &looking).folders.remove(0);
+    assert_eq!((again.id, again.open, again.used), (blog.id, true, Some(7)));
+    assert_eq!(wanted(&new, &open, &looking).unwrap().start.folder, began);
+    open.folders.clear();
+    assert_eq!(options(&open, &looking).folders[0].used, Some(7), "also once that is closed");
+}
+
+#[test]
+fn a_folder_that_is_in_the_config_file_by_now_is_not_one_of_a_phone() {
+    let disk = Disk::new("moved");
+    for n in 0..MOST {
+        disk.make(&format!("me/{n}"));
+        disk.link(&[]).add_workspace(&format!("~/{n}")).unwrap();
+    }
+    assert_eq!(disk.link(&[]).add_workspace("~/work"), Err(FULL.into()));
+    let all = disk.link(&["me/3"]).add_workspace("~/work").unwrap();
+    assert_eq!((all.parents.len(), all.parents[0].from), (MOST + 1, WorkspaceFrom::Config));
+    assert_eq!(disk.link(&["me/3"]).workspaces_now().unwrap(), all, "after a restart too");
 }

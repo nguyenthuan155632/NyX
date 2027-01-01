@@ -42,14 +42,12 @@ impl App {
                 (None, _) => {}
             }
         }
-        let session = |id: u64| Some(self.agents.of(id)?.state.session.as_ref()?.session_id.clone());
         Open {
             folders: self.folders_of(|id| told(&id)),
             models,
             unsaid,
             own: self.config.remote.models.clone(),
             codex_home: crate::remote::codex::home(),
-            kept: self.agents.panes().filter(|id| !told(id)).filter_map(session).collect(),
             codex: Vec::new(),
             parents: merged(&self.config.remote.workspaces, self.remote.choices.parents()),
             home: dirs::home_dir().unwrap_or_default(),

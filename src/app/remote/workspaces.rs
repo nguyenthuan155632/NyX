@@ -20,7 +20,7 @@ impl App {
         if !self.remote.choices.loaded
             && let Some(state) = instance::state_dir()
         {
-            self.remote.choices = Choices::load(state.join(FILE), now());
+            self.remote.choices = Choices::load(state.join(FILE), now(), &self.config.remote.workspaces);
         }
     }
 

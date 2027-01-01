@@ -1,8 +1,10 @@
-//! The models that the files of Codex name: its settings, the list it keeps of those that
-//! it offers itself, and what its last sessions ran with. Codex is not run for it, and
-//! nothing else of these files is used.
+//! The models that the files of Codex name: its settings, and the list it keeps of those
+//! that it offers itself. Codex is not run for it, and nothing else of these files is used.
+//!
+//! Its sessions are not looked at. A phone does not learn of one in a pane that is kept on
+//! the Mac, and their files do not say which these are: NyX may not know the session of a
+//! pane, and knows nothing of one that is closed.
 
-use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 
 use nyx_agents::offer;
@@ -13,12 +15,6 @@ use super::saying::clean;
 
 /// A settings file or a list that is larger is not read.
 const LARGEST: u64 = 4 << 20;
-/// How many of the last sessions are looked at, and how much of each: the model is said
-/// near the beginning, after the instructions.
-const SESSIONS: usize = 8;
-const HEAD: u64 = 512 << 10;
-/// How many folders are looked into for them: there is one for each day.
-const DAYS: usize = 40;
 /// Longest name that is shown, in characters.
 const NAME: usize = 60;
 
@@ -27,17 +23,15 @@ pub fn home() -> Option<PathBuf> {
     std::env::var_os("CODEX_HOME").filter(|dir| !dir.is_empty()).map(PathBuf::from).or_else(|| Some(dirs::home_dir()?.join(".codex")))
 }
 
-/// The models, each once: that of the settings, those of the profiles, those of the list
-/// in its order, and those of the last sessions but the ones in `kept`, which a phone does
-/// not learn of.
-pub fn models(home: &Path, kept: &[String]) -> Vec<Named> {
+/// The models, each once: that of the settings, those of the profiles, and those of the
+/// list in its order.
+pub fn models(home: &Path) -> Vec<Named> {
     let listed = small(&home.join("models_cache.json")).map(|text| listed(&text)).unwrap_or_default();
     let set = small(&home.join("config.toml")).map(|text| set(&text)).unwrap_or_default();
     let name = |id: &str| listed.iter().find(|model| model.id == id).and_then(|model| model.name.clone());
     let set: Vec<Named> = set.into_iter().map(|id| Named { name: name(&id), id }).collect();
-    let ran = last(&home.join("sessions"), kept).iter().filter_map(|path| ran_with(path)).map(|id| Named { name: name(&id), id }).collect::<Vec<_>>();
     let mut models: Vec<Named> = Vec::new();
-    for model in set.into_iter().chain(listed).chain(ran) {
+    for model in set.into_iter().chain(listed) {
         if offer::is_model(&model.id) && models.iter().all(|known| known.id != model.id) {
             models.push(model);
         }
@@ -72,39 +66,6 @@ fn listed(text: &str) -> Vec<Named> {
     shown.into_iter().map(|(_, model)| model).collect()
 }
 
-/// The files of the last sessions, the newest first: `2027/01/31/rollout-….jsonl`.
-fn last(sessions: &Path, kept: &[String]) -> Vec<PathBuf> {
-    let (mut files, mut days) = (Vec::new(), DAYS);
-    for day in newest(sessions).iter().flat_map(|year| newest(year)).flat_map(|month| newest(&month)) {
-        if files.len() >= SESSIONS || days == 0 {
-            break;
-        }
-        days -= 1;
-        let is = |path: &PathBuf| path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("rollout-") && name.ends_with(".jsonl") && !kept.iter().any(|id| name.contains(id.as_str())));
-        files.extend(newest(&day).into_iter().filter(is));
-    }
-    files.truncate(SESSIONS);
-    files
-}
-
-/// What is in `folder`, the last by its name first.
-fn newest(folder: &Path) -> Vec<PathBuf> {
-    let mut all: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
-    all.sort_unstable_by(|a, b| b.cmp(a));
-    all
-}
-
-/// What the session in this file began with.
-fn ran_with(path: &Path) -> Option<String> {
-    let file = std::fs::File::open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let says = |line: &Vec<u8>| line.windows(14).any(|word| word == b"\"turn_context\"");
-    let lines = BufReader::new(file.take(HEAD)).split(b'\n').map_while(Result::ok).filter(says);
-    lines.filter_map(|line| serde_json::from_slice::<Value>(&line).ok()).filter(|line| line["type"] == "turn_context").find_map(|line| Some(line["payload"]["model"].as_str()?.to_string()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,9 +86,8 @@ mod tests {
             std::fs::write(path, text).unwrap();
         }
 
-        fn ids(&self, kept: &[&str]) -> Vec<String> {
-            let kept: Vec<String> = kept.iter().map(|id| id.to_string()).collect();
-            models(&self.0, &kept).into_iter().map(|model| model.id).collect()
+        fn ids(&self) -> Vec<String> {
+            models(&self.0).into_iter().map(|model| model.id).collect()
         }
     }
 
@@ -137,15 +97,10 @@ mod tests {
         }
     }
 
-    fn turn(model: &str) -> String {
-        // The word is also in what was said before.
-        format!("{{\"type\":\"response_item\",\"payload\":\"a \\\"turn_context\\\"\"}}\nno json \"turn_context\"\n{{\"type\":\"turn_context\",\"payload\":{{\"model\":\"{model}\"}}}}\n")
-    }
-
     #[test]
-    fn its_settings_its_list_and_its_sessions_are_read() {
+    fn its_settings_and_its_list_are_read() {
         let home = Home::new("all");
-        assert!(home.ids(&[]).is_empty());
+        assert!(home.ids().is_empty());
         home.put("config.toml", "model = \"gpt-set\"\n[profiles.fast]\nmodel = \"gpt-fast\"\n[profiles.bare]\n[profiles.odd]\nmodel = 3\n");
         let list = r#"{"identity":"x","models":[
             {"slug":"gpt-2","display_name":"GPT\n\u0007 2","visibility":"list","priority":2},
@@ -154,29 +109,27 @@ mod tests {
             {"slug":"--resume","visibility":"list","priority":1},
             {"slug":"gpt-last","display_name":" ","visibility":"list"}, 7]}"#;
         home.put("models_cache.json", list);
-        home.put("sessions/2026/12/31/rollout-2026-12-31T10-00-00-aaa.jsonl", &turn("gpt-old"));
-        home.put("sessions/2027/01/01/rollout-2027-01-01T10-00-00-bbb.jsonl", &turn("gpt-new"));
-        home.put("sessions/2027/01/01/rollout-2027-01-01T11-00-00-ccc.jsonl", &turn("gpt-private"));
-        home.put("sessions/2027/01/01/notes.txt", &turn("gpt-notes"));
-        assert_eq!(home.ids(&["ccc"]), ["gpt-set", "gpt-fast", "gpt-2", "gpt-last", "gpt-new", "gpt-old"]);
-        let names: Vec<_> = models(&home.0, &["ccc".into()]).into_iter().map(|model| model.name).collect();
-        assert_eq!(names[..4], [Some("GPT Set".into()), None, Some("GPT 2".into()), None]);
+        assert_eq!(home.ids(), ["gpt-set", "gpt-fast", "gpt-2", "gpt-last"]);
+        let names: Vec<_> = models(&home.0).into_iter().map(|model| model.name).collect();
+        assert_eq!(names, [Some("GPT Set".into()), None, Some("GPT 2".into()), None]);
     }
 
     #[test]
     fn only_a_part_is_read_of_what_is_there() {
         let home = Home::new("bounds");
-        for n in 10..10 + SESSIONS + 3 {
-            home.put(&format!("sessions/2027/01/{n}/rollout-{n}.jsonl"), &turn(&format!("gpt-{n}")));
-        }
-        let ids = home.ids(&[]);
-        assert_eq!((ids.len(), ids[0].as_str()), (SESSIONS, "gpt-20"));
-        home.put("sessions/2027/01/31/rollout-31.jsonl", &format!("{}\n{}", "x".repeat(HEAD as usize), turn("gpt-far")));
-        assert!(!home.ids(&[]).contains(&"gpt-far".to_string()));
         let many: Vec<String> = (0..MODELS + 9).map(|n| format!(r#"{{"slug":"m{n}","visibility":"list"}}"#)).collect();
         home.put("models_cache.json", &format!(r#"{{"models":[{}]}}"#, many.join(",")));
-        assert_eq!(home.ids(&[]).len(), MODELS);
+        assert_eq!(home.ids().len(), MODELS);
         home.put("models_cache.json", &format!(r#"{{"models":[{}]}}{}"#, many.join(","), " ".repeat(LARGEST as usize)));
-        assert!(home.ids(&[])[0].starts_with("gpt-"), "it is too large");
+        assert!(home.ids().is_empty(), "it is too large");
+    }
+
+    /// Its pane may be kept on the Mac, or have been before it was closed.
+    #[test]
+    fn what_a_session_ran_with_is_not_said() {
+        let home = Home::new("sessions");
+        home.put("config.toml", "model = \"gpt-set\"\n");
+        home.put("sessions/2027/01/01/rollout-2027-01-01T10-00-00-aaa.jsonl", "{\"type\":\"turn_context\",\"payload\":{\"model\":\"gpt-private\"}}\n");
+        assert_eq!(home.ids(), ["gpt-set"]);
     }
 }
