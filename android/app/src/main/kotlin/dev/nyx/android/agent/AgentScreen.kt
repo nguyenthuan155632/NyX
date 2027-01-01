@@ -137,6 +137,8 @@ fun AgentScreen(
                 readingOlder = readingOlder,
                 info = info,
                 agentsRunning = agentsRunning,
+                // Both have to say so: one of them may be a moment behind.
+                dialog = shown?.hasDialog == true && ask == null && status == AgentStatus.Waiting,
                 // Without the Mac nobody knows, and the page says already that it is away.
                 closed = workspace != null && shown == null && status !is AgentStatus.ReadOnly,
             ),

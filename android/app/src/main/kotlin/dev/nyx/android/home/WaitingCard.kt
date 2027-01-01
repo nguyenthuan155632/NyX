@@ -26,6 +26,7 @@ import dev.nyx.android.design.QuestionCard
 import dev.nyx.android.design.TerminalColors
 import dev.nyx.android.link.AgentAsk
 import dev.nyx.android.link.AskAnswers
+import dev.nyx.android.link.dialogSays
 import dev.nyx.android.words.WaitingPane
 import dev.nyx.android.words.elapsed
 import dev.nyx.android.words.rememberWords
@@ -56,6 +57,7 @@ fun WaitingCard(
         val ask = waiting.pane.ask
         // It can be answered only there, as the question says.
         if (waiting.pane.isKept) return@QuestionCard
+        if (waiting.pane.hasDialog) return@QuestionCard InTerminal(waiting.pane.dialogSays, onSeeTerminal, onConversation = onAnswer)
         if (answers != null && ask != null && ask.isShort) {
             ShortAnswers(ask, answers, online, place)
             NyxButton(
@@ -71,6 +73,15 @@ fun WaitingCard(
             }
         }
     }
+}
+
+/** Nothing can be answered from the phone, only from the keys of the terminal. [says] is what the Mac has to say of it. */
+@Composable
+private fun InTerminal(says: String?, onTerminal: () -> Unit, onConversation: () -> Unit) {
+    if (says != null) Text(says, style = NyxType.note)
+    val whole = Modifier.widthIn(max = 480.dp).fillMaxWidth()
+    NyxButton(stringResource(R.string.home_see_terminal), onTerminal, whole, ButtonLook.OnAccent)
+    NyxButton(stringResource(R.string.home_open_conversation), onConversation, whole, ButtonLook.OnAccentOutlined)
 }
 
 /** What can be decided here: not what cannot be undone, and not one of many. */

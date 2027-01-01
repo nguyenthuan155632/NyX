@@ -16,12 +16,15 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import dev.nyx.android.AppContainer
 import dev.nyx.android.link.Feature
+import dev.nyx.android.link.LinkState
 import dev.nyx.android.look.RefreshSheet
 import dev.nyx.android.main.SettingsRoute
 import dev.nyx.android.main.backFrom
 import dev.nyx.android.main.currentTime
 import dev.nyx.android.main.from
 import dev.nyx.android.notify.rememberNotificationAccess
+import dev.nyx.android.projects.ProjectsScreen
+import dev.nyx.android.projects.projectsModel
 import dev.nyx.android.words.rememberWords
 import java.util.Locale
 import kotlinx.serialization.Serializable
@@ -40,6 +43,9 @@ data object PairedMacRoute
 
 @Serializable
 data object VoiceLanguageRoute
+
+@Serializable
+data object ProjectsRoute
 
 /** The settings and every page they lead to. */
 fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContainer, macName: String, bottom: Dp) {
@@ -88,6 +94,12 @@ fun NavGraphBuilder.settingsPages(nav: NavHostController, container: AppContaine
             store::choosePaneSize,
             onUnpair = container.link::unpair,
         )
+    }
+    composable<ProjectsRoute> { entry ->
+        val back = nav.backFrom(entry)
+        val link by container.link.state.collectAsStateWithLifecycle()
+        val sample by container.link.sample.collectAsStateWithLifecycle()
+        ProjectsScreen(projectsModel(container, sample != null), link is LinkState.Connected, bottom, back)
     }
     composable<VoiceLanguageRoute> { entry ->
         val back = nav.backFrom(entry)
@@ -149,6 +161,7 @@ private fun SettingsHome(nav: NavHostController, entry: NavBackStackEntry, conta
             downloadVoice = { container.voices.download(downloadTag(voice.tag, offer)) },
             lookRefresh = { choosingRefresh = true },
             pictureSize = { choosingSize = true }.takeIf { Feature.Uploads in features.orEmpty() },
+            projects = { open(ProjectsRoute) }.takeIf { Feature.Workspaces in features.orEmpty() },
         ),
     )
     if (choosingTheme) {

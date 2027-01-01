@@ -226,7 +226,8 @@ class NoticeBuilder(private val context: Context) {
     }
 }
 
-val Notice.target: OpenRequest get() = if (isAgent) OpenRequest.Agent(window, tab, pane) else OpenRequest.Terminal(window, tab, pane)
+/** A dialog is only in the terminal. */
+val Notice.target: OpenRequest get() = if (isAgent && (says as? Says.Asks)?.dialog != true) OpenRequest.Agent(window, tab, pane) else OpenRequest.Terminal(window, tab, pane)
 
 val Notice.channel: String get() = if (says is Says.Asks) Channels.Answer else Channels.Finished
 

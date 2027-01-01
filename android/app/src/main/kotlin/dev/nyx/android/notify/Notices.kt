@@ -5,6 +5,7 @@ import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Pane.Kind
 import dev.nyx.android.link.Pane.State
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.dialogSays
 import dev.nyx.android.settings.NotificationChoices
 
 // What to notify about. Pure: two snapshots in, the changes to the notifications out.
@@ -29,8 +30,11 @@ data class Notice(
 )
 
 sealed interface Says {
-    /** [ask] is null when only the plain question is known. What is [kept] on the Mac is answered there. */
-    data class Asks(val question: String?, val ask: AgentAsk? = null, val kept: Boolean = false) : Says
+    /**
+     * [ask] is null when only the plain question is known. What is [kept] on the Mac is answered there. A [dialog] is answered
+     * in the terminal of the pane, and [question] is then what the Mac says of it, if that is a sentence.
+     */
+    data class Asks(val question: String?, val ask: AgentAsk? = null, val kept: Boolean = false, val dialog: Boolean = false) : Says
     data class Finished(val detail: String?) : Says
     data class StoppedWithError(val detail: String?) : Says
     data class CommandEnded(val detail: String?, val failed: Boolean) : Says
@@ -105,7 +109,8 @@ private fun waitingChange(
         // The same question with its details filled in is no news.
         else -> NoticeChange.Raise(
             now.notice(says),
-            alert = said == null || (said.question != null && said.question != says.question) || said.isOtherThan(says),
+            // Nor are other words for the same dialog, or what it asks once that is known.
+            alert = said == null || !said.dialog && (said.question != null && said.question != says.question || said.isOtherThan(says)),
         )
     }
 }
@@ -149,6 +154,7 @@ private fun ending(was: Pane, now: Pane, choices: NotificationChoices): Says? {
 /** Details that belong to another question than the pane asks are older or newer than it, and are left out. */
 private fun Snapshot.asks(pane: Pane): Says.Asks {
     if (pane.isKept) return Says.Asks(null, kept = true)
+    if (pane.hasDialog) return Says.Asks(pane.dialogSays, dialog = true)
     val question = pane.question?.takeIf { it.isNotBlank() }
     val ask = (asks[pane.id] ?: pane.ask)?.takeIf { question == null || it.question == question }
     return Says.Asks(question ?: ask?.question, ask)
@@ -179,5 +185,6 @@ fun Notice.asksTheSameAs(other: Notice): Boolean {
  * notification must never land on a newer question, nor one tap approve what is risky.
  */
 fun Snapshot.answerable(pane: Long, questionKey: String): Notice? = waitingNotices().find {
-    it.pane == pane && it.questionKey == questionKey && ((it.says as Says.Asks).ask as? AgentAsk.Permission)?.isGrave != true
+    val asks = it.says as Says.Asks
+    it.pane == pane && it.questionKey == questionKey && !asks.dialog && (asks.ask as? AgentAsk.Permission)?.isGrave != true
 }

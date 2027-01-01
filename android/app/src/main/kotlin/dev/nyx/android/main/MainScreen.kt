@@ -88,6 +88,7 @@ import dev.nyx.android.notify.FollowNotices
 import dev.nyx.android.notify.OpenRequest
 import dev.nyx.android.notify.TellOpenPane
 import dev.nyx.android.pair.openTailscale
+import dev.nyx.android.projects.projectsModel
 import dev.nyx.android.settings.settingsPages
 import dev.nyx.android.terminal.Around
 import dev.nyx.android.terminal.TerminalAt
@@ -159,6 +160,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     startsSessions = features?.contains(Feature.NewTabs) == true,
                     hasMenu = features?.contains(Feature.TabMenu) == true,
                     newTab = link::newTab,
+                    projects = projectsModel(container, sampling).takeIf { features?.contains(Feature.Workspaces) == true },
                 )
                 WorkspaceScreen(
                     macName = macName,

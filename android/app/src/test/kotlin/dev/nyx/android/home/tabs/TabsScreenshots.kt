@@ -1,5 +1,6 @@
 package dev.nyx.android.home.tabs
 
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -31,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
 import org.robolectric.ParameterizedRobolectricTestRunner.Parameters
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 private const val NOW = 1_800_000_000L
@@ -57,6 +59,8 @@ class TabsScreenshots(private val theme: String) {
     )
 
     private fun picture(name: String, fontScale: Float = 1f, before: () -> Unit = {}, content: @Composable () -> Unit) {
+        // Of the device and not of the content: a sheet is a window of its own.
+        RuntimeEnvironment.setFontScale(fontScale)
         compose.show(dark = theme == "dark", fontScale, content = content)
         compose.mainClock.autoAdvance = true
         compose.waitForIdle()
@@ -94,9 +98,9 @@ class TabsScreenshots(private val theme: String) {
     @Test
     fun menu() = picture("tabs-menu", before = ::open) { Home() }
 
-    private fun sheet(name: String, last: SessionChoice = SessionChoice(), read: Loaded<SessionOptions> = Loaded.Ready(options), refused: String? = null, fontScale: Float = 1f, before: () -> Unit = {}) =
+    private fun sheet(name: String, last: SessionChoice = SessionChoice(), read: Loaded<SessionOptions> = Loaded.Ready(options), refused: String? = null, fontScale: Float = 1f, before: () -> Unit = {}, projects: (@Composable ColumnScope.() -> Unit)? = null) =
         picture(name, fontScale, before) {
-            NewSessionSheet(SessionPlace(1, "~/code/web"), SessionState(read, last, starting = false, refused, online = true), SessionSheetActions({}, {}, {}, {}, {}))
+            NewSessionSheet(SessionPlace(1, "~/code/web"), SessionState(read, last, starting = false, refused, online = true), SessionSheetActions({}, {}, {}, {}, {}), projects)
         }
 
     private val chosen = SessionChoice("claude", mapOf("claude" to SessionPicks("o", "high", "plan")))
@@ -105,13 +109,53 @@ class TabsScreenshots(private val theme: String) {
     fun newSession() = sheet("new-session", chosen, before = { compose.onNodeWithContentDescription("Describe a task").performTextInput("Find the slow query on the orders page and fix it.") })
 
     @Test
-    fun newSessionRefused() = sheet("new-session-refused", refused = "Couldn’t start a new session: this folder is not open on the Mac any more.")
+    fun newSessionRefused() = sheet("new-session-refused", refused = "Couldn’t start a new session: this folder is not offered any more: choose another one.")
 
     @Test
     fun newShell() = sheet("new-session-shell", SessionChoice("shell"))
 
     @Test
     fun model() = sheet("new-session-model", chosen, before = { compose.onNodeWithText("Model").performClick() })
+
+    /** As on a Mac with two folders with projects. */
+    private val much = SessionOptions(
+        options.folders.map { it.copy(open = true) } + List(48) {
+            val name = listOf("atlas", "billing", "checkout", "design-system", "gateway", "ledger", "orders", "storefront")[it % 8] + if (it < 8) "" else "-${it / 8 + 1}"
+            SessionFolder("$it", "~/workspaces/$name", used = if (it == 6) 1_799_000_000 else null)
+        },
+        options.programs.map { program ->
+            val ids = listOf("opus" to "Opus (latest)", "sonnet" to "Sonnet (latest)", "haiku" to "Haiku (latest)", "opusplan" to "Opus to plan, Sonnet to work") +
+                List(20) { "claude-opus-5-$it[1m]" to "Opus 5.$it (1M context)" }
+            if (program.program == "claude") program.copy(models = ids.map { (id, name) -> SessionModel(id, name) }) else program
+        },
+    )
+
+    private fun tap(text: String) = compose.onNodeWithText(text).performClick().let {}
+
+    private fun search(field: String, text: String) = compose.onNodeWithContentDescription(field).performTextInput(text)
+
+    @Test
+    fun folders() = sheet("new-session-folders", chosen, Loaded.Ready(much), before = { tap("Folder") }) {}
+
+    @Test
+    fun foldersLargeFont() = sheet("new-session-folders-large-font", chosen, Loaded.Ready(much), fontScale = 2f, before = { tap("Folder") }) {}
+
+    @Test
+    @Config(qualifiers = PHONE_LANDSCAPE)
+    fun foldersInLandscape() = sheet("landscape-new-session-folders", chosen, Loaded.Ready(much), before = { tap("Folder") }) {}
+
+    @Test
+    fun foldersSearched() = sheet("new-session-folders-searched", chosen, Loaded.Ready(much), before = { tap("Folder"); search("Search folders", "Order") }) {}
+
+    @Test
+    fun foldersNotFound() = sheet("new-session-folders-not-found", chosen, Loaded.Ready(much), before = { tap("Folder"); search("Search folders", "shop") }) {}
+
+    @Test
+    fun foldersOpenOnly() =
+        sheet("new-session-folders-open-only", chosen, Loaded.Ready(options.copy(folders = options.folders.map { it.copy(open = true) })), before = { tap("Folder") }) {}
+
+    @Test
+    fun manyModels() = sheet("new-session-many-models", chosen, Loaded.Ready(much), before = { tap("Model") })
 
     @Test
     fun newSessionLargeFont() = sheet("new-session-large-font", chosen, fontScale = 2f)

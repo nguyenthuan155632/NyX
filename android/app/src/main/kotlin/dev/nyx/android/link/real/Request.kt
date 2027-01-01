@@ -48,6 +48,19 @@ internal sealed interface Request {
     ) : Request
 
     @Serializable
+    @SerialName("workspaces")
+    data object Workspaces : Request
+
+    @Serializable
+    @SerialName("workspace_add")
+    data class WorkspaceAdd(val path: String) : Request
+
+    /** [workspace] is the id of one. */
+    @Serializable
+    @SerialName("workspace_remove")
+    data class WorkspaceRemove(val workspace: String) : Request
+
+    @Serializable
     @SerialName("rename_tab")
     data class RenameTab(val tab: Long, val name: String) : Request
 

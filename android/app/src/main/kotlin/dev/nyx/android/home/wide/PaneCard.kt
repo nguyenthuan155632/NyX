@@ -19,10 +19,12 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.nyx.android.R
 import dev.nyx.android.design.FieldShape
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxType
@@ -75,7 +77,8 @@ fun PaneStateCard(pane: Pane) = Box(Modifier.fillMaxSize(), contentAlignment = A
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         StatusChip(pane.state.status, paneStatus(pane, LocalNow.current, rememberWords()))
-        pane.question?.takeIf { it.isNotBlank() }?.let {
+        val asks = if (pane.hasDialog) stringResource(R.string.dialog_open) else pane.question
+        asks?.takeIf { it.isNotBlank() }?.let {
             Text(it, style = NyxType.body, color = Nyx.colors.muted, textAlign = TextAlign.Center)
         }
     }

@@ -154,6 +154,7 @@
 
     <!-- What a pane does -->
     <string name="pane_waiting">Needs an answer</string>
+    <string name="pane_dialog">A dialog is open</string>
     <string name="pane_working">Working</string>
     <string name="pane_running">Running</string>
     <string name="pane_finished">Finished</string>
@@ -183,6 +184,8 @@
     <!-- On a wide screen, beside the list of tabs -->
     <string name="home_pane_closed">This pane was closed</string>
     <string name="home_pane_closed_text">Choose another one from the list.</string>
+    <!-- An agent waits for something that only its terminal shows -->
+    <string name="dialog_open">A dialog is open in its terminal on the Mac</string>
     <string name="kept_title">Kept on the Mac</string>
     <string name="kept_text">You chose to keep this pane on the Mac, so its terminal and its conversation are not shown here. To change that, choose “Let phones see it” in the Phone panel of NyX.</string>
     <string name="kept_question">It needs an answer on the Mac, where this pane is kept</string>
@@ -596,6 +599,7 @@
     <string name="notice_failed">%1$s failed</string>
     <string name="notice_ended">%1$s ended</string>
     <string name="notice_needs_answer">%1$s needs an answer</string>
+    <string name="notice_needs_you">%1$s needs you</string>
     <string name="notice_cut">The command is too long to be shown, so it can’t be approved from here.</string>
     <string name="notice_grave">This can’t be undone, so it can’t be approved from here.</string>
     <string name="notice_third_answer">A third answer is in the app.</string>
@@ -1055,6 +1059,26 @@
     <string name="session_unset">As set on the Mac</string>
     <string name="session_unset_note">What the program uses by itself</string>
     <string name="session_no_folder">No folder is open on your Mac that a session could start in.</string>
+    <string name="session_folder_open">open on the Mac</string>
+    <string name="session_search">Search</string>
+    <string name="session_search_folders">Search folders</string>
+    <string name="session_none_found">Nothing here has “%1$s” in it.</string>
+
+    <!-- The folders that have a folder for every project -->
+    <string name="projects_title">Workspaces</string>
+    <string name="projects_note">Folders with your projects</string>
+    <string name="projects_text">A new session can begin in every folder that is in one of these, also when it is not open on your Mac.</string>
+    <string name="projects_path">Path of a folder on the Mac</string>
+    <string name="projects_path_such_as">~/workspaces</string>
+    <string name="projects_add">Add</string>
+    <string name="projects_add_from_session">Add a folder with projects…</string>
+    <string name="projects_hint">So far only what is open on your Mac can be chosen.</string>
+    <plurals name="projects_count">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <string name="projects_on_mac">Set in the config file on your Mac</string>
+    <string name="projects_remove">Take out %1$s</string>
 
     <!-- The menu of a tab -->
     <string name="tab_menu">More for %1$s</string>
@@ -1190,6 +1214,9 @@
     <string name="do_ask_the_reviewer">ask the reviewer</string>
     <string name="do_clear_them">clear them</string>
     <string name="do_close_the_tab">close the tab</string>
+    <string name="do_add_the_workspace">add the folder</string>
+    <string name="do_read_the_workspaces">read the workspaces</string>
+    <string name="do_remove_the_workspace">take the folder out</string>
     <string name="do_read_the_options">read what a new session can be</string>
     <string name="do_rename_the_tab">rename the tab</string>
     <string name="do_close_the_pane">close the pane</string>

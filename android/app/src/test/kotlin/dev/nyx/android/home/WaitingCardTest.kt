@@ -36,6 +36,21 @@ class WaitingCardTest {
     }
 
     @Test
+    fun `a dialog in the terminal leads there, and nothing can be answered`() {
+        val went = mutableListOf<String>()
+        compose.setContent {
+            NyxTheme(dark = false) {
+                WaitingCard(SampleWorkspace.dialog(NOW).waitingPanes().single(), NOW, online = true, { went += "conversation" }, { went += "terminal" }, answers = answers)
+            }
+        }
+        compose.onNodeWithText("A dialog is open in its terminal on the Mac").assertExists()
+        for (none in listOf("Answer", "Approve", "Deny", "dialog open")) compose.onNodeWithText(none).assertDoesNotExist()
+        compose.onNodeWithText("See terminal").performClick()
+        compose.onNodeWithText("Open conversation").performClick()
+        assertEquals(listOf("terminal", "conversation"), went)
+    }
+
+    @Test
     fun `a card that moves up under the finger takes no answer at first`() {
         val ask = SampleConversation.permission(NOW)
         val first = SampleWorkspace.waiting(NOW).waitingPanes().first()

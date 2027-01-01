@@ -1,9 +1,11 @@
 package dev.nyx.android.link.fake
 
 import dev.nyx.android.link.AgentInfo
+import dev.nyx.android.link.Feature
 import dev.nyx.android.link.Layout
 import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Pane
+import dev.nyx.android.link.Projects
 import dev.nyx.android.link.SessionFolder
 import dev.nyx.android.link.SessionModel
 import dev.nyx.android.link.SessionOptions
@@ -38,19 +40,34 @@ class FakeTabsLink(
 
     private val tabs: List<Tab> get() = link.workspace.value?.windows.orEmpty().flatMap { it.tabs }
 
-    override suspend fun options(): Result<SessionOptions> = answer("read the options") {
-        val folders = tabs.mapNotNull { it.folder }.distinct()
-        SessionOptions(folders.map { SessionFolder(idOf(it), it) }, programs)
+    private val kept = FakeProjects()
+
+    /** When a session was begun in a folder from here. */
+    private val used = mutableMapOf<String, Long>()
+
+    private val offered: List<SessionFolder> get() {
+        val open = tabs.mapNotNull { it.folder }.distinct()
+        val more = if (Feature.Workspaces in link.features.value.orEmpty()) kept.folders - open.toSet() else emptyList()
+        return (open + more).map { SessionFolder(idOf(it), it, it in open, used[it]) }
     }
+
+    override suspend fun options(): Result<SessionOptions> = answer("read the options") { SessionOptions(offered, programs) }
+
+    override suspend fun projects(): Result<Projects> = answer("read the workspaces") { kept.all() }
+
+    override suspend fun addProjects(path: String): Result<Projects> = answer("add the folder") { kept.add(path) }
+
+    override suspend fun removeProjects(id: String): Result<Projects> = answer("take the folder out") { kept.remove(id) }
 
     /** The tab is there at once, and an agent in it after [FakeAgentLink.START_MS]. */
     override suspend fun start(new: TabOrder): Result<Long> = answer("start a new session") {
-        val folder = tabs.mapNotNull { it.folder }.find { idOf(it) == new.folder } ?: error("this folder is not open on the Mac any more: choose another one")
+        val folder = offered.find { it.id == new.folder }?.label ?: error("this folder is not offered any more: choose another one")
         if (new.prompt.orEmpty().startsWith("!")) error("the agent would run what begins with ! in a shell: say it in words, or type it in the conversation")
         val pane = nextId++
         val tab = Tab(nextId++, new.program, folder, null, Layout.Leaf(pane), listOf(Pane(pane, "shell", Pane.Kind.Shell, Pane.State.Idle)))
         edit { now -> now.copy(windows = now.windows.map { if (it.id == new.window) it.copy(tabs = it.tabs + tab) else it }) }
         started += new
+        used[folder] = System.currentTimeMillis() / 1000
         if (!new.isShell) {
             new.prompt?.let { agents.first(pane, it) }
             scope.launch {
@@ -89,17 +106,28 @@ class FakeTabsLink(
     private fun idOf(folder: String) = "folder ${folder.hashCode()}"
 
     private companion object {
+        fun models(vararg all: Pair<String, String>) = all.map { (id, name) -> SessionModel(id, name) }
         val efforts = listOf("low", "medium", "high", "xhigh", "max")
         val programs = listOf(
             SessionProgram(SessionProgram.SHELL),
             SessionProgram(
                 SessionProgram.CLAUDE,
-                listOf(SessionModel("claude-opus-5-6[1m]", "Opus 5.6 (1M context)"), SessionModel("claude-sonnet-5-6", "Sonnet 5.6")),
+                models(
+                    "opus" to "Opus (latest)",
+                    "sonnet" to "Sonnet (latest)",
+                    "haiku" to "Haiku (latest)",
+                    "fable" to "Fable (latest)",
+                    "opusplan" to "Opus to plan, Sonnet to work",
+                    "claude-sonnet-5-6" to "Sonnet 5.6",
+                    "claude-opus-5-6[1m]" to "Opus 5.6 (1M context)",
+                    "claude-opus-5-6" to "Opus 5.6",
+                    "claude-haiku-5-5" to "Haiku 5.5",
+                    "claude-fable-5-2" to "Fable 5.2",
+                ),
                 efforts,
                 listOf("default", "accept edits", "plan", "auto", "don't ask", "bypass permissions"),
             ),
-            // None ran with a model since this Mac was started.
-            SessionProgram(SessionProgram.CODEX, efforts = efforts, modes = listOf("on-request, read-only", "on-request, workspace-write", "never, read-only", "bypass permissions")),
+            SessionProgram(SessionProgram.CODEX, models("gpt-6.2-sol" to "GPT-6.2-Sol"), efforts = efforts, modes = listOf("on-request, read-only", "on-request, workspace-write", "never, read-only", "bypass permissions")),
         )
     }
 }

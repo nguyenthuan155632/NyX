@@ -93,6 +93,8 @@ data class AgentView(
     val agentsRunning: Int = 0,
     /** Its pane is no longer there. What was said can still be read. */
     val closed: Boolean = false,
+    /** It waits for something that only its terminal shows. */
+    val dialog: Boolean = false,
 )
 
 class AgentActions(
@@ -283,6 +285,10 @@ private fun Chat(
             team = if (count.all > 0) TeamAction(count, live = online) { showsTeam = true } else null,
         )
     }
+    // What is not as usual, under the bar. Where the terminal stands beside, it is in view already.
+    val banner: @Composable () -> Unit = {
+        if (!online) OfflineBanner(actions.retry) else if (view.dialog && !view.closed) DialogBanner(actions.openTerminal.takeIf { switch })
+    }
     val opened = rememberOpened(actions.openSub)
     val toAnswers by rememberUpdatedState { writingTo = null }
     val onQuestion = remember { { toAnswers() } }
@@ -372,7 +378,7 @@ private fun Chat(
         Row(page) {
             Column(Modifier.weight(1f)) {
                 top()
-                if (!online) OfflineBanner(actions.retry)
+                banner()
                 conversation({ bottom }, Modifier.weight(1f))
             }
             Box(Modifier.width(420.dp).fillMaxHeight()) { DockContent(dock, below) }
@@ -385,7 +391,7 @@ private fun Chat(
         }
         Column(page.dropsPictures(dropped.takeIf { attach?.takes == true && online && !view.closed })) {
             top()
-            if (!online) OfflineBanner(actions.retry)
+            banner()
             // The conversation goes on under what floats over its end.
             Box(Modifier.weight(1f)) {
                 var height by remember { mutableIntStateOf(0) }

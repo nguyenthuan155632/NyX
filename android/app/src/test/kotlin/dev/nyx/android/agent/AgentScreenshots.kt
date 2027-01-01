@@ -93,6 +93,9 @@ class AgentScreenshots(private val theme: String) {
     fun asksPermission() = picture("agent-asks-permission") { Page(permission) }
 
     @Test
+    fun aDialogIsOpen() = picture("agent-dialog-open") { Page(view(AgentStatus.Waiting, sample.edits).copy(dialog = true)) }
+
+    @Test
     fun asksToChoose() = picture("agent-asks-you-to-choose") { Page(choice) }
 
     @Test

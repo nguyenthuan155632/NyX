@@ -44,6 +44,10 @@ class WordingTest {
     }
 
     @Test
+    fun `a dialog in the terminal is no question to answer`() =
+        assertEquals("A dialog is open", paneStatus(Pane(1, "x", Kind.Agent, State.Waiting, hasDialog = true), NOW, words))
+
+    @Test
     fun `a row leaves out what is not known`() {
         assertEquals("Working", status(Kind.Agent, State.Working))
         assertEquals("Working", status(Kind.Agent, State.Working, minutes = 0))

@@ -105,7 +105,7 @@ private fun Workspace?.scene(pane: Long): FakeAgentSession.Scene {
     val found = this?.windows.orEmpty().flatMap { it.tabs }.flatMap { it.panes }.find { it.id == pane }
     return when (found?.state) {
         null -> FakeAgentSession.Scene.Unavailable
-        Pane.State.Waiting -> FakeAgentSession.Scene.AsksPermission
+        Pane.State.Waiting -> if (found.hasDialog) FakeAgentSession.Scene.DialogOpen else FakeAgentSession.Scene.AsksPermission
         Pane.State.Working, Pane.State.Running -> FakeAgentSession.Scene.Working
         Pane.State.Finished -> FakeAgentSession.Scene.Finished
         Pane.State.Failed -> FakeAgentSession.Scene.Stopped

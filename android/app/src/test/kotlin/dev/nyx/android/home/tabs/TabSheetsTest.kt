@@ -195,6 +195,9 @@ class TabSheetsTest {
         val names = mutableListOf<String>()
 
         override suspend fun options() = error("not asked for")
+        override suspend fun projects() = error("not asked for")
+        override suspend fun addProjects(path: String) = error("not asked for")
+        override suspend fun removeProjects(id: String) = error("not asked for")
         override suspend fun start(new: TabOrder) = error("not asked for")
         override suspend fun rename(tab: Long, name: String): Result<Unit> {
             names += name

@@ -121,6 +121,16 @@ class NoticeBuilderTest {
     }
 
     @Test
+    fun `a dialog in the terminal is told in plain words, and only leads there`() {
+        val dialog = build(Says.Asks(null, dialog = true))
+        assertEquals("claude needs you", dialog.title)
+        assertEquals("A dialog is open in its terminal on the Mac", dialog.text)
+        assertEquals(listOf("See terminal"), dialog.buttons)
+        assertEquals(OpenRequest.Terminal(1, 2, 11), notice(Says.Asks(null, dialog = true)).target)
+        assertTrue(build(Says.Asks("Which database?", dialog = true)).big!!.endsWith("\nWhich database?"))
+    }
+
+    @Test
     fun `without answers in the shade everything only opens the app`() {
         val open = choices.copy(answerFromNotification = false)
         for (says in listOf(asks(migration), asks(sessions), Says.Asks("Which name?"))) {

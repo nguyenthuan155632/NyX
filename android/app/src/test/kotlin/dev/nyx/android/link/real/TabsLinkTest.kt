@@ -1,5 +1,7 @@
 package dev.nyx.android.link.real
 
+import dev.nyx.android.link.ProjectFolder
+import dev.nyx.android.link.Projects
 import dev.nyx.android.link.SessionFolder
 import dev.nyx.android.link.SessionModel
 import dev.nyx.android.link.SessionOptions
@@ -59,13 +61,45 @@ class TabsLinkTest {
     }
 
     @Test
+    fun `a folder says whether it is open and when it was used, where the Mac does`() = with { tabs ->
+        says("""{"folders":[{"id":"a","label":"~/a","open":true,"used":1800000000},{"id":"b","label":"~/b","colour":1}]}""")
+        assertEquals(listOf(SessionFolder("a", "~/a", open = true, used = 1_800_000_000), SessionFolder("b", "~/b")), take { tabs.options() }.getOrThrow().folders)
+    }
+
+    @Test
+    fun `the folders with projects are read, and what is wrong with one is a sentence`() = with { tabs ->
+        says("""{"parents":[{"id":"5d","label":"~/workspaces","from":"config","folders":31},
+            {"id":"08","label":"/Volumes/Work","from":"phone","error":"there is no such folder on the Mac"},
+            {"id":"09","label":"~/big","from":"someone new","folders":500,"error":"there are more"}]}""")
+        val (ours, gone, big) = take { tabs.projects() }.getOrThrow().folders
+        assertEquals("""{"t":"workspaces"}""", CoreJson.write(mac.requests.last()))
+        assertEquals(ProjectFolder("5d", "~/workspaces", "config", 31), ours)
+        assertEquals(listOf(false, true, false), listOf(ours, gone, big).map { it.canRemove })
+        assertEquals(null to "There is no such folder on the Mac.", gone.count to gone.error)
+        assertEquals(500 to "There are more.", big.count to big.error)
+        says("""{"parents":[]}""")
+        assertEquals(Projects(), take { tabs.projects() }.getOrThrow())
+    }
+
+    @Test
+    fun `a folder with projects is added and taken out, and a refusal is told`() = with { tabs ->
+        says("""{"parents":[{"id":"5d","label":"~/w","from":"phone","folders":1}]}""")
+        assertEquals("5d", take { tabs.addProjects("~/w") }.getOrThrow().folders.single().id)
+        assertEquals("""{"t":"workspace_add","path":"~/w"}""", CoreJson.write(mac.requests.last()))
+        take { tabs.removeProjects("5d") }.getOrThrow()
+        assertEquals("""{"t":"workspace_remove","workspace":"5d"}""", CoreJson.write(mac.requests.last()))
+        refuses("this is not a folder")
+        assertEquals("Couldn’t add the folder: this is not a folder.", take { tabs.addProjects("~/w") }.exceptionOrNull()?.message)
+    }
+
+    @Test
     fun `a new session is asked for with what was chosen, and its refusal is told`() = with { tabs ->
         says("""{"pane":52}""")
         val order = TabOrder(1, "ab", "claude", effort = "high", prompt = "Fix it")
         assertEquals(52L, take { tabs.start(order) }.getOrThrow())
         assertEquals(Request.NewSession(1, "ab", "claude", effort = "high", prompt = "Fix it"), mac.requests.last())
-        refuses("this folder is not open on the Mac any more")
-        assertEquals("Couldn’t start a new session: this folder is not open on the Mac any more.", take { tabs.start(order) }.exceptionOrNull()?.message)
+        refuses("this folder is not offered any more: choose another one")
+        assertEquals("Couldn’t start a new session: this folder is not offered any more: choose another one.", take { tabs.start(order) }.exceptionOrNull()?.message)
     }
 
     @Test

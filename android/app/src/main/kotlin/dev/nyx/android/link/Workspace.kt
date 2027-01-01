@@ -66,6 +66,8 @@ data class Pane(
     val ask: AgentAsk? = null,
     /** Of an agent, the model and how full its context is. */
     val info: AgentInfo? = null,
+    /** It waits for something that only its terminal can take. The link finds that out, see [withDialogs]. */
+    @Transient val hasDialog: Boolean = false,
 ) {
     @Serializable
     enum class Kind { Shell, Command, Agent, Web, Editor }

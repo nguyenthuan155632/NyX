@@ -58,6 +58,7 @@ import dev.nyx.android.link.LookTarget
 import dev.nyx.android.link.MacInfo
 import dev.nyx.android.link.PhoneNote
 import dev.nyx.android.link.PictureRef
+import dev.nyx.android.link.Projects
 import dev.nyx.android.link.Repo
 import dev.nyx.android.link.Review
 import dev.nyx.android.link.SubAgent
@@ -80,6 +81,10 @@ import dev.nyx.android.main.Destination
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.pair.CodeEntry
 import dev.nyx.android.pair.EnterCodeScreen
+import dev.nyx.android.projects.ProjectsMac
+import dev.nyx.android.projects.ProjectsModel
+import dev.nyx.android.projects.ProjectsScreen
+import dev.nyx.android.projects.SOME_PROJECTS
 import dev.nyx.android.settings.Key
 import dev.nyx.android.settings.KeyRow
 import dev.nyx.android.settings.KeyRowScreen
@@ -353,7 +358,13 @@ class ReadAloudTest {
     private val studio = MacStatus.Connected("Studio", MacInfo.Route.Tailscale)
 
     @Test
-    fun `the settings`() = settings { SettingsScreen(studio, Settings(), VoiceStatus("en-US", "English (US)"), true, SINCE, it, SettingsActions()) }
+    fun `the settings`() = settings { SettingsScreen(studio, Settings(), VoiceStatus("en-US", "English (US)"), true, SINCE, it, SettingsActions(projects = {})) }
+
+    @Test
+    fun `the folders with projects`() {
+        val model = ProjectsModel({ ProjectsMac(Projects(SOME_PROJECTS)) }, phoneWords())
+        settings { ProjectsScreen(model, online = true, it) {} }
+    }
 
     @Test
     fun `the settings, with all that can be wrong`() {

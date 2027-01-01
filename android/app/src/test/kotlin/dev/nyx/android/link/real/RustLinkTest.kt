@@ -11,6 +11,9 @@ import dev.nyx.android.link.Run
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Window
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.fake.SampleWorkspace
+import dev.nyx.android.link.fake.changePane
+import dev.nyx.android.link.pane
 import dev.nyx.android.link.real.ScriptedMac.Companion.LAN_LINK
 import dev.nyx.android.link.real.ScriptedMac.Companion.LINK
 import dev.nyx.android.link.real.ScriptedMac.Companion.NAME
@@ -462,6 +465,15 @@ class RustLinkTest {
         connected()
         assertEquals(listOf(NAME, TAILSCALE), mac.connects)
         assertEquals(listOf(TAILSCALE, NAME), store.lastAddresses())
+    }
+
+    @Test
+    fun `an agent that waits without an ask has a dialog open, unless the Mac says only words`() = runTest {
+        paired()
+        mac.workspace = SampleWorkspace.waiting(NOW).changePane(11) { it.copy(question = "dialog open") }
+        assertTrue(checkNotNull(connected().workspace.value.pane(11)).hasDialog)
+        mac.features -= "agent"
+        assertFalse(checkNotNull(connected().workspace.value.pane(11)).hasDialog)
     }
 
     private fun workspace(vararg since: Long?) = Workspace(

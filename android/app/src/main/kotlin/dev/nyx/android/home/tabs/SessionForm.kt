@@ -25,12 +25,12 @@ data class SessionForm(val options: SessionOptions, val folder: SessionFolder?, 
             Pick.Mode.takeIf { program?.modes.orEmpty().isNotEmpty() },
         )
 
-    /** What a [pick] can be: what is sent, and what is shown. */
-    fun offers(pick: Pick): List<Pair<String, String>> = when (pick) {
-        Pick.Folder -> options.folders.map { it.id to it.label }
-        Pick.Model -> program?.models.orEmpty().map { it.id to it.name }
-        Pick.Effort -> program?.efforts.orEmpty().map { it to it }
-        Pick.Mode -> program?.modes.orEmpty().map { it to it }
+    /** What a [pick] can be. */
+    fun offers(pick: Pick): List<Offer> = when (pick) {
+        Pick.Folder -> foldersInOrder(options.folders).map { it.offer() }
+        Pick.Model -> program?.models.orEmpty().map { it.offer() }
+        Pick.Effort -> program?.efforts.orEmpty().map { Offer(it, it) }
+        Pick.Mode -> program?.modes.orEmpty().map { Offer(it, it) }
     }
 
     /** What is chosen, as it is sent. Null leaves it to the program. */
@@ -41,10 +41,11 @@ data class SessionForm(val options: SessionOptions, val folder: SessionFolder?, 
         Pick.Mode -> picks.mode
     }
 
-    /** The same as it is shown. */
-    fun shown(pick: Pick, words: Words): String =
-        chosen(pick)?.let { id -> offers(pick).find { it.first == id }?.second }
-            ?: words.text(if (pick == Pick.Folder) R.string.session_choose_folder else R.string.session_unset)
+    /** The same as it is shown, a folder with all of its path. */
+    fun shown(pick: Pick, words: Words): String = when (pick) {
+        Pick.Folder -> folder?.label ?: words.text(R.string.session_choose_folder)
+        else -> offers(pick).find { it.id == chosen(pick) }?.name ?: words.text(R.string.session_unset)
+    }
 
     /** A shell gets no prompt. */
     fun order(window: Long, prompt: String): TabOrder? {

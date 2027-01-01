@@ -14,10 +14,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.nyx.android.agent.NewSessions
+import dev.nyx.android.design.Nyx
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.SessionOptions
 import dev.nyx.android.link.TabsLink
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.projects.ProjectsContent
+import dev.nyx.android.projects.ProjectsModel
 import dev.nyx.android.settings.SettingsStore
 import dev.nyx.android.words.notDone
 import dev.nyx.android.words.rememberWords
@@ -38,6 +41,8 @@ fun tabsHost(
     startsSessions: Boolean,
     hasMenu: Boolean,
     newTab: (window: Long) -> Unit,
+    /** Null while the Mac has no folders with projects. */
+    projects: ProjectsModel? = null,
 ): TabsActions {
     var place by rememberSaveable(stateSaver = PlaceSaver) { mutableStateOf(null) }
     var opened by rememberSaveable { mutableIntStateOf(0) }
@@ -48,13 +53,14 @@ fun tabsHost(
             SideEffect { sessions.showsSheet(opened) }
             // Also when all of the page goes, as for another pairing: what the Mac says then has no sheet.
             DisposableEffect(Unit) { onDispose { sessions.showsSheet(null) } }
-            SessionHost(at, tabs, sessions, store, online, newTab) { place = null }
+            SessionHost(at, tabs, sessions, store, online, newTab, projects) { place = null }
         }
     }
     TabSheets(asked, workspace, run, online)
 
     val begin = { at: SessionPlace ->
         sessions.forgetRefusal()
+        projects?.begin()
         opened++
         place = at
     }
@@ -99,6 +105,7 @@ private fun SessionHost(
     store: SettingsStore,
     online: Boolean,
     newTab: (window: Long) -> Unit,
+    projects: ProjectsModel?,
     onDismiss: () -> Unit,
 ) {
     // What is collected can be a moment behind: read as it is now, or a start would look like one that is over.
@@ -117,8 +124,8 @@ private fun SessionHost(
 
     var options by remember { mutableStateOf<Loaded<SessionOptions>>(Loaded.Loading) }
     var tries by remember { mutableIntStateOf(0) }
-    // After a refusal something that was offered may be gone.
-    LaunchedEffect(tries, refused, online) {
+    // After a refusal something that was offered may be gone, and with other folders with projects there are others to choose.
+    LaunchedEffect(tries, refused, online, projects?.changes) {
         if (!online) return@LaunchedEffect
         val read = tabs.options()
         options = read.fold({ Loaded.Ready(it) }, { if (options is Loaded.Ready) options else Loaded.Failed(notDone(it).text(words)) })
@@ -140,5 +147,6 @@ private fun SessionHost(
             dismiss = onDismiss,
             takeUnsent = sessions::takeUnsent,
         ),
+        projects?.let { { ProjectsContent(it, online, fill = Nyx.colors.background) } },
     )
 }

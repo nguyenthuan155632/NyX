@@ -46,6 +46,8 @@ class SettingsActions(
     val lookRefresh: () -> Unit = {},
     /** Null while the Mac takes no pictures. */
     val pictureSize: (() -> Unit)? = null,
+    /** To the folders with projects. Null while the Mac has none. */
+    val projects: (() -> Unit)? = null,
 )
 
 @Composable
@@ -105,6 +107,10 @@ fun SettingsScreen(
                     glyph = Glyphs.Picture,
                     onClick = actions.pictureSize,
                 )
+            }
+            if (actions.projects != null) {
+                RowDivider(afterGlyph = true)
+                ListRow(stringResource(R.string.projects_title), note = stringResource(R.string.projects_note), glyph = Glyphs.Folder, onClick = actions.projects)
             }
         }
         SettingsGroup(stringResource(R.string.settings_looking)) {

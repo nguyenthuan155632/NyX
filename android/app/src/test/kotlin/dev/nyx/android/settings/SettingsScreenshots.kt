@@ -50,7 +50,7 @@ class SettingsScreenshots(private val theme: String) {
 
     private fun home(name: String, mac: MacStatus, voice: VoiceStatus = english, waiting: Int = 0, fontScale: Float = 1f) =
         page(name, Destination.Settings, waiting, fontScale) {
-            SettingsScreen(mac, Settings(), voice, true, Now, it, SettingsActions())
+            SettingsScreen(mac, Settings(), voice, true, Now, it, SettingsActions(projects = {}))
         }
 
     @Test

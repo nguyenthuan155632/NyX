@@ -50,12 +50,14 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | State | `StatusIcon`, `StatusChip` with a `Status` | one colour per `Status` | What a pane does. The chip has words too. |
 | Tag | `Tag` with a `Tone` | soft colours, `TagShape` | A short fact, such as a severity. `Tone.Grave` has the full colour. |
 | Badge | `CountBadge` | `accent` | A number on an icon. |
-| Question card | `QuestionCard` | `accent`, `QuestionShape` | An agent waits. Nothing else fills a card with the accent. |
+| Question card | `QuestionCard` | `accent`, `QuestionShape` | An agent waits. Nothing else fills a card with the accent. When only its terminal can take the answer, **See terminal** is the main button, **Open conversation** the outlined one, and there is nothing to approve. |
 | Folded steps | `StepGroup` (package `agent.steps`), `ChangeCount` | `muted` | What an agent did between two messages, on one quiet line. Unfolded, each step has a line that opens its sheet, and each thought one that opens what was thought, if that is known. |
 | Notice | `NoticeLine` (package `agent`) | `muted`, `bad` for an error | What the terminal of an agent says beside the conversation. One line with an icon for what it is about. |
 | Tab card | `NyxCard`, `Divider` | `card`, `CardShape` | Any other card. |
 | Tab menu | `TabMenu` (package `home.tabs`), with `Menu` | `muted`, `card`, `line` | The three dots at the end of a tab card: a new session in its folder, its name, closing it. |
 | New session | `NewSessionSheet` (package `home.tabs`) | `card`, `sunken` | Where, what and with which first prompt. A choice from a list takes the place of the sheet's content and leads back to it. |
+| List to choose from | `PickList` under a `SheetStep` (package `home.tabs`) | `card`, `line`, `muted` | One of few or of hundreds. The last part of a path or the name of a model is the row, the rest is its note. From 8 on there is a field above it, and the sheet keeps its height while the list gets shorter. What adds to the list stays below it, and gives its room away while a search finds something. |
+| Workspaces | `ProjectsContent` (package `projects`) | `card`, `bad` | The same on its page and in the sheet: the field, what the Mac says against it, and the folders. What is wrong with one is in its row. A cross only where the phone may take it out. |
 | Split picture | `SplitPicture` with a `SplitSize`, `LayoutMiniature` for the panes of a tab | `sunken`, `accent` | How a tab is split, in small. |
 | Split | `SplitPanes` | | Real content in the places of a `Layout`. |
 | Pane strip | `PaneStrip` (package `terminal`) | `tint` | Switches between the panes of a tab. It scrolls when the names do not fit. |
@@ -67,7 +69,7 @@ Colour is never the only sign: a state has an icon or a word beside its colour.
 | Switch, segments | `NyxSwitch`, `SegmentedControl`, `Segments` with `Segment` for icons | `accent`, `sunken` | On or off; one of two to four. |
 | List | `SectionTitle`, `ListCard`, `ListRow`, `RowDivider` | `card`, `line` | Settings and files. |
 | Diff | `DiffView`, or `DiffLines` inside something that scrolls (package `diff`) | `addedLine`, `removedLine` | Changed code. It is the only one: the Git panel, the findings and the steps of an agent all use it. |
-| Banner | `Banner` with a `Tone`, at `UnderBar` | soft colours | Something about the whole screen, with at most one action. |
+| Banner | `Banner` with a `Tone`, at `UnderBar` | soft colours | Something about the whole screen, with at most one action. `DialogBanner` (package `agent`) is the one for a dialog in the terminal of an agent. |
 | Sheet | `NyxSheet`, `SheetBody` | `card`, `scrim`, `SheetShape` | A question or a short task over the screen. Pass its `title`; `dims = false` keeps what is behind readable. |
 | Empty, error | `EmptyState` | `Tone` for the ground of the icon | A whole screen without content: say what is so, and what to do. |
 | Loading | `SkeletonBar` | `sunken` | In the shape of what is about to come. |
@@ -136,6 +138,8 @@ switch to the terminal are theirs. The rest reads as a chat:
 - The reply field floats over the end of the conversation, which fades out below it. From the field down to the keyboard
   there is only the ground. Under the bar at the top the text fades out too. When the agent asks, the sheet with the
   answers takes the place of the field, and its last row leads to the field.
+- When the agent waits for something that only its terminal can take, a strip under the bar says so and leads there. Beside its
+  terminal, on a wide screen, it has no button.
 - The **+** before the text opens the sheet with what can be added: the ways to a picture or a file, and in a card of its
   own below them **New session**, whose note says what it has of this one. While that starts a note over the field says so.
 - The keyboard comes up only with a tap in a field, or on the row that leads to it from the answers. It goes when

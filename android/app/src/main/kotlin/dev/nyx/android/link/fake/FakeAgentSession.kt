@@ -70,6 +70,7 @@ class FakeAgentSession(
         AsksPermission("Asks permission"),
         AsksRisky("Asks for something risky"),
         AsksToChoose("Asks to choose"),
+        DialogOpen("A dialog is open in the terminal"),
         Finished("Finished"),
         LongAnswer("A long answer"),
         Pictures("Pictures"),
@@ -98,6 +99,7 @@ class FakeAgentSession(
             Scene.Working -> set(AgentStatus.Working("Editing timeout.test.ts"), sample.working)
             Scene.AsksPermission -> set(AgentStatus.Waiting, sample.tested, sample.permission(now()))
             Scene.AsksRisky -> set(AgentStatus.Waiting, sample.tested, sample.risky(now()))
+            Scene.DialogOpen -> set(AgentStatus.Waiting, sample.edits)
             Scene.AsksToChoose -> set(AgentStatus.Waiting, sample.edits, sample.choice(now()))
             Scene.Finished -> set(AgentStatus.Finished, sample.finished)
             Scene.LongAnswer -> set(AgentStatus.Finished, SampleAnswers.long())

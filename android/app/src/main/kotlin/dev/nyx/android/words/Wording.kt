@@ -18,8 +18,11 @@ data class Headline(val title: String, val note: String? = null)
 data class WaitingPane(val window: Long, val tab: Tab, val pane: Pane) {
     fun title(words: Words): String = words.text(R.string.home_pane_in_tab, pane.name, tab.title)
 
-    fun question(words: Words): String = if (pane.isKept) words.text(R.string.kept_question) else
-        pane.ask.saying(pane.question?.takeIf { it.isNotBlank() } ?: words.text(R.string.home_question_unknown), words)
+    fun question(words: Words): String = when {
+        pane.isKept -> words.text(R.string.kept_question)
+        pane.hasDialog -> words.text(R.string.dialog_open)
+        else -> pane.ask.saying(pane.question?.takeIf { it.isNotBlank() } ?: words.text(R.string.home_question_unknown), words)
+    }
 }
 
 /** The one that has waited longest comes first. */
@@ -63,7 +66,7 @@ fun paneStatus(pane: Pane, now: Long, words: Words): String {
     fun with(first: String, second: String?) =
         if (second == null) first else words.text(R.string.pane_status_with, first, second)
     return when (pane.state) {
-        State.Waiting -> words.text(R.string.pane_waiting)
+        State.Waiting -> words.text(if (pane.hasDialog) R.string.pane_dialog else R.string.pane_waiting)
         State.Working -> with(words.text(R.string.pane_working), time)
         State.Running -> with(
             detail ?: words.text(if (pane.kind == Kind.Agent) R.string.pane_working else R.string.pane_running),

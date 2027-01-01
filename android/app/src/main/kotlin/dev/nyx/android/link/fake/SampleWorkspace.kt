@@ -8,6 +8,7 @@ import dev.nyx.android.link.Pane.State
 import dev.nyx.android.link.Tab
 import dev.nyx.android.link.Window
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.withDialogs
 
 /** The content of the two home designs. [now] is in Unix seconds. */
 object SampleWorkspace {
@@ -37,6 +38,12 @@ object SampleWorkspace {
         now,
         Pane(CLAUDE, "claude", Kind.Agent, State.Waiting, Pane.KEPT, now - 2 * MINUTE),
     )
+
+    /** The agent waits in its terminal, and nothing of that can be answered from the phone. */
+    fun dialog(now: Long): Workspace = workspace(
+        now,
+        Pane(CLAUDE, "claude", Kind.Agent, State.Waiting, since = now - 2 * MINUTE, question = "dialog open", info = AgentInfo("Opus 5.6", contextPct = 14)),
+    ).withDialogs()
 
     fun quiet(now: Long): Workspace = workspace(
         now,

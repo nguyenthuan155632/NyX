@@ -17,15 +17,31 @@ interface TabsLink {
 
     /** Without [force], not when something runs in it. With [listed], only as long as that is what the person was told of. */
     suspend fun close(tab: Long, force: Boolean, listed: String? = null): Result<TabClosing>
+
+    /** The folders whose projects are among the [options], with [Feature.Workspaces], as are the next two. Each gives all there are then. */
+    suspend fun projects(): Result<Projects>
+
+    /** Adds the one at this [path], as the person typed it. */
+    suspend fun addProjects(path: String): Result<Projects>
+
+    /** Takes one out that a phone added. */
+    suspend fun removeProjects(id: String): Result<Projects>
 }
 
 /** Everything that a new session can be asked for. */
 @Serializable
 data class SessionOptions(val folders: List<SessionFolder> = emptyList(), val programs: List<SessionProgram> = emptyList())
 
-/** A folder that is open on the Mac. The [id] is no path, and [label] is only to be shown. */
+/** A folder that a session can begin in. The [id] is no path, and [label] is only to be shown. */
 @Serializable
-data class SessionFolder(val id: String, val label: ShownText)
+data class SessionFolder(
+    val id: String,
+    val label: ShownText,
+    /** A pane is open there. A Mac from before there were [Projects] does not say it: there all of them are. */
+    val open: Boolean = false,
+    /** Unix seconds when a phone began a session there last. */
+    val used: Long? = null,
+)
 
 /** A program and what it can be started with. Where a list is empty the Mac offers nothing. */
 @Serializable

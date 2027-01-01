@@ -30,7 +30,7 @@ internal class ScriptedMac : Core {
 
     /** What it calls its run. */
     var run: String? = null
-    var features = listOf("term", "term_pictures", "agent", "git", "findings", "look", "upload", "upload_files", "git_discard", "agent_like", "new_session", "tab_menu")
+    var features = listOf("term", "term_pictures", "agent", "git", "findings", "look", "upload", "upload_files", "git_discard", "agent_like", "new_session", "workspaces", "tab_menu")
 
     /** What it says to a request. */
     var replies: (Request) -> Answer<JsonElement> = { Answer.Ok(JsonNull) }

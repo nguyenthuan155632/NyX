@@ -75,6 +75,9 @@ class HomeScreenshots(private val theme: String) {
     fun anAgentIsKeptOnTheMac() = home("home-an-agent-is-kept", SampleWorkspace.kept(NOW))
 
     @Test
+    fun aDialogIsOpen() = home("home-a-dialog-is-open", SampleWorkspace.dialog(NOW))
+
+    @Test
     fun aPaneIsKeptOnTheMac() = page("pane-kept", null) { bottom ->
         KeptPane(SampleWorkspace.kept(NOW).waitingPanes().first().pane, bottom) {}
     }

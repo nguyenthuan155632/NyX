@@ -43,6 +43,11 @@ import dev.nyx.android.words.rememberWords
 fun OfflineBanner(onRetry: () -> Unit) =
     Banner(stringResource(R.string.agent_offline), Glyphs.Offline, Tone.Problem, UnderBar, stringResource(R.string.retry), onRetry)
 
+/** The agent waits, and there is nothing to answer here. */
+@Composable
+internal fun DialogBanner(onTerminal: (() -> Unit)?) =
+    Banner(stringResource(R.string.dialog_open), Glyphs.Prompt, Tone.Accent, UnderBar, onTerminal?.let { stringResource(R.string.home_see_terminal) }, onTerminal ?: {})
+
 /** The shape of a conversation while it is being read. */
 @Composable
 fun ReadingSkeleton(modifier: Modifier = Modifier) = Column(

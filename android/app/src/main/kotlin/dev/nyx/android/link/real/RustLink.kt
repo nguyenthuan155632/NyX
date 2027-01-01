@@ -13,6 +13,7 @@ import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.Once
 import dev.nyx.android.link.Run
 import dev.nyx.android.link.Workspace
+import dev.nyx.android.link.withDialogs
 import dev.nyx.android.link.sameRun
 import dev.nyx.android.words.Words
 import java.security.GeneralSecurityException
@@ -355,9 +356,12 @@ internal class RustLink(
         override fun event(event: Event) {
             seen()
             move(Move.Answers)
-            if (event is Event.Changed) changed(event.workspace.withPlainNames())
+            if (event is Event.Changed) changed(told(event.workspace))
             wire.take(event)
         }
+
+        private fun told(workspace: Workspace): Workspace =
+            workspace.withPlainNames().let { if (Feature.Agents in _features.value.orEmpty()) it.withDialogs() else it }
 
         private fun changed(now: Workspace) {
             val before = _workspace.value

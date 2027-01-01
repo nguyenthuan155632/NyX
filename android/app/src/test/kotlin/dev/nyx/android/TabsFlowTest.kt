@@ -71,6 +71,12 @@ class TabsFlowTest {
 
     private fun gone(text: String) = compose.onNodeWithText(text).assertDoesNotExist()
 
+    /** Only the folders of open tabs can be chosen then. */
+    private fun withoutProjects() {
+        container.sampleLink().features.value = Feature.entries.toSet() - Feature.Workspaces
+        settle()
+    }
+
     private fun openSheet() {
         compose.onAllNodesWithText("New session").onFirst().performScrollTo().performClick()
         settle(FakeLink.CHANGE_MS + 500)
@@ -303,6 +309,7 @@ class TabsFlowTest {
 
     @Test
     fun `a folder that is gone is not replaced by another`() {
+        withoutProjects()
         openSheet()
         change { it.changeTab(1) { null } }
         tap("Start session")
@@ -311,7 +318,7 @@ class TabsFlowTest {
         sees("Choose a folder")
         compose.onNodeWithText("Start session").assertIsNotEnabled()
         tap("Folder")
-        compose.onAllNodesWithText("~/code/infra").onLast().performClick()
+        compose.onAllNodesWithText("infra").onLast().performClick()
         settle()
         tap("Start session")
         settle(FakeAgentLink.START_MS + 500)
@@ -376,6 +383,7 @@ class TabsFlowTest {
 
     @Test
     fun `with only editors open a session can be started in their window`() {
+        withoutProjects()
         change { now ->
             val first = now.windows.first()
             val editor = first.tabs.first().let { it.copy(layout = Layout.Leaf(12), panes = listOf(Pane(12, "a.rs", Pane.Kind.Editor, Pane.State.Idle))) }

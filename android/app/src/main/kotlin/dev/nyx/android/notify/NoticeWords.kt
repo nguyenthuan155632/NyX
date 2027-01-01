@@ -95,6 +95,10 @@ fun Notice.words(choices: NotificationChoices, words: Words): NoticeText = when 
 
 private fun asking(name: String, says: Says.Asks, answers: Boolean, words: Words): NoticeText {
     val open = NoticeAction.Open()
+    if (says.dialog) {
+        val look = NoticeAction.Open(R.string.home_see_terminal)
+        return NoticeText(words.text(R.string.notice_needs_you, name), words.text(R.string.dialog_open), listOf(look), remark = says.question)
+    }
     val question = says.question ?: words.text(if (says.kept) R.string.kept_question else R.string.home_question_unknown)
     return when (val ask = says.ask) {
         is AgentAsk.Permission -> {

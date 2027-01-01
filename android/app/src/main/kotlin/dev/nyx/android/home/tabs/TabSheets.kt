@@ -108,6 +108,6 @@ internal fun runningLines(running: TabClosing.Running, words: Words): List<Strin
 private const val MOST_LINES = 6
 
 @Composable
-private fun Refusal(why: String?) {
+internal fun Refusal(why: String?) {
     if (why != null) Text(why, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = NyxType.small, color = Nyx.colors.bad)
 }

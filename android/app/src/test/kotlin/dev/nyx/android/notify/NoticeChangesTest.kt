@@ -104,6 +104,20 @@ class NoticeChangesTest {
         assertEquals(Says.Asks("Delete it?", null), (changes(working, stale).single() as Raise).notice.says)
     }
 
+    private fun dialog(question: String) = at(agent(State.Waiting, question).copy(hasDialog = true))
+
+    @Test
+    fun `a dialog in the terminal is told once, and nothing is typed into it`() {
+        val open = dialog("dialog open")
+        val change = changes(working, open).single() as Raise
+        assertEquals(true to Says.Asks(null, dialog = true), change.alert to change.notice.says)
+        assertEquals("the same in other words", emptyList<NoticeChange>(), changes(open, dialog("permission prompt")))
+        assertEquals(false, (changes(open, dialog("Claude needs your permission")).single() as Raise).alert)
+        assertEquals("what it asks is known now", false, (changes(open, asking(migration)).single() as Raise).alert)
+        assertEquals("another question", true, (changes(asking(migration), open).single() as Raise).alert)
+        assertNull(open.answerable(11, change.notice.questionKey))
+    }
+
     @Test
     fun `the notice goes when the agent stops waiting`() {
         assertEquals(listOf(Clear(11)), changes(waiting, working))

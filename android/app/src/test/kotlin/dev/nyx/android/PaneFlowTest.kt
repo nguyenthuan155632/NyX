@@ -101,6 +101,21 @@ class PaneFlowTest {
     }
 
     @Test
+    fun `the conversation of an agent with a dialog open says so, and leads to its terminal`() {
+        show(Scene.DialogOpen)
+        tap("Open conversation")
+        settle()
+        sees("A dialog is open in its terminal on the Mac")
+        seesNo("Approve once")
+        tap("See terminal")
+        seesNo("A dialog is open in its terminal on the Mac")
+        compose.onNodeWithContentDescription("Chat").performClick()
+        settle()
+        show(Scene.NothingWaiting)
+        seesNo("A dialog is open in its terminal on the Mac")
+    }
+
+    @Test
     fun `a conversation whose pane is closed stays to be read, under its name`() {
         open(OpenRequest.Agent(1, 1, 11))
         seesNo("Closed")

@@ -98,8 +98,11 @@ enum class Feature(val id: String) {
     /** Another agent like one that is there, in a tab of its own. */
     NewSessions("agent_like"),
 
-    /** A tab with a program of choice in a folder that is open. */
+    /** A tab with a program of choice in a folder that the Mac offers. */
     NewTabs("new_session"),
+
+    /** Folders whose projects are offered there without being open. */
+    Workspaces("workspaces"),
 
     /** The name of a tab, and its end. */
     TabMenu("tab_menu"),
