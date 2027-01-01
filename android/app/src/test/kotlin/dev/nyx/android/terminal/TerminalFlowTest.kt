@@ -44,6 +44,7 @@ import dev.nyx.android.MainActivity
 import dev.nyx.android.NyxApplication
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeLink.Scene
+import dev.nyx.android.link.fake.changePane
 import dev.nyx.android.sampleLink
 import dev.nyx.android.screens.capture
 import dev.nyx.android.settings.Key
@@ -471,6 +472,22 @@ class TerminalFlowTest {
         settle(2_000)
         compose.onNodeWithText("dev server").assertDoesNotExist()
         compose.onNodeWithText("shell").assertIsSelected()
+    }
+
+    @Test
+    fun `when something else runs after the yes the pane stays, and it is asked again`() {
+        open("dev server")
+        key("More")
+        tap("Close")
+        settle(1_000)
+        compose.runOnUiThread { link.change { all -> all.changePane(12) { it.copy(detail = "vim") } } }
+        tap("Close pane")
+        settle(2_000)
+        compose.onNodeWithText("What runs in the pane has changed, so it was not closed.").assertExists()
+        compose.onNodeWithText("vim is still running. Closing the pane stops it.").assertExists()
+        tap("Close pane")
+        settle(2_000)
+        compose.onNodeWithText("dev server").assertDoesNotExist()
     }
 
     @Test

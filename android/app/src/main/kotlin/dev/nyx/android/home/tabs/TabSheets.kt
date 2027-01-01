@@ -33,16 +33,27 @@ import dev.nyx.android.link.TabClosing
 import dev.nyx.android.words.Words
 import dev.nyx.android.words.rememberWords
 
-/** The name of a tab, [title] when this was opened. An empty one gives back the one that the tab makes itself. [refused] is what the Mac says. */
+/**
+ * The name of a tab, [title] when this was opened and [given] by a person by now, if it was. An empty one gives back the one that the tab
+ * makes itself. [refused] is what the Mac says.
+ */
 @Composable
-fun RenameSheet(title: String, online: Boolean, busy: Boolean, refused: String?, onRename: (String) -> Unit, onDismiss: () -> Unit) {
+fun RenameSheet(title: String, given: String?, online: Boolean, busy: Boolean, refused: String?, onRename: (String) -> Unit, onDismiss: () -> Unit) {
     var name by rememberSaveable { mutableStateOf(title) }
+    var tried by rememberSaveable { mutableStateOf(false) }
     NyxSheet(onDismiss, stringResource(R.string.tab_rename_title)) { close ->
         val free = online && !busy
 
-        /** The same name would hold on to one that the tab made itself. */
+        /**
+         * The same name would hold on to one that the tab made itself. But a try can have been done although no answer came: then it is
+         * the way back.
+         */
         fun save() {
-            if (name.trim() == title) close {} else if (free) onRename(name.trim())
+            val isBack = tried && given != null && given != title
+            if (name.trim() == title.trim() && !isBack) return close {}
+            if (!free) return
+            tried = true
+            onRename(name.trim())
         }
         NyxField(
             name,
@@ -59,11 +70,12 @@ fun RenameSheet(title: String, online: Boolean, busy: Boolean, refused: String?,
     }
 }
 
-/** Asked when something runs in the tab. */
+/** Asked when something runs in the tab, and once more when that has [changed]. */
 @Composable
-fun CloseTabSheet(title: String, running: TabClosing.Running, online: Boolean, busy: Boolean, refused: String?, onClose: () -> Unit, onDismiss: () -> Unit) {
+fun CloseTabSheet(title: String, running: TabClosing.Running, changed: Boolean, online: Boolean, busy: Boolean, refused: String?, onClose: () -> Unit, onDismiss: () -> Unit) {
     val words = rememberWords()
     NyxSheet(onDismiss, stringResource(R.string.terminal_close_ask, title)) { close ->
+        if (changed) Changed(R.string.tab_close_changed)
         Text(stringResource(R.string.tab_close_text), style = NyxType.note, color = Nyx.colors.muted)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (line in runningLines(running, words)) Text(line, style = NyxType.path, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -75,6 +87,11 @@ fun CloseTabSheet(title: String, running: TabClosing.Running, online: Boolean, b
         }
     }
 }
+
+/** Nothing was closed: something else runs there than the person said yes to. */
+@Composable
+internal fun Changed(what: Int) =
+    Text(stringResource(what), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = NyxType.note, color = Nyx.colors.bad)
 
 /** What runs, each on a line, and how many more there are. */
 internal fun runningLines(running: TabClosing.Running, words: Words): List<String> {

@@ -22,8 +22,8 @@ internal class RustTabsLink(private val wire: Wire) : TabsLink {
         said(wire.act(wire.words.text(R.string.do_rename_the_tab), Request.RenameTab(tab, name)))
     }.await()
 
-    override suspend fun close(tab: Long, force: Boolean): Result<TabClosing> = wire.scope.async {
-        said(wire.read<TabClosing>(wire.words.text(R.string.do_close_the_tab), Request.CloseTab(tab, force)))
+    override suspend fun close(tab: Long, force: Boolean, listed: String?): Result<TabClosing> = wire.scope.async {
+        said(wire.read<TabClosing>(wire.words.text(R.string.do_close_the_tab), Request.CloseTab(tab, force, listed)))
     }.await()
 
     /** When no answer came, it says that it may have been done. */

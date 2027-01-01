@@ -34,6 +34,12 @@ class FakeTerminalLink(
 
 internal val LinkState.isUp: Boolean get() = this is LinkState.Connected
 
+/** What stands for all that [runs]. */
+internal fun listedOf(runs: List<String>): String = Integer.toHexString(runs.hashCode())
+
+/** Whether what [runs] may be closed: not when the person was told of something else. */
+internal fun allows(force: Boolean, listed: String?, runs: List<String>): Boolean = force && (listed == null || listed == listedOf(runs))
+
 /** What a pane runs that closing would stop, or null. */
 internal fun Pane.runningCommand(): String? = when (state) {
     Pane.State.Running, Pane.State.Working, Pane.State.Waiting -> detail ?: name

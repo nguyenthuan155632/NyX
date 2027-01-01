@@ -22,9 +22,12 @@ import kotlinx.serialization.json.Json
 @Serializable
 data class Renaming(val number: Int, val tab: Long, val run: String?, val title: String)
 
-/** Something runs in the [tab], and the person is asked whether to close it. The rest is as in [Renaming]. */
+/**
+ * Something runs in the [tab], and the person is asked whether to close it. It [changed] when they said yes to something else. The rest
+ * is as in [Renaming].
+ */
 @Serializable
-data class Closing(val number: Int, val tab: Long, val run: String?, val title: String, val running: TabClosing.Running)
+data class Closing(val number: Int, val tab: Long, val run: String?, val title: String, val running: TabClosing.Running, val changed: Boolean = false)
 
 /** Why the Mac did not do what was asked in the sheet with this [number]. */
 class Refusal(val number: Int, val why: String)
@@ -63,12 +66,19 @@ class TabsModel(
     fun resetName(tab: Tab) = ask(null, { rename(tab.id, "") }) {}
 
     /** Asks the person first when something runs in it. */
-    fun close(tab: Tab) = ask(null, { close(tab.id, force = false) }) {
-        if (it is TabClosing.Running) show(Closing(next(), tab.id, run(), tab.title, it))
+    fun close(tab: Tab) {
+        // In the one that there is by the time of the answer the id may be that of another tab.
+        val asked = run()
+        ask(null, { close(tab.id, force = false) }) {
+            if (it is TabClosing.Running) show(Closing(next(), tab.id, asked, tab.title, it))
+        }
     }
 
-    /** The person was asked. */
-    fun close(at: Closing) = ask(at.number, { close(at.tab, force = true) }) { if (closing?.number == at.number) endClose() }
+    /** The person was asked, and said yes to what was listed. When something else runs by now they are asked again. */
+    fun close(at: Closing) = ask(at.number, { close(at.tab, force = true, at.running.listed) }) {
+        val open = closing?.number == at.number
+        if (it is TabClosing.Running) show(at.copy(number = if (open) at.number else next(), running = it, changed = true)) else if (open) endClose()
+    }
 
     fun endClose() = show(null as Closing?)
 

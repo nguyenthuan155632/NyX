@@ -6,17 +6,19 @@ import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentSession
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.AgentTarget
+import dev.nyx.android.link.ChangedFile
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.Feature
+import dev.nyx.android.link.GitDiscarded
 import dev.nyx.android.link.GitRefused
 import dev.nyx.android.link.GitStatus
-import dev.nyx.android.link.ChangedFile
-import dev.nyx.android.link.GitDiscarded
-import dev.nyx.android.link.Unheard
+import dev.nyx.android.link.Layout
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.Pane
 import dev.nyx.android.link.Repo
 import dev.nyx.android.link.StepDetail
 import dev.nyx.android.link.SubAgent
+import dev.nyx.android.link.Tab
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.link.TermLine
 import dev.nyx.android.link.TermRun
@@ -24,7 +26,10 @@ import dev.nyx.android.link.TermScreen
 import dev.nyx.android.link.TermShot
 import dev.nyx.android.link.TermStatus
 import dev.nyx.android.link.TerminalSession
+import dev.nyx.android.link.Unheard
 import dev.nyx.android.link.Unsent
+import dev.nyx.android.link.Window
+import dev.nyx.android.link.Workspace
 import dev.nyx.android.words.phoneWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -339,10 +344,57 @@ class InsideTest {
         pass()
         assertEquals(CloseAnswer.Running("pnpm dev"), pane.closePane(force = false))
         assertEquals(CloseAnswer.Closed, pane.closePane(force = true))
+        assertEquals(Request.PaneClose(7, true), mac.requests.last())
+        assertFalse("a Mac from before gets what it knows", "listed" in CoreJson.write(mac.requests.last()))
         pane.split(right = true)
         pane.resize(10, 10)
         pass()
         assertEquals(Request.PaneSplit(7, right = true), mac.requests.last())
+    }
+
+    @Test
+    fun `by force only what was listed is closed`() = with { link ->
+        mac.replies = {
+            when {
+                it !is Request.PaneClose -> ok("null")
+                it.listed == "b2" -> ok("""{"type":"closed"}""")
+                else -> ok("""{"type":"running","command":"vim","listed":"${if (it.force) "b2" else "a1"}"}""")
+            }
+        }
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        assertEquals(CloseAnswer.Running("vim", "a1"), pane.closePane(force = false))
+        assertEquals(CloseAnswer.Running("vim", "b2"), pane.closePane(force = true, "a1"))
+        assertEquals("""{"t":"pane_close","pane":7,"force":true,"listed":"a1"}""", CoreJson.write(mac.requests.last()))
+        assertEquals(CloseAnswer.Closed, pane.closePane(force = true, "b2"))
+    }
+
+    @Test
+    fun `a terminal that an editor took the place of is there again when that ends`() = with { link ->
+        terminals()
+        pass()
+        val pane = RustTerminalLink(link.wire).open(7)
+        pass()
+        fun isNow(kind: Pane.Kind) {
+            val shell = Pane(7, "shell", kind, Pane.State.Idle)
+            mac.send(Event.Changed(Workspace(listOf(Window(1, 1, listOf(Tab(2, "web", null, null, Layout.Leaf(7), listOf(shell))))))))
+            pass()
+        }
+        isNow(Pane.Kind.Shell)
+        isNow(Pane.Kind.Editor)
+        mac.send(Event.TermEnded(7, TermStatus.Closed))
+        pass()
+        assertEquals(TermStatus.Closed, pane.status.value)
+        val before = asked<Request.TermOpen>().size
+        isNow(Pane.Kind.Editor)
+        assertEquals(before, asked<Request.TermOpen>().size)
+        isNow(Pane.Kind.Shell)
+        assertEquals(TermStatus.Live, pane.status.value)
+        // One that ended by itself stays as it is.
+        mac.send(Event.TermEnded(7, TermStatus.Closed))
+        pass()
+        isNow(Pane.Kind.Shell)
+        assertEquals(TermStatus.Closed, pane.status.value)
     }
 
     private val ask = AgentAsk.Permission("ask 1", "Run it?", "Bash", "pnpm test")

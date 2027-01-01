@@ -384,7 +384,7 @@ class ReadAloudTest {
         { PictureSizeSheet(PictureSize.entries.first(), {}, {}) },
         { OneMacSheet("Studio", {}, {}) },
         { NyxSheet({}) { MicrophoneDenied({}, {}) } },
-        { ClosePaneSheet("dev server", "pnpm dev", {}, {}) },
+        { ClosePaneSheet("dev server", "pnpm dev", changed = true, {}, {}) },
     )
 
     @Test

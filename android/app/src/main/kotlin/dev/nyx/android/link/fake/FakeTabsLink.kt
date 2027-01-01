@@ -30,6 +30,9 @@ class FakeTabsLink(
     /** Why the next thing is not done. */
     var refusal: String? = null
 
+    /** Whether it says what it listed. A Mac from before that does not, and closes by force whatever runs. */
+    var saysListed = true
+
     /** What was started, the last one at the end. */
     val started = mutableListOf<TabOrder>()
 
@@ -43,6 +46,7 @@ class FakeTabsLink(
     /** The tab is there at once, and an agent in it after [FakeAgentLink.START_MS]. */
     override suspend fun start(new: TabOrder): Result<Long> = answer("start a new session") {
         val folder = tabs.mapNotNull { it.folder }.find { idOf(it) == new.folder } ?: error("this folder is not open on the Mac any more: choose another one")
+        if (new.prompt.orEmpty().startsWith("!")) error("the agent would run what begins with ! in a shell: say it in words, or type it in the conversation")
         val pane = nextId++
         val tab = Tab(nextId++, new.program, folder, null, Layout.Leaf(pane), listOf(Pane(pane, "shell", Pane.Kind.Shell, Pane.State.Idle)))
         edit { now -> now.copy(windows = now.windows.map { if (it.id == new.window) it.copy(tabs = it.tabs + tab) else it }) }
@@ -63,11 +67,12 @@ class FakeTabsLink(
         edit { now -> now.changeTab(tab) { it.copy(title = name.trim().ifEmpty { it.folder?.substringAfterLast('/') ?: "shell" }, named = name.isNotBlank()) } }
     }
 
-    override suspend fun close(tab: Long, force: Boolean): Result<TabClosing> = answer("close the tab") {
+    override suspend fun close(tab: Long, force: Boolean, listed: String?): Result<TabClosing> = answer("close the tab") {
         val panes = find(tab).panes
         if (tabs.size == 1) error("this is the last tab: closing it would quit NyX on the Mac")
         val busy = panes.filter { it.state == Pane.State.Running || it.state == Pane.State.Working || it.state == Pane.State.Waiting }
-        if (busy.isNotEmpty() && !force) return@answer TabClosing.Running(busy.map { it.detail ?: it.name })
+        val now = busy.map { it.detail ?: it.name }
+        if (now.isNotEmpty() && !allows(force, listed, now)) return@answer TabClosing.Running(now, listed = listedOf(now).takeIf { saysListed })
         edit { now -> now.changeTab(tab) { null } }
         TabClosing.Closed
     }

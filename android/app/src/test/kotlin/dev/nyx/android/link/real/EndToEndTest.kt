@@ -144,7 +144,10 @@ class EndToEndTest {
             shell.split(right = true)
             val added = link.workspace.until { it.panes().size == 6 }.panes().last { it.id > 100 }.id
             assertEquals(CloseAnswer.Closed, terminals.open(added).closePane(force = false))
-            assertEquals(CloseAnswer.Running("pnpm dev"), terminals.open(12).closePane(force = false))
+            val server = terminals.open(12)
+            val asked = server.closePane(force = false) as CloseAnswer.Running
+            assertEquals("pnpm dev", asked.command)
+            assertEquals("it is told again", asked, server.closePane(force = true, "something else"))
 
             // Another agent like one that is there, and none like a shell.
             val like = agents.startLike(11)!!

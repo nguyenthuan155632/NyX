@@ -116,11 +116,11 @@ internal class FakeSession(
         edit { it.split(pane, right, added) }
     }
 
-    override suspend fun closePane(force: Boolean): CloseAnswer {
+    override suspend fun closePane(force: Boolean, listed: String?): CloseAnswer {
         if (!link.state.value.isUp) return CloseAnswer.Unreachable
         delay(ANSWER_MS)
         val running = link.workspace.value?.pane(pane)?.runningCommand()
-        if (running != null && !force) return CloseAnswer.Running(running)
+        if (running != null && !allows(force, listed, listOf(running))) return CloseAnswer.Running(running, listedOf(listOf(running)))
         edit { it.without(pane) }
         return CloseAnswer.Closed
     }

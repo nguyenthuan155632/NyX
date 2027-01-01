@@ -238,12 +238,13 @@ private fun PaneTerminal(
     if (!keepsSize) ReportSize(terminal, session, live = status == TermStatus.Live, pinching = pinching != null)
     BackHandler(terminal.selection != null) { terminal.selection = null }
 
-    fun closePane(force: Boolean) {
+    /** With what the person was [asked] about, by force. When something else runs by then they are asked again. */
+    fun closePane(asked: Sheet.Close? = null) {
         scope.launch {
             val next = currentPlace.nextBest
-            when (val answer = session.closePane(force)) {
+            when (val answer = session.closePane(force = asked != null, asked?.running?.listed)) {
                 CloseAnswer.Closed -> if (next != null) onPane(next) else onBack()
-                is CloseAnswer.Running -> sheet = Sheet.Close(answer.command)
+                is CloseAnswer.Running -> sheet = Sheet.Close(answer, changed = asked != null)
                 CloseAnswer.Unreachable -> Unit
             }
         }
@@ -274,7 +275,7 @@ private fun PaneTerminal(
             pane = onPane,
             retry = link::retry,
             newTab = onNewTab,
-            closePane = { closePane(force = false) },
+            closePane = { closePane() },
             key = { key, again -> keys.extra(key.action, again, onSpeak = { speaking = true }) },
             surface = SurfaceActions(
                 pinch = { pinching = it },
@@ -307,13 +308,14 @@ private fun PaneTerminal(
             place = place,
             now = currentTime(place),
             enabled = status !is TermStatus.ReadOnly,
-            actions = PaneActions(onPane, onSplit, onNewTab, { closePane(force = false) }),
+            actions = PaneActions(onPane, onSplit, onNewTab, { closePane() }),
             onDismiss = { sheet = null },
         )
         is Sheet.Close -> ClosePaneSheet(
             name = place.current?.name ?: stringResource(R.string.terminal_this_pane),
-            command = open.command,
-            onClose = { closePane(force = true) },
+            command = open.running.command,
+            changed = open.changed,
+            onClose = { closePane(open) },
             onDismiss = { sheet = null },
         )
     }
@@ -323,7 +325,7 @@ private fun PaneTerminal(
 
 private sealed interface Sheet {
     data object Panes : Sheet
-    data class Close(val command: String?) : Sheet
+    data class Close(val running: CloseAnswer.Running, val changed: Boolean) : Sheet
 }
 
 /** Tells the Mac how many cells there is room for, once the view and the text size have settled. */

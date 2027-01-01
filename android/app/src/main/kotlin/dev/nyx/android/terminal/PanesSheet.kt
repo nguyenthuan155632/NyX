@@ -37,6 +37,7 @@ import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.design.SplitPanes
 import dev.nyx.android.home.StateIcon
+import dev.nyx.android.home.tabs.Changed
 import dev.nyx.android.link.Pane
 import dev.nyx.android.words.Words
 import dev.nyx.android.words.paneStatus
@@ -139,11 +140,12 @@ private fun Action(
     }
 }
 
-/** Asked when the pane is running [command]. */
+/** Asked when the pane is running [command], and once more when that has [changed]. */
 @Composable
-fun ClosePaneSheet(name: String, command: String?, onClose: () -> Unit, onDismiss: () -> Unit) {
+fun ClosePaneSheet(name: String, command: String?, changed: Boolean, onClose: () -> Unit, onDismiss: () -> Unit) {
     NyxSheet(onDismiss) { close ->
         Text(stringResource(R.string.terminal_close_ask, name), Modifier.semantics { heading() }, style = NyxType.question)
+        if (changed) Changed(R.string.terminal_close_changed)
         Text(
             if (command == null || command == name) stringResource(R.string.terminal_close_text) else
                 stringResource(R.string.terminal_close_text_of, command),

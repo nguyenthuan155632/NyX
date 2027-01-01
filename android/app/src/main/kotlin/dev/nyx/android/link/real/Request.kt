@@ -53,7 +53,7 @@ internal sealed interface Request {
 
     @Serializable
     @SerialName("close_tab")
-    data class CloseTab(val tab: Long, val force: Boolean) : Request
+    data class CloseTab(val tab: Long, val force: Boolean, val listed: String? = null) : Request
 
     @Serializable
     @SerialName("answer")
@@ -105,7 +105,7 @@ internal sealed interface Request {
 
     @Serializable
     @SerialName("pane_close")
-    data class PaneClose(val pane: Long, val force: Boolean) : Request
+    data class PaneClose(val pane: Long, val force: Boolean, val listed: String? = null) : Request
 
     @Serializable
     @SerialName("agent_open")

@@ -1,6 +1,7 @@
 package dev.nyx.android.home.tabs
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -45,10 +46,9 @@ fun tabsHost(
         // Each time anew: what was written for the last one may still be kept from when its page was left.
         key(opened) {
             SideEffect { sessions.showsSheet(opened) }
-            SessionHost(at, tabs, sessions, store, online, newTab) {
-                place = null
-                sessions.showsSheet(null)
-            }
+            // Also when all of the page goes, as for another pairing: what the Mac says then has no sheet.
+            DisposableEffect(Unit) { onDispose { sessions.showsSheet(null) } }
+            SessionHost(at, tabs, sessions, store, online, newTab) { place = null }
         }
     }
     TabSheets(asked, workspace, run, online)
@@ -74,15 +74,15 @@ fun tabsHost(
 internal fun TabSheets(asked: TabsModel, workspace: Workspace?, run: String?, online: Boolean) {
     // Nobody knows yet which tabs there are after the system ended the app.
     if (workspace == null) return
-    fun isThere(tab: Long, of: String?) = (of == null || run == null || of == run) && workspace.windows.any { window -> window.tabs.any { it.id == tab } }
+    fun find(tab: Long, of: String?) = workspace.windows.flatMap { it.tabs }.find { it.id == tab }.takeIf { of == null || run == null || of == run }
     asked.renaming?.let { at ->
-        if (!isThere(at.tab, at.run)) return@let LaunchedEffect(at) { asked.endRename() }
+        val tab = find(at.tab, at.run) ?: return@let LaunchedEffect(at) { asked.endRename() }
         // Each time anew, as above.
-        key(at.number) { RenameSheet(at.title, online, asked.busy, asked.refused(at.number), { asked.rename(at, it) }, asked::endRename) }
+        key(at.number) { RenameSheet(at.title, tab.title.takeIf { tab.named }, online, asked.busy, asked.refused(at.number), { asked.rename(at, it) }, asked::endRename) }
     }
     asked.closing?.let { at ->
-        if (!isThere(at.tab, at.run)) return@let LaunchedEffect(at) { asked.endClose() }
-        key(at.number) { CloseTabSheet(at.title, at.running, online, asked.busy, asked.refused(at.number), { asked.close(at) }, asked::endClose) }
+        if (find(at.tab, at.run) == null) return@let LaunchedEffect(at) { asked.endClose() }
+        key(at.number) { CloseTabSheet(at.title, at.running, at.changed, online, asked.busy, asked.refused(at.number), { asked.close(at) }, asked::endClose) }
     }
 }
 

@@ -262,6 +262,46 @@ class TabsFlowTest {
     }
 
     @Test
+    fun `a refusal after the pairing was given up is said, and the prompt is kept`() {
+        openSheet()
+        write("Describe a task", "Find the slow query")
+        mac.refusal = "no room for another tab"
+        tapQuickly("Start session")
+        compose.runOnUiThread { container.link.unpair() }
+        // The page fades away before the Mac answers.
+        settle(100)
+        settle(FakeLink.CHANGE_MS)
+        sees("Couldn’t start a new session")
+        assertEquals("Find the slow query", container.newSessions.unsent.value)
+    }
+
+    @Test
+    fun `a first prompt that the agent would run is refused in the sheet, which keeps it`() {
+        openSheet()
+        write("Describe a task", "!rm -rf build")
+        tap("Start session")
+        settle(FakeLink.CHANGE_MS + 500)
+        sees("the agent would run what begins with ! in a shell")
+        compose.onNodeWithContentDescription("Describe a task").assertTextContains("!rm -rf build")
+        assertEquals(emptyList<TabOrder>(), mac.started)
+    }
+
+    @Test
+    fun `when something else runs after the yes the tab stays, and the new list is asked about`() {
+        menu("api-server")
+        tap("Close tab")
+        settle(FakeLink.CHANGE_MS)
+        change { now -> now.changePane(12) { it.copy(detail = "vim") } }
+        tap("Close tab")
+        settle(FakeLink.CHANGE_MS)
+        sees("What runs in the tab has changed")
+        assertEquals("api-server", titles.first())
+        tap("Close tab")
+        settle(FakeLink.CHANGE_MS)
+        assertEquals(listOf("web", "infra"), titles)
+    }
+
+    @Test
     fun `a folder that is gone is not replaced by another`() {
         openSheet()
         change { it.changeTab(1) { null } }

@@ -881,6 +881,8 @@
     <string name="terminal_close_asks">Closing a pane that is running something asks first.</string>
     <string name="terminal_here">You are here</string>
     <string name="terminal_close_ask">Close %1$s?</string>
+    <!-- After a yes, when something else runs by then -->
+    <string name="terminal_close_changed">What runs in the pane has changed, so it was not closed.</string>
     <string name="terminal_close_text">It is still running. Closing the pane stops it.</string>
     <string name="terminal_close_text_of">%1$s is still running. Closing the pane stops it.</string>
     <string name="terminal_close_pane">Close pane</string>
@@ -1065,6 +1067,8 @@
     <string name="tab_name">Name of the tab</string>
     <string name="tab_name_own">Automatic name</string>
     <string name="tab_name_note">Leave it empty for the automatic name.</string>
+    <!-- After a yes, when something else runs by then -->
+    <string name="tab_close_changed">What runs in the tab has changed, so it was not closed.</string>
     <string name="tab_close_text">This is still running. Closing the tab stops it.</string>
     <!-- After the commands that run in it -->
     <plurals name="tab_runs_more">

@@ -69,7 +69,10 @@ class FakeTerminalLinkTest {
     @Test
     fun `what runs is only closed by force`() = runTest {
         val (server, link) = open(12)
-        assertEquals(CloseAnswer.Running("pnpm dev"), server.closePane(force = false))
+        val asked = server.closePane(force = false) as CloseAnswer.Running
+        assertEquals("pnpm dev", asked.command)
+        val again = server.closePane(force = true, "something else") as CloseAnswer.Running
+        assertEquals(asked, again)
         assertEquals(CloseAnswer.Closed, server.closePane(force = true))
         advanceTimeBy(100)
         assertEquals(TermStatus.Closed, server.status.value)

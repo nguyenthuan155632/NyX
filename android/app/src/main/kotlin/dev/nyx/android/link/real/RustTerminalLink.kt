@@ -3,6 +3,7 @@ package dev.nyx.android.link.real
 import dev.nyx.android.R
 import dev.nyx.android.link.CloseAnswer
 import dev.nyx.android.link.Loaded
+import dev.nyx.android.link.Pane
 import dev.nyx.android.link.TermKey
 import dev.nyx.android.link.TermHistory
 import dev.nyx.android.link.TermScreen
@@ -28,6 +29,7 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
                 when (event) {
                     is Event.Term -> panes[event.pane]?.show(event.screen)
                     is Event.TermEnded -> panes[event.pane]?.end(event.status)
+                    is Event.Changed -> panes.forEach { (id, terminal) -> event.workspace.pane(id)?.let { terminal.isNow(it.kind) } }
                     else -> Unit
                 }
             }
@@ -60,6 +62,9 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
         private val _screen = MutableStateFlow<TermScreen?>(null)
         override val screen: StateFlow<TermScreen?> = _screen.asStateFlow()
 
+        /** An editor is in its place, for which the Mac may have ended it. */
+        private var hidden = false
+
         /** The windows on the Mac decide it. */
         override val canResize get() = false
 
@@ -84,6 +89,15 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
         fun forget() {
             _screen.value = null
             _status.value = TermStatus.Opening
+        }
+
+        /** When the editor ends the terminal is there again, and the Mac does not say so by itself. */
+        fun isNow(kind: Pane.Kind) {
+            val was = hidden
+            hidden = kind == Pane.Kind.Editor
+            if (!was || hidden || isOpen) return
+            if (_status.value == TermStatus.Closed) _status.value = TermStatus.Opening
+            up()
         }
 
         fun show(screen: TermScreen) {
@@ -158,8 +172,8 @@ internal class RustTerminalLink(private val wire: Wire) : TerminalLink {
 
         override fun split(right: Boolean) = act(wire.words.text(R.string.do_split_the_pane), Request.PaneSplit(pane, right))
 
-        override suspend fun closePane(force: Boolean): CloseAnswer =
-            wire.read<CloseAnswer>(wire.words.text(R.string.do_close_the_pane), Request.PaneClose(pane, force)).getOrElse {
+        override suspend fun closePane(force: Boolean, listed: String?): CloseAnswer =
+            wire.read<CloseAnswer>(wire.words.text(R.string.do_close_the_pane), Request.PaneClose(pane, force, listed)).getOrElse {
                 wire.tell(wire.words.told(it))
                 CloseAnswer.Unreachable
             }

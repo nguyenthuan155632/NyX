@@ -136,10 +136,10 @@ sealed interface CloseAnswer {
     @SerialName("closed")
     data object Closed : CloseAnswer
 
-    /** Nothing was closed: something is still running, [command] if its name is known. */
+    /** Nothing was closed: something is still running, [command] if its name is known. [listed] is as for a tab. */
     @Serializable
     @SerialName("running")
-    data class Running(val command: String? = null) : CloseAnswer
+    data class Running(val command: String? = null, val listed: String? = null) : CloseAnswer
 
     /** Nothing was closed: the Mac did not answer. */
     @Serializable

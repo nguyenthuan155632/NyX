@@ -2,6 +2,7 @@ package dev.nyx.android.home
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -98,18 +99,16 @@ private fun WindowHeader(window: Window, home: HomeView, modifier: Modifier) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            stringResource(R.string.home_window, window.number),
-            Modifier.semantics { heading() },
-            style = NyxType.label,
-            color = colors.muted,
-        )
-        Text(
-            tabsIn(window, rememberWords()),
-            Modifier.weight(1f),
-            style = NyxType.small,
-            color = colors.muted,
-        )
+        // With large letters there is no room for both beside the button.
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stringResource(R.string.home_window, window.number),
+                Modifier.semantics { heading() },
+                style = NyxType.label,
+                color = colors.muted,
+            )
+            Text(tabsIn(window, rememberWords()), style = NyxType.small, color = colors.muted)
+        }
         QuietButton(
             home.actions.newLabel,
             { home.actions.openNew(window.id) },

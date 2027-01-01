@@ -4,8 +4,10 @@ import dev.nyx.android.link.SessionFolder
 import dev.nyx.android.link.SessionModel
 import dev.nyx.android.link.SessionOptions
 import dev.nyx.android.link.SessionProgram
+import dev.nyx.android.link.Tab
 import dev.nyx.android.link.TabClosing
 import dev.nyx.android.link.TabOrder
+import dev.nyx.android.link.WorkspaceJson
 import dev.nyx.android.settings.SessionChoice
 import dev.nyx.android.settings.SessionPicks
 import dev.nyx.android.words.phoneWords
@@ -30,6 +32,14 @@ class SessionFormTest {
     fun `it begins with an agent, in the folder of the tab, and the one that was tapped goes before`() {
         assertEquals("claude", form().program?.program)
         assertEquals(listOf("a", "b", "a"), listOf(form(), form(at = "~/b"), form(folder = "a", at = "~/b")).map { it.folder?.id })
+    }
+
+    /** The label of a folder is changed for the letters of a phone as it is read, and so is that of a tab. */
+    @Test
+    fun `a folder with a symbol in its name is found again`() {
+        val tab = WorkspaceJson.decodeFromString<Tab>("""{"id":1,"title":"a","folder":"~/☀ sun","branch":null,"layout":{"type":"pane","pane":2},"panes":[]}""")
+        val read = WorkspaceJson.decodeFromString<SessionOptions>("""{"folders":[{"id":"a","label":"~/a"},{"id":"s","label":"~/☀ sun"}],"programs":[{"program":"claude"}]}""")
+        assertEquals("s", formOf(read, SessionChoice(), null, tab.folder).folder?.id)
     }
 
     @Test

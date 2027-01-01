@@ -124,11 +124,16 @@ class TabsScreenshots(private val theme: String) {
     fun noOptions() = sheet("new-session-not-read", read = Loaded.Failed("Couldn’t read what a session can be started with: the connection was lost."))
 
     @Test
-    fun rename() = picture("tabs-rename") { RenameSheet("api-server", online = true, busy = false, refused = null, {}, {}) }
+    fun rename() = picture("tabs-rename") { RenameSheet("api-server", null, online = true, busy = false, refused = null, {}, {}) }
 
     @Test
     fun close() = picture("tabs-close") {
-        CloseTabSheet("api-server", TabClosing.Running(listOf("pnpm dev", "claude"), 1), online = true, busy = false, refused = null, {}, {})
+        CloseTabSheet("api-server", TabClosing.Running(listOf("pnpm dev", "claude"), 1), changed = false, online = true, busy = false, refused = null, {}, {})
+    }
+
+    @Test
+    fun closeAgain() = picture("tabs-close-again") {
+        CloseTabSheet("api-server", TabClosing.Running(listOf("vim")), changed = true, online = true, busy = false, refused = null, {}, {})
     }
 
     companion object {

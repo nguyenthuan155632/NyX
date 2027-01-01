@@ -21,7 +21,7 @@ data class Window(val id: Long, val number: Int, val tabs: List<Tab>)
 data class Tab(
     val id: Long,
     val title: ShownText,
-    val folder: String?,
+    val folder: ShownText?,
     val branch: String?,
     val layout: Layout,
     val panes: List<Pane>,

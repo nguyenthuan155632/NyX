@@ -78,7 +78,17 @@ class TabsLinkTest {
         says("""{"type":"closed"}""")
         assertEquals(TabClosing.Closed, take { tabs.close(3, true) }.getOrThrow())
         assertEquals(Request.CloseTab(3, true), mac.requests.last())
+        assertEquals("""{"t":"close_tab","tab":3,"force":true}""", CoreJson.write(mac.requests.last()))
         refuses("this is the last tab")
         assertEquals("Couldn’t close the tab: this is the last tab.", take { tabs.close(3, false) }.exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `what was listed goes back with the yes, and a new list comes as one`() = with { tabs ->
+        says("""{"type":"running","commands":["pnpm dev"],"listed":"5f0c"}""")
+        assertEquals(TabClosing.Running(listOf("pnpm dev"), listed = "5f0c"), take { tabs.close(3, false) }.getOrThrow())
+        says("""{"type":"running","commands":["vim"],"listed":"77aa"}""")
+        assertEquals(TabClosing.Running(listOf("vim"), listed = "77aa"), take { tabs.close(3, true, "5f0c") }.getOrThrow())
+        assertEquals("""{"t":"close_tab","tab":3,"force":true,"listed":"5f0c"}""", CoreJson.write(mac.requests.last()))
     }
 }

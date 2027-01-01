@@ -50,8 +50,8 @@ interface TerminalSession {
     /** Opens a new pane to the right, or below. */
     fun split(right: Boolean)
 
-    /** Without [force], a pane that is running something stays open and the answer says what it runs. */
-    suspend fun closePane(force: Boolean): CloseAnswer
+    /** Without [force], a pane that is running something stays open and the answer says what it runs. [listed] is as for a tab. */
+    suspend fun closePane(force: Boolean, listed: String? = null): CloseAnswer
 
     /** The screen was left. The pane lives on. */
     fun close()

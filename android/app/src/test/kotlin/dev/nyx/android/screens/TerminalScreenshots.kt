@@ -315,8 +315,11 @@ class TerminalScreenshots(private val theme: String) {
 
     @Test
     fun closeAsks() = sheet("terminal-close-asks") {
-        ClosePaneSheet("dev server", CloseAnswer.Running("pnpm dev").command, {}, {})
+        ClosePaneSheet("dev server", CloseAnswer.Running("pnpm dev").command, changed = false, {}, {})
     }
+
+    @Test
+    fun closeAsksAgain() = sheet("terminal-close-asks-again") { ClosePaneSheet("dev server", "vim", changed = true, {}, {}) }
 
     @Test
     fun voice() = sheet("voice-typing-listening") {

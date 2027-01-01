@@ -162,6 +162,11 @@ class AgentScreenshots(private val theme: String) {
     }
 
     @Test
+    fun stepsUnfoldedLargeFont() = picture("agent-steps-unfolded-large-font", fontScale = 2f, taps = listOf("Read 3 files, edited 2, ran 1 command · 1 failed")) {
+        Page(view(AgentStatus.Working("Running pnpm test auth"), sample.working))
+    }
+
+    @Test
     fun stepOpened() {
         val opened = sample.working.map { if (it is Step) it.copy(detail = sample.detail(it)) else it }
         picture("agent-step-opened", taps = listOf("Read 3 files, edited 2, ran 1 command · 1 failed", "Edited timeout.ts")) {

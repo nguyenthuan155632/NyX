@@ -15,8 +15,8 @@ interface TabsLink {
     /** With [Feature.TabMenu], as is [close]. Without a [name] the tab makes its own again. */
     suspend fun rename(tab: Long, name: String): Result<Unit>
 
-    /** Without [force], not when something runs in it. */
-    suspend fun close(tab: Long, force: Boolean): Result<TabClosing>
+    /** Without [force], not when something runs in it. With [listed], only as long as that is what the person was told of. */
+    suspend fun close(tab: Long, force: Boolean, listed: String? = null): Result<TabClosing>
 }
 
 /** Everything that a new session can be asked for. */
@@ -70,8 +70,11 @@ sealed interface TabClosing {
     @SerialName("closed")
     data object Closed : TabClosing
 
-    /** It is still there. [commands] run in it, and [others] whose names the Mac does not tell. */
+    /**
+     * It is still there. [commands] run in it, and [others] whose names the Mac does not tell. [listed] stands for all of them, and
+     * goes back with the yes of the person. A Mac from before there was one leaves it out.
+     */
     @Serializable
     @SerialName("running")
-    data class Running(val commands: List<ShownText> = emptyList(), val others: Int = 0) : TabClosing
+    data class Running(val commands: List<ShownText> = emptyList(), val others: Int = 0, val listed: String? = null) : TabClosing
 }
