@@ -45,6 +45,10 @@ class SessionState(
     val online: Boolean,
     /** The first prompt of one that was not opened, after its sheet was put away. */
     val unsent: String? = null,
+    /** Why the [options] were not read again, and are those from before. */
+    val unread: String? = null,
+    /** What the Mac says to a change of the folders with projects, when they are not in view any more. */
+    val missed: String? = null,
 )
 
 class SessionSheetActions(
@@ -87,17 +91,22 @@ fun NewSessionSheet(place: SessionPlace, state: SessionState, actions: SessionSh
         }
         val options = when (val read = state.options) {
             Loaded.Loading -> return@NyxSheet Reading()
-            is Loaded.Failed -> return@NyxSheet Instead(read.message, R.string.try_again, actions.readAgain)
+            is Loaded.Failed -> {
+                Refusal(state.missed)
+                return@NyxSheet Instead(read.message, R.string.try_again, actions.readAgain)
+            }
             is Loaded.Ready -> read.value
         }
-        val form = formOf(options, state.last, folder, place.folder)
+        val form = formOf(options, state.last, folder, place.folder, onlyOpen = projects != null)
         if (options.folders.isEmpty() || form.program == null) {
+            NotAsNew(state, actions.readAgain)
             Instead(stringResource(R.string.session_no_folder), R.string.home_new_tab) { close(actions.newTab) }
             if (onAdd != null) NyxButton(stringResource(R.string.projects_add_from_session), onAdd, Modifier.fillMaxWidth(), ButtonLook.Tinted)
             return@NyxSheet
         }
         picking?.let { pick ->
             SheetStep(stringResource(pick.label)) { picking = null }
+            NotAsNew(state, actions.readAgain)
             val isFolder = pick == Pick.Folder
             val search = stringResource(if (isFolder) R.string.session_search_folders else R.string.session_search)
             return@NyxSheet PickList(form.offers(pick), form.chosen(pick), !isFolder, search, onAdd.takeIf { isFolder }) {
@@ -105,6 +114,7 @@ fun NewSessionSheet(place: SessionPlace, state: SessionState, actions: SessionSh
                 picking = null
             }
         }
+        NotAsNew(state, actions.readAgain)
         Filling(form, prompt, { prompt = it }, { picking = it }, { actions.choose(state.last.copy(program = it)) })
         Refusal(state.refused)
         NyxButton(
@@ -151,6 +161,15 @@ private val Pick.label: Int
         Pick.Effort -> R.string.agent_info_effort
         Pick.Mode -> R.string.agent_info_mode
     }
+
+/** What can be chosen may not be what the person expects after a change: why, and the way to ask again. */
+@Composable
+private fun NotAsNew(state: SessionState, onRead: () -> Unit) {
+    Refusal(state.missed)
+    if (state.unread == null) return
+    Refusal(state.unread)
+    NyxButton(stringResource(R.string.try_again), onRead, Modifier.fillMaxWidth(), ButtonLook.Outlined)
+}
 
 @Composable
 private fun Reading() = Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {

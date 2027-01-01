@@ -32,6 +32,9 @@ class FakeTabsLink(
     /** Why the next thing is not done. */
     var refusal: String? = null
 
+    /** Why what a session can be started with is not read, as long as this is there. */
+    var unread: String? = null
+
     /** Whether it says what it listed. A Mac from before that does not, and closes by force whatever runs. */
     var saysListed = true
 
@@ -51,7 +54,7 @@ class FakeTabsLink(
         return (open + more).map { SessionFolder(idOf(it), it, it in open, used[it]) }
     }
 
-    override suspend fun options(): Result<SessionOptions> = answer("read the options") { SessionOptions(offered, programs) }
+    override suspend fun options(): Result<SessionOptions> = answer("read the options") { unread?.let { error(it) } ?: SessionOptions(offered, programs) }
 
     override suspend fun projects(): Result<Projects> = answer("read the workspaces") { kept.all() }
 

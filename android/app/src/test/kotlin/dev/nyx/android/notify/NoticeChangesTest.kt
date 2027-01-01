@@ -118,6 +118,17 @@ class NoticeChangesTest {
         assertNull(open.answerable(11, change.notice.questionKey))
     }
 
+    /** Nothing tells them apart but the words: the agent waits all the time, since the same moment. */
+    @Test
+    fun `a question that comes after a dialog is news, and a dialog without a sentence is not`() {
+        val trust = dialog("Do you trust this folder?")
+        for (next in listOf(asking(migration), at(agent(State.Waiting, "And this?")), dialog("Claude needs your permission"))) {
+            assertTrue((changes(trust, next).single() as Raise).alert)
+        }
+        assertEquals(false, (changes(trust, dialog("dialog open")).single() as Raise).alert)
+        assertEquals(emptyList<NoticeChange>(), changes(trust, trust))
+    }
+
     @Test
     fun `the notice goes when the agent stops waiting`() {
         assertEquals(listOf(Clear(11)), changes(waiting, working))

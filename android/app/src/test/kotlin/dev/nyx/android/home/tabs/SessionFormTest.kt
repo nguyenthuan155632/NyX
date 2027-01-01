@@ -26,7 +26,7 @@ class SessionFormTest {
         listOf(SessionProgram("shell"), SessionProgram("claude", listOf(SessionModel("m", "Opus")), listOf("low"), listOf("plan")), SessionProgram("codex", efforts = listOf("low"))),
     )
 
-    private fun form(last: SessionChoice = SessionChoice(), folder: String? = null, at: String? = null) = formOf(options, last, folder, at)
+    private fun form(last: SessionChoice = SessionChoice(), folder: String? = null, at: String? = null) = formOf(options, last, folder, at, onlyOpen = false)
 
     @Test
     fun `it begins with an agent, in the folder of the tab, and the one that was tapped goes before`() {
@@ -34,12 +34,22 @@ class SessionFormTest {
         assertEquals(listOf("a", "b", "a"), listOf(form(), form(at = "~/b"), form(folder = "a", at = "~/b")).map { it.folder?.id })
     }
 
+    @Test
+    fun `where folders are offered that are not open, only an open one is chosen without the person`() {
+        fun of(folders: List<SessionFolder>, folder: String? = null) = formOf(options.copy(folders = folders), SessionChoice(), folder, null, onlyOpen = true)
+        val closed = of(options.folders)
+        assertNull(closed.folder)
+        assertNull(closed.order(1, "Go"))
+        assertEquals("b", of(options.folders, "b").folder?.id)
+        assertEquals("o", of(options.folders + SessionFolder("o", "~/o", open = true)).folder?.id)
+    }
+
     /** The label of a folder is changed for the letters of a phone as it is read, and so is that of a tab. */
     @Test
     fun `a folder with a symbol in its name is found again`() {
         val tab = WorkspaceJson.decodeFromString<Tab>("""{"id":1,"title":"a","folder":"~/☀ sun","branch":null,"layout":{"type":"pane","pane":2},"panes":[]}""")
         val read = WorkspaceJson.decodeFromString<SessionOptions>("""{"folders":[{"id":"a","label":"~/a"},{"id":"s","label":"~/☀ sun"}],"programs":[{"program":"claude"}]}""")
-        assertEquals("s", formOf(read, SessionChoice(), null, tab.folder).folder?.id)
+        assertEquals("s", formOf(read, SessionChoice(), null, tab.folder, onlyOpen = true).folder?.id)
     }
 
     @Test
@@ -57,7 +67,7 @@ class SessionFormTest {
         val shell = form(SessionChoice("shell"))
         assertEquals(listOf(Pick.Folder), shell.asks)
         assertEquals(TabOrder(1, "a", "shell"), shell.order(1, "rm -rf build"))
-        assertNull(formOf(SessionOptions(), SessionChoice(), null, null).order(1, ""))
+        assertNull(formOf(SessionOptions(), SessionChoice(), null, null, onlyOpen = false).order(1, ""))
     }
 
     @Test

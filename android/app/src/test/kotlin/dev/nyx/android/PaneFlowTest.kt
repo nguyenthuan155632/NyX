@@ -3,6 +3,8 @@ package dev.nyx.android
 import android.Manifest
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -107,12 +109,15 @@ class PaneFlowTest {
         settle()
         sees("A dialog is open in its terminal on the Mac")
         seesNo("Approve once")
+        // The Mac refuses what is written there then.
+        compose.onNodeWithContentDescription("Reply").assertIsNotEnabled()
         tap("See terminal")
         seesNo("A dialog is open in its terminal on the Mac")
         compose.onNodeWithContentDescription("Chat").performClick()
         settle()
         show(Scene.NothingWaiting)
         seesNo("A dialog is open in its terminal on the Mac")
+        compose.onNodeWithContentDescription("Reply").assertIsEnabled()
     }
 
     @Test

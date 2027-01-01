@@ -216,8 +216,10 @@ private fun Chat(
         if (outgoing != null) outgoing.giveBack(unsent) else draft.text = below(unsent.text, draft.text)
         actions.takeUnsent()
     }
+    // No text reaches an agent with a dialog open: the Mac refuses it.
+    val takes = !view.closed && !view.dialog && view.status.takesReplies()
     // What is typed while the agent asks is the answer.
-    val offer = rememberCommandOffer(commands.takeIf { ask == null && !view.closed && view.status.takesReplies() }, draft)
+    val offer = rememberCommandOffer(commands.takeIf { ask == null && takes }, draft)
 
     /** With what was picked, or as before when there is nothing. */
     fun send(text: String): Boolean {
@@ -323,7 +325,7 @@ private fun Chat(
                     text = draft.text,
                     onChange = { draft.text = it },
                     hint = if (view.status == AgentStatus.Ready) stringResource(R.string.agent_ask, view.name) else stringResource(R.string.agent_reply_to, view.name),
-                    enabled = !view.closed && view.status.takesReplies(),
+                    enabled = takes,
                     typing = typing,
                     bottom = bottom,
                     onSpeak = { speaking = true },
@@ -389,7 +391,7 @@ private fun Chat(
             // The answers would cover it.
             writingTo = ask?.id
         }
-        Column(page.dropsPictures(dropped.takeIf { attach?.takes == true && online && !view.closed })) {
+        Column(page.dropsPictures(dropped.takeIf { attach?.takes == true && online && !view.closed && !view.dialog })) {
             top()
             banner()
             // The conversation goes on under what floats over its end.

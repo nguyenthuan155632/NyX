@@ -21,6 +21,7 @@ import dev.nyx.android.link.TabsLink
 import dev.nyx.android.link.Workspace
 import dev.nyx.android.projects.ProjectsContent
 import dev.nyx.android.projects.ProjectsModel
+import dev.nyx.android.projects.named
 import dev.nyx.android.settings.SettingsStore
 import dev.nyx.android.words.notDone
 import dev.nyx.android.words.rememberWords
@@ -123,16 +124,27 @@ private fun SessionHost(
     if (over) return
 
     var options by remember { mutableStateOf<Loaded<SessionOptions>>(Loaded.Loading) }
+    // Why what is offered is still that from before.
+    var unread by remember { mutableStateOf<String?>(null) }
     var tries by remember { mutableIntStateOf(0) }
+    if (projects != null) {
+        DisposableEffect(projects) {
+            projects.hasSheet = true
+            onDispose { projects.hasSheet = false }
+        }
+    }
     // After a refusal something that was offered may be gone, and with other folders with projects there are others to choose.
     LaunchedEffect(tries, refused, online, projects?.changes) {
         if (!online) return@LaunchedEffect
-        val read = tabs.options()
-        options = read.fold({ Loaded.Ready(it) }, { if (options is Loaded.Ready) options else Loaded.Failed(notDone(it).text(words)) })
+        unread = null
+        tabs.options().fold({ options = Loaded.Ready(it) }) {
+            val why = notDone(it).text(words)
+            if (options is Loaded.Ready) unread = why else options = Loaded.Failed(why)
+        }
     }
     NewSessionSheet(
         place,
-        SessionState(options, settings.newSession, starting, refused, online, unsent),
+        SessionState(options, settings.newSession, starting, refused, online, unsent, unread, projects?.refused?.takeIf { it.missed }?.named(words)),
         SessionSheetActions(
             choose = store::chooseSession,
             start = {
@@ -140,7 +152,7 @@ private fun SessionHost(
                 started = true
             },
             readAgain = {
-                options = Loaded.Loading
+                if (options !is Loaded.Ready) options = Loaded.Loading
                 tries++
             },
             newTab = { newTab(place.window) },

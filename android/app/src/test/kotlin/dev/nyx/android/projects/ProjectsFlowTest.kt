@@ -3,6 +3,7 @@ package dev.nyx.android.projects
 import android.Manifest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasScrollAction
@@ -148,6 +149,72 @@ class ProjectsFlowTest {
         tap("Start session")
         pause(2_000)
         assertTrue(container.link.workspace.value!!.windows.flatMap { it.tabs }.any { it.folder == "~/workspaces/storefront" })
+    }
+
+    /** The list of them was not known before, so nothing tells by itself that it is another one now. */
+    @Test
+    fun `one that is added after a list that was not read can be begun in`() {
+        openFolders()
+        mac.refusal = "NyX is busy"
+        tap("Add a folder with projects…")
+        sees("Couldn’t read the workspaces: NyX is busy.")
+        add("~/workspaces")
+        sees("40 folders")
+        compose.onNodeWithContentDescription("Back").performClick()
+        pause()
+        compose.onNodeWithContentDescription("Search folders").performTextReplacement("STORE")
+        pause(100)
+        sees("storefront")
+    }
+
+    @Test
+    fun `when the folders are not read again after a change, that is said and can be tried again`() {
+        openFolders()
+        tap("Add a folder with projects…")
+        mac.unread = "NyX is busy"
+        add("~/workspaces")
+        compose.onNodeWithContentDescription("Back").performClick()
+        pause()
+        sees("Couldn’t read the options: NyX is busy.")
+        compose.onNodeWithContentDescription("Search folders").assertDoesNotExist()
+        mac.unread = null
+        tap("Try again")
+        gone("Couldn’t read the options: NyX is busy.")
+        compose.onNodeWithContentDescription("Search folders").assertIsDisplayed()
+    }
+
+    @Test
+    fun `what the Mac says against taking one out stands in its row`() {
+        openSettings()
+        add("~/workspaces")
+        mac.refusal = "NyX is busy"
+        compose.onNodeWithContentDescription("Take out ~/workspaces").performClick()
+        pause()
+        val why = compose.onNodeWithText("Couldn’t take the folder out: NyX is busy.").fetchSemanticsNode().boundsInRoot
+        assertTrue(why.top > compose.onNodeWithText("40 folders").fetchSemanticsNode().boundsInRoot.top)
+    }
+
+    @Test
+    fun `without the Mac none can be taken out`() {
+        openSettings()
+        add("~/workspaces")
+        compose.onNodeWithContentDescription("Take out ~/workspaces").assertIsEnabled()
+        compose.runOnUiThread { container.sampleLink().show(Scene.Reconnecting) }
+        pause()
+        compose.onNodeWithContentDescription("Take out ~/workspaces").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `what the Mac says against one is said also after the page was left`() {
+        openSettings()
+        path.performTextReplacement("~/workspaces")
+        pause(100)
+        mac.refusal = "NyX is busy"
+        compose.onNodeWithText("Add").performClick()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.mainClock.advanceTimeBy(300)
+        pause()
+        sees("~/workspaces: Couldn’t add the folder: NyX is busy.")
     }
 
     @Test

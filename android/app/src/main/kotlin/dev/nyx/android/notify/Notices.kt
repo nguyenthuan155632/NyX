@@ -109,11 +109,14 @@ private fun waitingChange(
         // The same question with its details filled in is no news.
         else -> NoticeChange.Raise(
             now.notice(says),
-            // Nor are other words for the same dialog, or what it asks once that is known.
-            alert = said == null || !said.dialog && (said.question != null && said.question != says.question || said.isOtherThan(says)),
+            // Nor is a dialog of which the Mac has no sentence any more, or what one without a sentence asks once that is known.
+            alert = said == null || (said.question != null && said.question != says.question && !said.losesItsSentence(says)) || said.isOtherThan(says),
         )
     }
 }
+
+/** Both are dialogs, and nothing is said of the second. */
+private fun Says.Asks.losesItsSentence(next: Says.Asks) = dialog && next.dialog && next.question == null
 
 /** Two asks that are both known in detail, and are not the same one. */
 private fun Says.Asks.isOtherThan(other: Says.Asks) = ask != null && other.ask != null && ask.id != other.ask.id

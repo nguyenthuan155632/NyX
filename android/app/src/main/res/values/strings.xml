@@ -1078,6 +1078,8 @@
         <item quantity="other">%1$d folders</item>
     </plurals>
     <string name="projects_on_mac">Set in the config file on your Mac</string>
+    <!-- A folder, and what the Mac says to what was asked for it -->
+    <string name="projects_about">%1$s: %2$s</string>
     <string name="projects_remove">Take out %1$s</string>
 
     <!-- The menu of a tab -->

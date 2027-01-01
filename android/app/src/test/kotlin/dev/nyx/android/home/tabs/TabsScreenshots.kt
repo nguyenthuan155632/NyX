@@ -98,9 +98,9 @@ class TabsScreenshots(private val theme: String) {
     @Test
     fun menu() = picture("tabs-menu", before = ::open) { Home() }
 
-    private fun sheet(name: String, last: SessionChoice = SessionChoice(), read: Loaded<SessionOptions> = Loaded.Ready(options), refused: String? = null, fontScale: Float = 1f, before: () -> Unit = {}, projects: (@Composable ColumnScope.() -> Unit)? = null) =
+    private fun sheet(name: String, last: SessionChoice = SessionChoice(), read: Loaded<SessionOptions> = Loaded.Ready(options), refused: String? = null, unread: String? = null, fontScale: Float = 1f, before: () -> Unit = {}, projects: (@Composable ColumnScope.() -> Unit)? = null) =
         picture(name, fontScale, before) {
-            NewSessionSheet(SessionPlace(1, "~/code/web"), SessionState(read, last, starting = false, refused, online = true), SessionSheetActions({}, {}, {}, {}, {}), projects)
+            NewSessionSheet(SessionPlace(1, "~/code/web"), SessionState(read, last, starting = false, refused, online = true, unread = unread), SessionSheetActions({}, {}, {}, {}, {}), projects)
         }
 
     private val chosen = SessionChoice("claude", mapOf("claude" to SessionPicks("o", "high", "plan")))
@@ -153,6 +153,10 @@ class TabsScreenshots(private val theme: String) {
     @Test
     fun foldersOpenOnly() =
         sheet("new-session-folders-open-only", chosen, Loaded.Ready(options.copy(folders = options.folders.map { it.copy(open = true) })), before = { tap("Folder") }) {}
+
+    @Test
+    fun foldersNotReadAgain() =
+        sheet("new-session-folders-not-read-again", chosen, Loaded.Ready(much), unread = "Couldn’t read what a new session can be: the connection was lost.", before = { tap("Folder") }) {}
 
     @Test
     fun manyModels() = sheet("new-session-many-models", chosen, Loaded.Ready(much), before = { tap("Model") })

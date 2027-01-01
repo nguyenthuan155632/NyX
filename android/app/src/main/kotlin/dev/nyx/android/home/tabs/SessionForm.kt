@@ -57,8 +57,9 @@ data class SessionForm(val options: SessionOptions, val folder: SessionFolder?, 
 /**
  * What was chosen last, without what the Mac does not offer any more. [folder] is the one that was tapped here, and [at] what the
  * tab that it began from says of its own. When that one is gone there is none: a session must not start where nobody meant it to.
+ * With [onlyOpen], as for a Mac that also offers folders that are not open, only an open one is chosen without the person.
  */
-fun formOf(options: SessionOptions, last: SessionChoice, folder: String?, at: String?): SessionForm {
+fun formOf(options: SessionOptions, last: SessionChoice, folder: String?, at: String?, onlyOpen: Boolean): SessionForm {
     val folders = options.folders
     val program = options.programs.find { it.program == last.program } ?: options.programs.find { !it.isShell } ?: options.programs.firstOrNull()
     val picks = program?.let { last.options[it.program] } ?: SessionPicks()
@@ -67,7 +68,7 @@ fun formOf(options: SessionOptions, last: SessionChoice, folder: String?, at: St
         when {
             folder != null -> folders.find { it.id == folder }
             at != null -> folders.find { it.label == at }
-            else -> folders.firstOrNull()
+            else -> folders.find { it.open || !onlyOpen }
         },
         program,
         SessionPicks(

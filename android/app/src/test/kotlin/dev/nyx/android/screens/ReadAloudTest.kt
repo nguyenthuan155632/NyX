@@ -82,9 +82,9 @@ import dev.nyx.android.main.MainFrame
 import dev.nyx.android.pair.CodeEntry
 import dev.nyx.android.pair.EnterCodeScreen
 import dev.nyx.android.projects.ProjectsMac
-import dev.nyx.android.projects.ProjectsModel
 import dev.nyx.android.projects.ProjectsScreen
 import dev.nyx.android.projects.SOME_PROJECTS
+import dev.nyx.android.projects.projectsModelOf
 import dev.nyx.android.settings.Key
 import dev.nyx.android.settings.KeyRow
 import dev.nyx.android.settings.KeyRowScreen
@@ -362,7 +362,7 @@ class ReadAloudTest {
 
     @Test
     fun `the folders with projects`() {
-        val model = ProjectsModel({ ProjectsMac(Projects(SOME_PROJECTS)) }, phoneWords())
+        val model = projectsModelOf(ProjectsMac(Projects(SOME_PROJECTS)))
         settings { ProjectsScreen(model, online = true, it) {} }
     }
 
