@@ -35,7 +35,7 @@ nyx web session create --swarm RUN --name orders --isolated --after login --goal
 | `--after NAME` | That task has to pass first, else this one is `blocked` |
 | `--viewport 390x844` | The size of the page |
 | `--deadline SECONDS` | From its first page on. Default 600 |
-| `--engine chrome` | Only when the person asked for Chrome for this run, see below. Without it the page is in WebKit |
+| `--engine chrome` | Give it for every session, see below. Leave it out only when the person asked for WebKit: without it the page is in WebKit |
 | `--isolated` | It starts signed in nowhere and has its logins alone, see below |
 | `--shared-auth` | The same, but one login for all sessions of the run that have it |
 
@@ -53,11 +53,12 @@ has: a site they are signed in to just works, and nobody has to sign in for it.
 together. Take fewer for a server that is slow or takes one request at a time, and on a
 machine that is short of memory.
 
-**Tests side by side run in WebKit.** That is unlike a single page of `nyx web`, which may be
-in Chrome. Pass `--engine chrome` only when the person asked for Chrome for this run in their
-own words. Never do it by your own judgment, not for speed and not to avoid the questions
-about forms and passwords, which the person answers in WebKit. When a page cannot work in
-WebKit, say so and ask.
+**Tests side by side run in Chrome.** Pass `--engine chrome` to every `session create`,
+without asking: the command itself still takes WebKit when the option is missing. Leave it out
+only when the person asked for WebKit for this run in their own words. In a Chrome page the
+person is asked nothing, so the safety rules of [chrome.md](chrome.md) hold for every session:
+settle with the person what a session may buy, delete, send or publish before you make it, say
+it in `--goal`, and type only passwords they gave you for that site.
 
 A reply that begins with `blocked` is no session to hand out: say why. When it is because of
 the engine they asked for, ask before you take the other one.
