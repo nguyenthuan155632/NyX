@@ -6,6 +6,7 @@ use super::shared::Shared;
 use super::terminal::{Outcome, value};
 use crate::agent::AgentStarted;
 use crate::clip::check;
+use crate::closing::Closing;
 use crate::limits::{MAX_ID, MAX_LINE, MAX_REPLY};
 use crate::tabs::NewSession;
 
@@ -29,6 +30,8 @@ pub(crate) fn rename(shared: &Shared, tab: u64, name: &str) -> Outcome {
     shared.host.rename_tab(tab, name).map(Value::from)
 }
 
-pub(crate) fn close(shared: &Shared, tab: u64, force: bool) -> Outcome {
-    value(shared.host.close_tab(tab, force)?.tidy())
+pub(crate) fn close(shared: &Shared, tab: u64, force: bool, listed: Option<&str>) -> Outcome {
+    listed.map_or(Ok(()), |listed| check("listed", listed, MAX_ID))?;
+    let Closing { answer, listed } = shared.host.close_tab(tab, force, listed)?;
+    value(Closing { answer: answer.tidy(), listed })
 }

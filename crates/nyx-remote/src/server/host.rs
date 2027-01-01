@@ -18,6 +18,7 @@ use crate::git::{CommitAnswer, FileDiff, GitDiscarded, GitRefusal, GitStatus, Re
 use crate::look::{LookAct, LookOffer, LookTarget, Shot};
 use crate::model::Workspace;
 use crate::picture::{self, Mime, Picture};
+use crate::closing::Closing;
 use crate::tabs::{NewSession, SessionOptions, TabCloseAnswer};
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
 
@@ -67,8 +68,10 @@ pub trait Host: Send + Sync + 'static {
         Err(NO_TAB_MENU.into())
     }
     /// Close this tab with all its panes. Without `force`, not when something runs in one.
-    fn close_tab(&self, tab: u64, force: bool) -> Result<TabCloseAnswer, String> {
-        let _ = (tab, force);
+    /// With `listed` too only what the [`Closing`] with that word listed may be lost: where
+    /// something else runs by now, that is the answer.
+    fn close_tab(&self, tab: u64, force: bool, listed: Option<&str>) -> Result<Closing<TabCloseAnswer>, String> {
+        let _ = (tab, force, listed);
         Err(NO_TAB_MENU.into())
     }
 
@@ -110,9 +113,10 @@ pub trait Host: Send + Sync + 'static {
         let _ = (pane, right);
         Err(UNSUPPORTED.into())
     }
-    /// Close `pane`. Without `force`, not when something runs in it.
-    fn pane_close(&self, pane: u64, force: bool) -> Result<CloseAnswer, String> {
-        let _ = (pane, force);
+    /// Close `pane`. Without `force`, not when something runs in it. `listed` is as for
+    /// [`close_tab`](Self::close_tab).
+    fn pane_close(&self, pane: u64, force: bool, listed: Option<&str>) -> Result<Closing<CloseAnswer>, String> {
+        let _ = (pane, force, listed);
         Err(UNSUPPORTED.into())
     }
 

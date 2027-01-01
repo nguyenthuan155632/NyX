@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use nyx_remote::{AgentItem, AgentStatus, AgentView, Kind, Layout, NewSession, SessionFolder, SessionModel, SessionOptions, SessionProgram, State, TabCloseAnswer};
+use nyx_remote::{AgentItem, AgentStatus, AgentView, Closing, Kind, Layout, NewSession, SessionFolder, SessionModel, SessionOptions, SessionProgram, State, TabCloseAnswer};
 
 use super::{AGENT, FakeMac, Shell, Wake, pane, tab};
 
@@ -89,7 +89,7 @@ impl FakeMac {
         Ok(())
     }
 
-    pub fn close(&self, id: u64, force: bool) -> Result<TabCloseAnswer, String> {
+    pub fn close(&self, id: u64, force: bool, listed: Option<&str>) -> Result<Closing<TabCloseAnswer>, String> {
         let (panes, tabs) = {
             let workspace = self.workspace.lock().unwrap();
             let all = || workspace.windows.iter().flat_map(|window| &window.tabs);
@@ -100,10 +100,15 @@ impl FakeMac {
             return Err("this is the last tab: closing it would quit NyX on the Mac".into());
         }
         let commands: Vec<String> = panes.iter().filter_map(|pane| if *pane == AGENT { Some("agent".into()) } else { self.shells.lock().unwrap().get(pane)?.running.clone() }).collect();
-        if !force && !commands.is_empty() {
-            return Ok(TabCloseAnswer::Running { commands, others: 0 });
+        if !commands.is_empty() && (!force || listed.is_some_and(|listed| listed != word(&commands))) {
+            return Ok(Closing { listed: Some(word(&commands)), answer: TabCloseAnswer::Running { commands, others: 0 } });
         }
         panes.into_iter().for_each(|pane| self.remove(pane));
-        Ok(TabCloseAnswer::Closed)
+        Ok(TabCloseAnswer::Closed.into())
     }
+}
+
+/// Stands for `commands`.
+pub fn word(commands: &[String]) -> String {
+    format!("{} of {}", commands.len(), commands.join(", "))
 }

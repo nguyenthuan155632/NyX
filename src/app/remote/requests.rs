@@ -10,6 +10,7 @@ use crate::pilot::payload::Payload;
 use crate::agents::commands::in_parts;
 use crate::pilot::Way;
 use crate::remote::host::{Reply, TYPING, too_late};
+use crate::remote::saying::clean;
 
 /// How long after an agent read a text Return is pressed: one that comes with
 /// the text may be taken for a part of it.
@@ -23,7 +24,7 @@ pub(super) struct Typing {
     rest: Option<Payload>,
     /// When Return is pressed, once the text was read.
     press: Option<Instant>,
-    /// All of it, as the phone sent it.
+    /// All of it, as it is typed.
     said: String,
     asked: Instant,
     reply: Reply,
@@ -70,17 +71,17 @@ impl App {
 
     /// The same for the agent `to` and nobody else, once it is seen that it can take it.
     pub(super) fn type_for_agent(&mut self, to: Agent, said: &str, asked: Instant, reply: Reply) {
-        let id = to.pane;
+        let (id, said) = (to.pane, clean(said));
         // What was said to it before does not go after this, or send it.
         self.end_words_to(id);
-        if Payload::plain(said).is_empty() {
+        if said.is_empty() {
             return drop(reply.try_send(self.press_return(to)));
         }
-        let (first, rest) = in_parts(said);
+        let (first, rest) = in_parts(&said);
         match deliver(self.panes.get(&id), to, &Payload::plain(&first), self.went()) {
             Ok(way) => {
                 let rest = rest.map(|rest| Payload::plain(&rest));
-                self.remote.typing.push(Typing { to, way, rest, press: None, said: said.into(), asked, reply });
+                self.remote.typing.push(Typing { to, way, rest, press: None, said, asked, reply });
                 self.typed();
                 if let Some(pane) = self.panes.get(&id) {
                     self.redraw(pane.window);

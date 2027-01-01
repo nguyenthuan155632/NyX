@@ -1,9 +1,10 @@
 //! The menu of a tab, for a phone: its name, and closing it.
 
-use nyx_remote::{CloseAnswer, TabCloseAnswer};
+use nyx_remote::{CloseAnswer, Closing, TabCloseAnswer};
 
 use super::terminals::in_time;
 use super::*;
+use crate::remote::losses::{self, Lost};
 
 const GONE: &str = "this tab is closed";
 const LAST_PANE: &str = "this is the last pane: closing it would quit NyX on the Mac";
@@ -50,8 +51,13 @@ impl App {
         all.into_iter().all(|id| ids.contains(&id) || gone.contains(&id))
     }
 
-    /// What would be lost with pane `id`, if anything, as it is told to a phone.
-    fn lost_with(&self, id: u64) -> Option<Option<String>> {
+    /// What would be lost with the panes `ids`, as it is told to a phone.
+    fn lost_with(&self, ids: &[u64]) -> Vec<Lost> {
+        ids.iter().filter_map(|&id| Some((id, self.lost_in(id)?))).collect()
+    }
+
+    /// The same of one pane, if anything.
+    fn lost_in(&self, id: u64) -> Option<Option<String>> {
         let pane = self.panes.get(&id)?;
         // That something runs, and not what.
         if self.agents.is_kept(id) {
@@ -66,42 +72,42 @@ impl App {
     }
 
     /// Closes pane `id`. Nobody is asked on the Mac: what would be lost is told
-    /// to the phone, which can say `force` then.
-    pub(super) fn close_for_phone(&mut self, event_loop: &ActiveEventLoop, id: u64, force: bool, asked: Instant) -> Result<CloseAnswer, String> {
+    /// to the phone, which can say `force` then, for that alone with the word `listed`.
+    pub(super) fn close_for_phone(&mut self, event_loop: &ActiveEventLoop, id: u64, force: bool, listed: Option<&str>, asked: Instant) -> Result<Closing<CloseAnswer>, String> {
         in_time(asked)?;
         self.panes.get(&id).ok_or("this pane is closed")?;
         // NyX quits with its last pane, and nobody is at the Mac to start it.
         if self.would_quit(&[id]) {
             return Err(LAST_PANE.into());
         }
-        if let Some(command) = self.lost_with(id).filter(|_| !force) {
-            return Ok(CloseAnswer::Running { command });
+        let running = |mut runs: Vec<Option<String>>| CloseAnswer::Running { command: runs.pop().flatten() };
+        if let Some(told) = losses::told(self.lost_with(&[id]), force, listed, running) {
+            return Ok(told);
         }
         self.close_pane(event_loop, id);
         self.drive_closing(event_loop);
-        Ok(CloseAnswer::Closed)
+        Ok(CloseAnswer::Closed.into())
     }
 
     /// The same for a tab with all its panes, of which the phone hears at once.
-    pub(super) fn close_tab_for_phone(&mut self, event_loop: &ActiveEventLoop, tab: u64, force: bool, asked: Instant) -> Result<TabCloseAnswer, String> {
+    pub(super) fn close_tab_for_phone(&mut self, event_loop: &ActiveEventLoop, tab: u64, force: bool, listed: Option<&str>, asked: Instant) -> Result<Closing<TabCloseAnswer>, String> {
         in_time(asked)?;
         let (wid, index) = self.tab_at(tab)?;
         let ids = self.windows.get(&wid).map(|win| win.tabs[index].tree.ids()).ok_or(GONE)?;
         if self.would_quit(&ids) {
             return Err(LAST_TAB.into());
         }
-        let runs: Vec<Option<String>> = ids.iter().filter_map(|id| self.lost_with(*id)).collect();
-        if !force && !runs.is_empty() {
-            return Ok(listed(runs));
+        if let Some(told) = losses::told(self.lost_with(&ids), force, listed, running) {
+            return Ok(told);
         }
         self.close_tab(event_loop, wid, index);
         self.drive_closing(event_loop);
-        Ok(TabCloseAnswer::Closed)
+        Ok(TabCloseAnswer::Closed.into())
     }
 }
 
 /// What runs in the panes of a tab, with those of which the name is not told counted.
-fn listed(runs: Vec<Option<String>>) -> TabCloseAnswer {
+fn running(runs: Vec<Option<String>>) -> TabCloseAnswer {
     let all = runs.len();
     let commands: Vec<String> = runs.into_iter().flatten().collect();
     TabCloseAnswer::Running { others: (all - commands.len()) as u32, commands }
@@ -114,7 +120,7 @@ mod tests {
     #[test]
     fn a_phone_hears_of_all_that_runs_and_of_some_only_that_it_does() {
         let some = |name: &str| Some(name.to_string());
-        assert_eq!(listed(vec![some("pnpm dev"), None, some("claude")]), TabCloseAnswer::Running { commands: vec!["pnpm dev".into(), "claude".into()], others: 1 });
-        assert_eq!(listed(vec![None]), TabCloseAnswer::Running { commands: vec![], others: 1 });
+        assert_eq!(running(vec![some("pnpm dev"), None, some("claude")]), TabCloseAnswer::Running { commands: vec!["pnpm dev".into(), "claude".into()], others: 1 });
+        assert_eq!(running(vec![None]), TabCloseAnswer::Running { commands: vec![], others: 1 });
     }
 }

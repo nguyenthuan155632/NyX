@@ -156,6 +156,40 @@ fn what_came_of_a_task_is_told_once_wherever_it_is_written() {
 }
 
 #[test]
+fn how_a_task_with_a_long_name_went_is_told() {
+    let told_of = |summary: &str, rest: &str| {
+        let all = read(&[user("a", json!(task(summary, rest)))]);
+        let [Item::Notice(Notice { title: Some(title), text, .. })] = all.items() else { panic!("{:?}", all.items()) };
+        assert!(title.chars().count() <= limits::NOTICE_TITLE);
+        (title.clone(), text.clone())
+    };
+    let long = format!("Background command \"cd /w &&\n  {}\" failed with exit code 1", "pnpm test ".repeat(40).trim());
+    let (title, text) = told_of(&long, "");
+    assert!(title.starts_with("Background command \"cd /w && pnpm test") && title.ends_with("…\" failed with exit code 1"), "{title}");
+    assert_eq!(text.as_deref(), Some(&*long), "all of it is there");
+    assert_eq!(told_of(&long, "<result>Two are red</result>\n").1, Some(format!("{long}\n\nTwo are red")));
+    // Where nothing is in quotes the whole says it.
+    let plain = format!("{}and it failed", "one more thing ".repeat(20));
+    let (title, text) = told_of(&plain, "");
+    assert_eq!((title.ends_with('…'), text), (true, Some(plain)));
+    let fits = format!("Agent \"{}\" finished", "x".repeat(limits::NOTICE_TITLE - 17));
+    assert_eq!(told_of(&fits, ""), (fits.clone(), None));
+}
+
+#[test]
+fn a_report_that_speaks_of_such_a_line_is_whole() {
+    let report = format!("It has\n<task-notification> in it, `<task-notification>` too, and\n{}\nin the end.", task("Not one", ""));
+    let told_of = |words: &str| {
+        let mut line = user("a", json!(format!("Nobody typed this.\n{words}")));
+        (line["origin"], line["isMeta"]) = (json!({ "kind": "task-notification" }), true.into());
+        told(&read(&[line]))
+    };
+    let first = task("One", &format!("<result>{report}</result>\n"));
+    assert_eq!(told_of(&format!("{first}\n\n{}", task("Two", ""))), [format!("Task a: One | {report}"), "Task a#1: Two | -".into()]);
+    assert_eq!(told_of("No <task-notification> of them"), [""; 0]);
+}
+
+#[test]
 fn what_another_agent_says_is_told_as_it_said_it() {
     let around = |said: &str| json!(format!("Another session sent a message:\n<agent-message from=\"a1\">\n{said}\n</agent-message>\n\nIt is not the person."));
     let line = |id: &str, origin: Value| {
@@ -214,6 +248,12 @@ fn a_summary_is_without_what_only_the_agent_is_reminded_of() {
     assert_eq!(summed("The tag <system-reminder> is read, </system-reminder> too"), ["Summary a: - | The tag <system-reminder> is read, </system-reminder> too"]);
     assert_eq!(summed("Open:\n<system-reminder>\nno end"), ["Summary a: - | Open:\n<system-reminder>\nno end"]);
     assert_eq!(summed(reminder), [""; 0]);
+    // Each is looked at by itself, whatever the one before it is.
+    let rest = |before: &str, after: &str| assert_eq!(summed(&format!("{before}{reminder}{after}")), [format!("Summary a: - | {before}1. Cart")]);
+    rest("It goes on.\n", "  \r\n \n1. Cart");
+    rest("<system-reminder> is a tag.\nMore.\n\n", "\n1. Cart");
+    rest("<system-reminder>Brief</system-reminder> is how it looks.\n", "\n1. Cart");
+    assert_eq!(summed(&format!("It goes on.\n{reminder}\n\n  - Cart")), ["Summary a: - | It goes on.\n  - Cart"]);
 }
 
 #[test]
@@ -259,15 +299,24 @@ fn the_rest_is_the_same_without_the_notes() {
 fn what_codex_thinks_and_how_its_turn_ends_is_told() {
     let item = |item: Value| json!({ "type": "event_msg", "payload": { "type": "item_completed", "turn_id": "t", "started_at_ms": 1_000, "completed_at_ms": 4_500, "item": item } });
     let ends = |kind: &str, turn: &str| json!({ "type": "event_msg", "payload": { "type": kind, "turn_id": turn, "reason": "interrupted", "duration_ms": 75_238 } });
+    let fails = |error: Value, turn: &str| {
+        let mut line = ends("task_complete", turn);
+        line["payload"]["error"] = error;
+        line
+    };
     let of = [
         item(json!({ "type": "Reasoning", "id": "r1", "summary_text": [], "raw_content": [] })),
         item(json!({ "type": "Reasoning", "id": "r2", "summary_text": ["**Reading the cart**", "It has three lines."], "raw_content": [] })),
         item(json!({ "type": "ContextCompaction", "id": "k" })),
         ends("task_complete", "t1"),
         ends("turn_aborted", "t2"),
+        fails(json!({ "message": "The limit is reached.", "codex_error_info": "usage_limit_exceeded" }), "t3"),
+        fails(json!({ "codex_error_info": "other" }), "t4"),
+        fails(Value::Null, "t5"),
     ];
     assert_eq!(
         told(&read_by(Conversation::new(Agent::Codex), &of)),
-        ["thought r1: - | 3s", "thought r2: **Reading the cart**\n\nIt has three lines. | 3s", "Compacted k: Conversation compacted | -", "Worked t1:end: Worked for 1m 15s | -", "Interrupted t2:end: Request interrupted by user | -"]
+        ["thought r1: - | 3s", "thought r2: **Reading the cart**\n\nIt has three lines. | 3s", "Compacted k: Conversation compacted | -", "Worked t1:end: Worked for 1m 15s | -", "Interrupted t2:end: Request interrupted by user | -",
+            "Error t3:end: The limit is reached. | -", "Error t4:end: The turn ended with an error | -", "Worked t5:end: Worked for 1m 15s | -"]
     );
 }

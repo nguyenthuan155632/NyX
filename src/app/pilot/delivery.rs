@@ -451,6 +451,7 @@ pub(in crate::app) fn deliver(pane: Option<&Pane>, to: Agent, text: &Payload, to
         nyx_pty::WriteError::Closed => Refused::Closed,
         nyx_pty::WriteError::Full => Refused::Busy,
     })?;
+    pane.kept.typed.set(true);
     // Its prompt shows, for the person to send it.
     guard.term.scroll_display(Scroll::Bottom);
     let whole = sent.clone();

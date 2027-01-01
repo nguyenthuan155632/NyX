@@ -111,7 +111,9 @@ fn a_phone_without_notes_has_as_many_of_the_rest() {
     let page = new.agent_older(7, "701", 4, LONG).unwrap();
     assert_eq!((ids(&page.items), page.more), (vec!["697", "698", "699", "700"], true));
     let page = old.agent_older(7, "303", 4, LONG).unwrap();
-    assert_eq!((ids(&page.items), page.more), (vec!["291", "294", "297", "300"], true));
+    assert_eq!((ids(&page.items), page.more), (vec!["300"], true), "what is left of four");
+    let page = old.agent_older(7, "300", 2, LONG).unwrap();
+    assert_eq!((ids(&page.items), page.more), (vec!["294", "297"], true), "the last of those that came with them");
     let page = old.agent_older(7, "9", 50, LONG).unwrap();
     assert_eq!((ids(&page.items), page.more), (vec!["0", "3", "6"], false));
     assert!(refused(old.agent_older(7, "nothing", 4, LONG)).contains("no such item"));
@@ -130,12 +132,20 @@ fn a_page_of_notes_only_is_not_taken_for_the_beginning() {
     // An error is told, unless there is something to give.
     let fails_at = |place: &'static str| move |before: &str, count: u32| if before == place { Err("not now".to_owned()) } else { read(before, count) };
     assert_eq!(plain_page("z", 1, fails_at("999")), Err("not now".into()));
+    // Once there is something nothing more is read for it.
+    let asked = std::cell::Cell::new(0);
     let some = [message("a", "x"), thought("b"), message("c", "x"), thought("d")];
-    let read = |before: &str, _| if before == "z" { Ok(AgentPage { items: some.to_vec(), more: true }) } else { Err("not now".into()) };
-    let page = plain_page("z", 3, read).unwrap();
-    assert_eq!((ids(&page.items), page.more), (vec!["a", "c"], true));
-    // A host that gives nothing and says there is more is not asked for ever.
-    assert!(plain_page("z", 3, |_, _| Ok(AgentPage { items: vec![], more: true })).unwrap().items.is_empty());
+    let counts = |page: AgentPage| {
+        asked.set(asked.get() + 1);
+        Ok(page)
+    };
+    let page = plain_page("z", 50, |_, _| counts(AgentPage { items: some.to_vec(), more: true })).unwrap();
+    assert_eq!((ids(&page.items), page.more, asked.take()), (vec!["a", "c"], true, 1));
+    // A host that gives nothing, or notes without end, is not asked for ever.
+    assert!(plain_page("z", 3, |_, _| counts(AgentPage { items: vec![], more: true })).unwrap().items.is_empty());
+    assert_eq!(asked.take(), 1);
+    let page = plain_page("z", 3, |_, _| counts(AgentPage { items: vec![thought("b")], more: true })).unwrap();
+    assert_eq!((page, asked.take()), (AgentPage { items: vec![], more: true }, 8));
 }
 
 #[test]

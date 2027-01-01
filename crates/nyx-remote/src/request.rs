@@ -40,8 +40,15 @@ pub enum Request {
     /// Give the tab with this id a name; an empty one takes it away again.
     RenameTab { tab: u64, name: String },
     /// Close this tab with all its panes. Without `force`, not when something runs in
-    /// one. The reply has a [`TabCloseAnswer`](crate::TabCloseAnswer).
-    CloseTab { tab: u64, force: bool },
+    /// one. The reply has a [`TabCloseAnswer`](crate::TabCloseAnswer), as a
+    /// [`Closing`](crate::Closing). `listed` is what such a reply had: with it `force` is
+    /// only for what was listed there.
+    CloseTab {
+        tab: u64,
+        force: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        listed: Option<String>,
+    },
     /// Type `text` into the pane of an agent that waits, and press Return.
     Answer { pane: u64, text: String },
     /// Unpair this phone. The Mac replies and closes the connection.
@@ -80,8 +87,13 @@ pub enum Request {
     /// Open a pane to the right of this one, or below it.
     PaneSplit { pane: u64, right: bool },
     /// Close this pane. Without `force`, not when something runs in it. The
-    /// reply has a [`CloseAnswer`](crate::CloseAnswer).
-    PaneClose { pane: u64, force: bool },
+    /// reply has a [`CloseAnswer`](crate::CloseAnswer), and `listed` is as for a tab.
+    PaneClose {
+        pane: u64,
+        force: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        listed: Option<String>,
+    },
     /// Send the conversation of the agent in this pane now and whenever it
     /// changes. The reply has an [`AgentView`](crate::AgentView).
     AgentOpen { pane: u64 },

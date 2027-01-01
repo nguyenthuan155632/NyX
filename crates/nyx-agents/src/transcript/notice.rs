@@ -6,8 +6,6 @@
 //! lines that no person wrote. One that came while the agent worked is an `attachment`
 //! instead, as [what the person says then](super::queue) is, and never both.
 
-use std::ops::Range;
-
 use serde_json::{Map, Value};
 
 use super::subagent::{NOTICE, report, tag};
@@ -87,6 +85,13 @@ impl Notice {
     }
 }
 
+/// A title of these three, of which `middle` is the one that gives way when it is too long:
+/// what came of something stands at the end.
+pub(super) fn around(start: &str, middle: &str, end: &str) -> String {
+    let room = limits::NOTICE_TITLE.saturating_sub(start.chars().count() + end.chars().count());
+    format!("{start}{}{end}", one_line(middle, room))
+}
+
 fn rows(notices: impl IntoIterator<Item = Notice>) -> Vec<Row> {
     notices.into_iter().map(Row::Notice).collect()
 }
@@ -118,22 +123,33 @@ pub(super) fn of_system(id: &str, top: &Map<String, Value>) -> Vec<Row> {
 /// The summary that the agent goes on from. What Claude Code reminds the agent of in it
 /// is not for the person: the terminal does not show it either.
 pub(super) fn of_summary(id: &str, text: &str) -> Vec<Row> {
-    let mut text = text.to_owned();
-    while let Some(block) = reminder(&text) {
-        text.replace_range(block, "");
-    }
-    rows(Notice::new(id, NoticeKind::Summary, None, Some(&text)))
+    rows(Notice::new(id, NoticeKind::Summary, None, Some(&without_reminders(text))))
 }
 
-/// Where the first reminder is that stands on lines of its own, with the empty lines after
-/// it. One that the text only speaks of is a part of it.
-fn reminder(text: &str) -> Option<Range<usize>> {
+/// `text` without the reminders that stand on lines of their own, and the empty lines after
+/// them. One that the text only speaks of is a part of it.
+fn without_reminders(text: &str) -> String {
+    const START: &str = "<system-reminder>";
     const END: &str = "</system-reminder>";
-    let is_first = |at: &usize| *at == 0 || text[..*at].ends_with('\n');
-    let start = text.match_indices("<system-reminder>").map(|(at, _)| at).find(is_first)?;
-    let end = start + text[start..].find(END)? + END.len();
-    let rest = &text[end..];
-    (rest.is_empty() || rest.starts_with('\n')).then(|| start..end + (rest.len() - rest.trim_start_matches('\n').len()))
+    let starts: Vec<usize> = begin_lines(text, START).collect();
+    let (mut kept, mut from) = (String::new(), 0);
+    for (i, &start) in starts.iter().enumerate() {
+        // The end after the next start is the end of that one.
+        let next = starts.get(i + 1).copied().unwrap_or(text.len());
+        let Some(end) = text[start..next].find(END).map(|at| start + at + END.len()) else { continue };
+        let rest = &text[end..];
+        if rest.lines().next().is_some_and(|line| !line.trim().is_empty()) {
+            continue;
+        }
+        kept += &text[from..start];
+        from = end + rest.split_inclusive('\n').take_while(|line| line.trim().is_empty()).map(str::len).sum::<usize>();
+    }
+    kept + &text[from..]
+}
+
+/// Where `tag` begins a line of `text`.
+fn begin_lines<'a>(text: &'a str, tag: &'a str) -> impl Iterator<Item = usize> + 'a {
+    text.match_indices(tag).map(|(at, _)| at).filter(move |&at| at == 0 || text[..at].ends_with('\n'))
 }
 
 /// Whether the words of a `user` line are that the person stopped the agent.
@@ -192,13 +208,39 @@ fn of_tasks(id: &str, text: &str) -> Vec<Row> {
     if text.starts_with(NOTICE) {
         return rows(of_task(id, text));
     }
-    let tasks = text.split(NOTICE).skip(1).filter_map(|task| of_task(id, task)).enumerate();
+    let tasks = tasks_in(text).into_iter().filter_map(|task| of_task(id, task)).enumerate();
     rows(tasks.map(|(i, task)| if i == 0 { task } else { Notice { id: format!("{id}#{i}"), ..task } }))
+}
+
+/// Each of them: the first one after the words before it, and every other one after the end
+/// of another. What one reports may have such a tag in it too.
+fn tasks_in(text: &str) -> Vec<&str> {
+    let mut starts: Vec<usize> = Vec::new();
+    for at in begin_lines(text, NOTICE) {
+        let follows = |last: &usize| {
+            let before = &text[*last..at];
+            before.trim_end().ends_with("</task-notification>") && before.rfind("<result>") <= before.rfind("</result>")
+        };
+        if starts.last().is_none_or(follows) {
+            starts.push(at);
+        }
+    }
+    let ends = starts.iter().skip(1).copied().chain([text.len()]);
+    starts.iter().zip(ends).map(|(&start, end)| &text[start..end]).collect()
 }
 
 fn of_task(id: &str, task: &str) -> Option<Notice> {
     // What it reports may have such words in it too.
     let head = &task[..task.find("<result>").unwrap_or(task.len())];
     let summary = tag(head, "summary").filter(|summary| !summary.is_empty())?;
-    Notice::new(id, NoticeKind::Task, Some(summary), report(task).or_else(|| tag(head, "event")))
+    let said = report(task).or_else(|| tag(head, "event"));
+    let line = one_line(summary, usize::MAX);
+    if line.chars().count() <= limits::NOTICE_TITLE {
+        return Notice::new(id, NoticeKind::Task, Some(&line), said);
+    }
+    // What was done is in quotes, most often a command, and how it went is after that.
+    let quoted = line.find('"').zip(line.rfind('"')).filter(|(start, end)| start < end);
+    let title = quoted.map(|(start, end)| around(&line[..=start], &line[start + 1..end], &line[end..]));
+    let whole = [Some(summary), said].into_iter().flatten().collect::<Vec<_>>().join("\n\n");
+    Notice::new(id, NoticeKind::Task, Some(title.as_deref().unwrap_or(&line)), Some(&whole))
 }

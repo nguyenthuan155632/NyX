@@ -11,9 +11,9 @@ use super::dispatch::Then;
 use super::pump::{self, fits};
 use super::shared::Shared;
 use super::terms::Viewer;
-use crate::clip;
+use crate::clip::{self, check};
 use crate::key::TermKey;
-use crate::limits::{MAX_HISTORY, MAX_PASTED, MAX_PICTURE_ID, MAX_SIDE, MAX_TERMS, MAX_TYPED};
+use crate::limits::{MAX_HISTORY, MAX_ID, MAX_PASTED, MAX_PICTURE_ID, MAX_SIDE, MAX_TERMS, MAX_TYPED};
 use crate::outbox::Outbox;
 use crate::picture;
 use crate::term::TermStatus;
@@ -146,6 +146,7 @@ pub(crate) fn resize(shared: &Shared, pane: u64, cols: u32, rows: u32) -> Outcom
     shared.host.term_resize(pane, cols, rows).map(Value::from)
 }
 
-pub(crate) fn close_pane(shared: &Shared, pane: u64, force: bool) -> Outcome {
-    shared.host.pane_close(pane, force).and_then(value)
+pub(crate) fn close_pane(shared: &Shared, pane: u64, force: bool, listed: Option<&str>) -> Outcome {
+    listed.map_or(Ok(()), |listed| check("listed", listed, MAX_ID))?;
+    shared.host.pane_close(pane, force, listed).and_then(value)
 }

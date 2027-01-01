@@ -769,6 +769,9 @@ fn the_text_for_a_pane_is_only_for_that_pane() {
     assert_eq!(deliver(Some(desk.pane(1)), Agent { pane: desk.ids[1], ..to }, &text, || ()).map(drop), Err(Refused::Replaced));
     assert_eq!(deliver(None, to, &text, || ()).map(drop), Err(Refused::Closed));
     assert_eq!((desk.told(0, "a"), desk.told(1, "b")), (String::new(), String::new()));
+    // A first prompt of a phone does not go behind it.
+    assert!(!desk.pane(0).kept.typed.get());
+    assert!(deliver(Some(desk.pane(0)), to, &text, || ()).is_ok() && desk.pane(0).kept.typed.get());
 }
 
 #[test]

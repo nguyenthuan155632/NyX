@@ -10,12 +10,12 @@ use std::time::Instant;
 use nyx_agents::{Agent, offer, start};
 use nyx_remote::{NewSession, SessionFolder, SessionModel, SessionOptions, SessionProgram};
 
-use super::host::{Event, Link};
+use super::host::{Event, Link, OPENING};
 use super::repos::id;
+use super::saying::clean;
 use super::starting::Start;
 use crate::agents::commands::Place;
 use crate::instance;
-use crate::pilot::payload::Payload;
 
 const SHELL: &str = "shell";
 const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
@@ -27,6 +27,7 @@ const NO_EFFORT: &str = "NyX does not offer this effort for a new session";
 const NO_MODE: &str = "NyX does not offer this mode for a new session";
 const PLAIN: &str = "a shell takes no model, no effort and no mode";
 const NO_PROMPT: &str = "a shell takes no prompt: it would run it";
+const NO_COMMAND: &str = "the agent would run what begins with ! in a shell: say it in words, or type it in the conversation";
 
 /// Most models of one agent that are remembered.
 const MODELS: usize = 20;
@@ -48,6 +49,20 @@ impl Models {
         self.0.insert(0, (agent, id.into()));
         let mut left = MODELS;
         self.0.retain(|(of, _)| *of != agent || left.checked_sub(1).inspect(|less| left = *less).is_some());
+    }
+
+    /// Those of `read` that are not known come after those that are: nothing says when an
+    /// agent ran with them last.
+    pub fn add(&mut self, read: impl IntoIterator<Item = (Agent, String)>) {
+        for (agent, id) in read {
+            if self.of(agent).count() < MODELS && !self.has(agent, &id) {
+                self.0.push((agent, id));
+            }
+        }
+    }
+
+    fn has(&self, agent: Agent, id: &str) -> bool {
+        self.of(agent).any(|known| known == id)
     }
 
     fn of(&self, agent: Agent) -> impl Iterator<Item = &str> {
@@ -111,7 +126,7 @@ pub fn options(open: &Open) -> SessionOptions {
 /// the [`options`] of this moment.
 pub fn wanted(new: &NewSession, open: &Open) -> Result<Session, String> {
     let folder = places(&open.folders).into_iter().find(|(id, _)| *id == new.folder).map(|(_, path)| path).ok_or(NO_FOLDER)?;
-    let prompt = new.prompt.as_deref().filter(|prompt| !Payload::plain(prompt).text().trim().is_empty());
+    let prompt = new.prompt.as_deref().map(clean).filter(|prompt| !prompt.trim().is_empty());
     if new.program == SHELL {
         if new.model.is_some() || new.effort.is_some() || new.mode.is_some() {
             return Err(PLAIN.into());
@@ -121,9 +136,12 @@ pub fn wanted(new: &NewSession, open: &Open) -> Result<Session, String> {
             None => Ok(Session { start: Start { folder, line: String::new() }, first: None }),
         };
     }
-    let agent = AGENTS.into_iter().find(|agent| agent.program() == new.program).ok_or(NO_PROGRAM)?;
+    let agent = agent_of(new).ok_or(NO_PROGRAM)?;
+    if prompt.as_ref().is_some_and(|prompt| prompt.trim_start().starts_with('!')) {
+        return Err(NO_COMMAND.into());
+    }
     let (model, effort, mode) = (new.model.as_deref(), new.effort.as_deref(), new.mode.as_deref());
-    if model.is_some_and(|model| open.models.of(agent).all(|known| known != model)) {
+    if model.is_some_and(|model| !open.models.has(agent, model)) {
         return Err(NO_MODEL.into());
     }
     if effort.is_some_and(|effort| !offer::efforts().contains(&effort)) {
@@ -133,31 +151,63 @@ pub fn wanted(new: &NewSession, open: &Open) -> Result<Session, String> {
         return Err(NO_MODE.into());
     }
     let info = offer::chosen(agent, model, effort, mode).ok_or(NO_MODEL)?;
-    Ok(Session { start: Start { folder, line: start::like(agent, &info) }, first: prompt.map(|text| First { agent, text: text.into() }) })
+    Ok(Session { start: Start { folder, line: start::like(agent, &info) }, first: prompt.map(|text| First { agent, text }) })
+}
+
+fn agent_of(new: &NewSession) -> Option<Agent> {
+    AGENTS.into_iter().find(|agent| agent.program() == new.program)
+}
+
+/// What is told when `starting` agents were not started yet and `waiting` others not told
+/// their first prompt, and the remote is turned off.
+pub fn dropped(starting: usize, waiting: usize) -> Option<String> {
+    let agents = match starting {
+        0 => None,
+        1 => Some("The agent was not started".to_string()),
+        _ => Some(format!("{starting} agents were not started")),
+    };
+    let prompts = match waiting {
+        0 => None,
+        1 => Some("The first prompt was not sent".to_string()),
+        _ => Some(format!("{waiting} first prompts were not sent")),
+    };
+    let what: Vec<String> = [agents, prompts].into_iter().flatten().collect();
+    (!what.is_empty()).then(|| format!("{}: phones cannot reach NyX any more", what.join(". ")))
 }
 
 impl Link {
-    fn open(&self) -> Result<Open, String> {
-        let mut open = self.ask(instance::ANSWER_WAIT, Event::Open)?;
-        for (pane, agent) in std::mem::take(&mut open.unsaid) {
-            if let Some(id) = self.talks.runs_with(pane).and_then(|info| info.model_id) {
-                open.models.saw(agent, &id);
-            }
+    /// Reads what the agents run with that do not say it. That can take seconds. The app
+    /// remembers it: it can be chosen also when that agent is gone.
+    fn read_models(&self, open: &mut Open) {
+        let model = |(pane, agent)| Some((agent, self.talks.runs_with(pane)?.model_id?));
+        let read: Vec<(Agent, String)> = std::mem::take(&mut open.unsaid).into_iter().filter_map(model).collect();
+        if !read.is_empty() {
+            open.models.add(read.clone());
+            self.tell(Event::Models(read));
         }
-        Ok(open)
     }
 
     pub(super) fn session_options_now(&self) -> Result<SessionOptions, String> {
-        Ok(options(&self.open()?))
+        let mut open = self.ask(instance::ANSWER_WAIT, Event::Open)?;
+        self.read_models(&mut open);
+        Ok(options(&open))
     }
 
     pub(super) fn start_session(&self, new: &NewSession) -> Result<u64, String> {
-        let session = wanted(new, &self.open()?)?;
+        // From here on: who asked gives up after a while, and may ask again.
+        let asked = Instant::now();
+        let mut open = self.ask(instance::ANSWER_WAIT, Event::Open)?;
+        if let (Some(agent), Some(model)) = (agent_of(new), new.model.as_deref())
+            && !open.models.has(agent, model)
+        {
+            self.read_models(&mut open);
+        }
+        let session = wanted(new, &open)?;
         if let Some(first) = &session.first {
             self.is_whole_there(Place::new(first.agent, session.start.folder.clone()), &first.text)?;
         }
-        let (window, asked) = (new.window, Instant::now());
-        self.ask(instance::ANSWER_WAIT, |reply| Event::NewSession { window, session, asked, reply })?
+        let window = new.window;
+        self.ask(OPENING.saturating_sub(asked.elapsed()), |reply| Event::NewSession { window, session, asked, reply })?
     }
 }
 

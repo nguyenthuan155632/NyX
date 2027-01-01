@@ -31,6 +31,7 @@ mod agent_tidy;
 mod base64;
 mod client;
 mod clip;
+mod closing;
 pub mod code;
 mod delta;
 mod file_name;
@@ -78,6 +79,7 @@ pub use agent::{
 };
 pub use agent_command::{AgentCommand, AgentCommands, CommandOpens, CommandSource};
 pub use client::{ConnectError, Credentials, Event, PairError, Paired, Pending, RequestError, Session, pair};
+pub use closing::Closing;
 pub use findings::{AgentTarget, Finding, FindingCheck, FindingLines, FindingRepair, FindingSide, FindingStatus, Review, ReviewState, Severity};
 pub use git::{ChangeKind, ChangedFile, CommitAnswer, CommitDone, DiffLine, DiscardKind, FileDiff, GitDiscarded, GitRefusal, GitStatus, Hunk, LineKind, Repo};
 pub use id::{DeviceId, Key};

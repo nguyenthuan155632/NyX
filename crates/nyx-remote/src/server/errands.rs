@@ -27,6 +27,9 @@ pub(crate) fn is_long(request: &Request) -> bool {
             | Request::GitUndoDiscard { .. }
             | Request::GitWriteMessage { .. }
             | Request::AgentCommands { .. }
+            | Request::AgentLike { .. }
+            | Request::SessionOptions
+            | Request::NewSession(_)
             | Request::AgentPicture { .. }
             | Request::TermPicture { .. }
             | Request::LookShot { .. }

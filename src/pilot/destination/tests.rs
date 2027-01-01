@@ -66,6 +66,20 @@ fn another_job_in_the_same_pane_is_not_the_one_chosen() {
     }
 }
 
+/// Of an agent that is several processes any can be seen first.
+#[test]
+fn another_process_of_an_agent_that_runs_is_not_another_agent() {
+    let mut child = std::process::Command::new("/bin/sleep").arg("30").spawn().unwrap();
+    let pid = child.id() as i32;
+    let agent = Job { kind: AgentKind::Claude, group: 5, pid, started: nyx_pty::process_started(pid).unwrap() };
+    let beside = Job { pid: 1, started: (1, 0), ..agent };
+    assert!(!agent.is_replaced_by(agent) && !agent.is_replaced_by(beside));
+    assert!(agent.is_replaced_by(Job { group: 6, ..beside }) && agent.is_replaced_by(Job { kind: AgentKind::Codex, ..beside }));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(agent.is_replaced_by(beside), "a script started the next one");
+}
+
 #[test]
 fn agents_that_would_be_called_the_same_are_told_apart() {
     let place = |project: &str, (window, tab, pane): (usize, usize, usize), kind| Place {

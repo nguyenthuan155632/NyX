@@ -140,7 +140,7 @@ question.
   to that program and no other, and Return only once it was read. When the agent has
   ended, has an editor open or does not take pasted text, nothing is typed and the phone
   is told why. For a shell, or another program that runs in it, text and Return go in one piece.
-  Control characters are taken out first.
+  Control characters and those that nobody sees are taken out before anything is looked at.
 - **Answer what an agent asks.** Allow, deny, choose, or say something else. Claude Code gets
   that through its hook, Codex as a key; see [Agents in a pane](agents.md#in-nyx). What is not
   asked any more is refused.
@@ -376,8 +376,8 @@ picks, and gets exactly one reply to each:
 
 The replies come in the order of the requests, but for those to what may take long:
 `git_refresh`, `git_commit`, `git_discard`, `git_undo_discard`, `git_write_message`,
-`findings_refresh`, `agent_picture`, `term_picture`,
-`look_shot` and `note_picture` are done beside the others, and their replies come when they are
+`findings_refresh`, `agent_commands`, `agent_like`, `session_options`, `new_session`, `agent_picture`,
+`term_picture`, `look_shot` and `note_picture` are done beside the others, and their replies come when they are
 done. There can be 4 of them under way. One more is refused, so a phone that shows many
 pictures asks for them a few at a time. What a phone began goes on when its connection ends, but
 for the wait for a commit message, and counts among the 16 that all phones have together.
@@ -392,7 +392,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | `{"t":"session_options","id":7}` | Reads what a [new session](#a-new-session) can be made of | The [options](#a-new-session) |
 | `{"t":"new_session","id":8,"window":1,"folder":"9f3c…","program":"claude"}`, with `model`, `effort`, `mode` and `prompt` where they are wanted | Opens a tab with it in the window with this id | `{"pane":12}` |
 | `{"t":"rename_tab","id":9,"tab":5,"name":"Shop"}` | Names [a tab](#a-tab). With an empty `name` it makes its title again | |
-| `{"t":"close_tab","id":10,"tab":5,"force":false}` | Closes [a tab](#a-tab) with all its panes. Without `force`, not when something runs in one | `{"type":"closed"}`, or `{"type":"running","commands":["pnpm dev"],"others":1}` |
+| `{"t":"close_tab","id":10,"tab":5,"force":false}`, with [`listed`](#what-was-listed) beside `force` | Closes [a tab](#a-tab) with all its panes. Without `force`, not when something runs in one | `{"type":"closed"}`, or `{"type":"running","commands":["pnpm dev"],"others":1,"listed":"5f0c9a7be21d4408"}` |
 | `{"t":"answer","id":4,"pane":7,"text":"yes"}` | Types the text into the pane of an agent that waits, and presses Return | |
 | `{"t":"ping","id":5}` | Keeps the connection open | `"pong"` |
 | `{"t":"forget","id":6}` | Unpairs this phone. The Mac replies and closes the connection | |
@@ -490,7 +490,8 @@ says what there is:
 - **The programs** are always these three. NyX does not know which are installed: where one is
   not, the shell says so in the tab.
 - **`models`** are those that agents ran with since this NyX started, the newest first, 20 at most for each
-  program. There is no list of all there are, so at first there may be none. `efforts` and `modes` are the
+  program. After them come those that only a transcript says, as of an agent without hooks. What was offered
+  once can be chosen also when its agent is gone. There is no list of all there are, so at first there may be none. `efforts` and `modes` are the
   words of [`info`](#what-it-runs-with). A list that is empty is left out.
 
 ```json
@@ -514,20 +515,28 @@ says what there is:
   | `NyX does not offer this model for a new session`, and the same with `effort` and `mode` | It is not among those of this program |
   | `a shell takes no model, no effort and no mode` | The program is `shell` |
   | `a shell takes no prompt: it would run it` | The same |
+  | `the agent would run what begins with ! in a shell: say it in words, or type it in the conversation` | The first thing in the prompt is a `!` |
+  | `NyX is busy` | The tab could not be opened within 6 seconds, for which a transcript may have to be read. It is not opened later: the phone can ask again |
   | `no tab could be opened: …`, `no shell could be started in the new tab` | It went wrong on the Mac |
 
 - **The first prompt is for the agent alone.** It is typed as a reply is, with Return once it was read, but only
   when the agent that was started has the terminal, is known to have a session, and has rested for a second.
   Before it has one Claude Code may ask whether the folder is to be trusted, and a Return would be an answer to
   that. So that question waits for the person, who can press the keys from the phone.
-- **It is dropped, and never typed into a shell,** when the agent ends, is told something else
-  first, or is not ready two minutes after its command was typed, and when the pane is closed or kept on the Mac.
+- **It is dropped, and never typed into a shell,** when the agent ends, also when another one runs in the pane
+  by then, when it is told something else first, or is not ready two minutes after its command was typed, and when
+  the pane is closed or kept on the Mac.
+  What a person types, pastes or says into the pane, at the Mac or from a phone, is something else once the
+  agent has a session: it stands in its prompt, and Return would send both. What was typed before is not.
+- When the remote is turned off it is dropped too, and an agent whose command was not typed yet is not
+  started.
   The status bar says so. The phone is not told: it keeps the text until it stands in the conversation as a prompt.
 - That an agent has a session is said by its hooks, or, for Claude Code without them, seen while a phone is
   connected. Codex says it before its first prompt only in the status line of [`nyx setup`](agents.md#in-nyx):
   without that the first prompt is always dropped.
 - A part of the name of a command, such as `/comp`, is refused before the tab is opened, as in a
-  reply. Control characters are taken out, and a prompt with nothing left is none.
+  reply. Control characters and those that nobody sees are taken out before that, and a prompt with nothing
+  left is none.
 
 ### A tab
 
@@ -539,10 +548,26 @@ With the feature `tab_menu`:
 - `close_tab` closes all panes of the tab, by the rules of `pane_close`. With `running` nothing was closed:
   `commands` is what runs, pane for pane, or `the editor, with unsaved changes in a.rs`. `others` is how many
   more there are whose name is not told, as of a pane that is kept on the Mac, and left out when there are none.
-  The person confirms once, and the phone sends it again with `force`.
+  The person confirms once, and the phone sends it again with `force` and `listed`.
 - Both are refused with `this tab is closed`, and `close_tab` with `this is the last tab: closing it would quit
   NyX on the Mac`. The pages of a [swarm](browser-swarm.md) that an agent in the tab started close with it, so they
   do not count as another tab.
+
+#### What was listed
+
+A `running` of `close_tab` and of `pane_close` has a `listed`, which stands for all that it lists. The
+phone sends it back as it is:
+
+```json
+{"t":"close_tab","id":10,"tab":5,"force":true,"listed":"5f0c9a7be21d4408"}
+{"t":"pane_close","id":10,"pane":7,"force":true,"listed":"5f0c9a7be21d4408"}
+```
+
+- **It closes only what the person was told of.** When something else would be lost by then, such as an
+  editor that was opened since, nothing is closed: a new `running` comes, with a new `listed`, to be
+  confirmed again. When nothing would be lost any more, it is closed.
+- `force` without `listed` closes whatever runs, as it did before there was one. A Mac from before then
+  sends none, and passes over one that it gets.
 
 ## The terminals
 
@@ -562,7 +587,7 @@ has these requests.
 | `{"t":"term_paste_file","id":11,"pane":7,"file":"9f3c…"}` | Pastes the path of a [picture or file that the phone sent](#pictures-and-files-from-a-phone), as a shell takes it and without Return. Only with the feature `upload` | |
 | `{"t":"term_resize","id":8,"pane":7,"cols":50,"rows":20}` | Gives the terminal another size | |
 | `{"t":"pane_split","id":9,"pane":7,"right":true}` | Opens a pane to the right, or below. It is in the next workspace | |
-| `{"t":"pane_close","id":10,"pane":7,"force":false}` | Closes the pane. Without `force`, not when something runs in it | `{"type":"closed"}`, or `{"type":"running","command":"vim"}`, where `command` may be null |
+| `{"t":"pane_close","id":10,"pane":7,"force":false}`, with [`listed`](#what-was-listed) beside `force` | Closes the pane. Without `force`, not when something runs in it | `{"type":"closed"}`, or `{"type":"running","command":"vim","listed":"5f0c9a7be21d4408"}`, where `command` may be null |
 
 `key` is `Enter`, `Tab`, `Esc`, `Backspace`, `Delete`, `Insert`, `Up`, `Down`,
 `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F12`, or a single
@@ -779,8 +804,9 @@ terminal says beside the conversation. They are items like the others, each in i
   `count` of `agent_older`.
 - **A phone without `agent_notes` in its [`knows`](#what-a-phone-knows)** gets none of them: not
   in `agent_open`, `agent_older` and `agent_sub`, nor in what changes. Only an `error` it gets as a `message`, with
-  the same id. It has 200 of the other
-  items, and a page with `count` of them, as before there were notes.
+  the same id. It has 200 of the other items. A page often has fewer than `count`, and may have more, but one
+  at least when there is one: `more` says whether to go on. Where very many notes come one after another it can
+  have none, with `more`.
 - A thought between two files that were read follows the one step that both are.
 
 ### What it runs with
@@ -870,7 +896,8 @@ goes with it, and that one is left as it is.
   long. Text for it is refused until the command was typed. Whether the agent then started
   is seen by its pane becoming an `agent`.
 - **It is refused** when the pane is closed ("this pane is closed"), has no agent that runs ("there is
-  no agent in this pane"), or is kept on the Mac, when the folder is not known or is gone, and when no
+  no agent in this pane"), or is kept on the Mac, when the tab could not be opened within 6 seconds, for which
+  the transcript may have to be read ("NyX is busy"), when the folder is not known or is gone, and when no
   tab could be opened ("no tab could be opened: …").
 
 ### Commands
@@ -897,6 +924,8 @@ ask for, and offer in the box for a reply:
   menu has lit for that, such as `/clear`. A name that nothing is like is sent, and the agent says that it does not know it.
   A `/` alone is refused too: the agent would run the first of its menu.
 - An agent that waits for an answer takes no command: the text is the answer.
+- A text that begins with `!` is a command of the shell for the agent, as when it is typed at the Mac. A reply
+  may be one. The first prompt of a [new session](#a-new-session) may not.
 - Nothing of what a command tells the agent is ever sent, only what its file says of itself. It is refused for a
   pane that is kept on the Mac, and where no agent is.
 - A Mac of before answers that it does not know the request.
@@ -1469,9 +1498,14 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   for 5 seconds where it never does. While the files of the shell run another program nothing is
   typed, and after 30 seconds it is given up, which the status bar says.
 - **A new session** is the same with what a phone chose. [`src/remote/sessions.rs`](../src/remote/sessions.rs)
-  makes the options and looks up the choice, on a thread of the server; the windows say only which folders are
-  open and which models were seen. Its first prompt waits in [`src/app/remote/sessions.rs`](../src/app/remote/sessions.rs),
+  makes the options and looks up the choice, on a thread of the server and apart from the other requests of the
+  phone; the windows say only which folders are open and which models were seen. Transcripts are read for the
+  options, and for a session only when its model is not known. Its first prompt waits in [`src/app/remote/sessions.rs`](../src/app/remote/sessions.rs),
   which looks every 200 ms; when it is typed or dropped is in [`src/remote/first.rs`](../src/remote/first.rs).
+  It is for the process that was seen there first (`Job::is_replaced_by`), and `Pane::type_in` notes that a person
+  typed something.
+- **What a phone says to an agent** is made clean in [`src/remote/saying.rs`](../src/remote/saying.rs), where it
+  comes in, and is refused there when it is a part of the name of a command.
 - **The repositories** ([`src/remote/repos.rs`](../src/remote/repos.rs)) are read with git on
   the threads of the server, which ask the windows only for the folders of the tabs. The id of one
   is made of its top folder, and is looked for among the open ones each time: no id leads
@@ -1518,8 +1552,8 @@ In NyX:
 | Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first, and nothing in a pane that is kept (`Agents::takes`). What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
 | Start another agent like one that is there | [`src/start.rs`](../crates/nyx-agents/src/start.rs) of `nyx-agents` for the command, [`src/remote/starting.rs`](../src/remote/starting.rs) for when it is refused or typed, [`src/app/remote/like.rs`](../src/app/remote/like.rs) for the tab | What is not known is left out, never guessed | `cargo test -p nyx-agents start`, and `cargo test --bin nyx -- remote::starting` |
 | Change what a new session can be made of | [`src/offer.rs`](../crates/nyx-agents/src/offer.rs) of `nyx-agents` for the words, [`src/remote/sessions.rs`](../src/remote/sessions.rs) for the folders and the choice | No text of a phone is a path or a part of a command: it is looked up among what is offered | `cargo test -p nyx-agents offer`, and `cargo test --bin nyx -- remote::sessions` |
-| Change when its first prompt is typed | [`src/remote/first.rs`](../src/remote/first.rs) | Never into a shell, and not before the agent has a session | `cargo test --bin nyx -- remote::first` |
-| Change what a phone does with a tab | [`src/app/remote/tab_menu.rs`](../src/app/remote/tab_menu.rs) | Nothing opens a sheet on the Mac, and NyX keeps its last pane | `cargo test --bin nyx -- remote::tab_menu` |
+| Change when its first prompt is typed | [`src/remote/first.rs`](../src/remote/first.rs) | Never into a shell, not before the agent has a session, and not behind what a person typed | `cargo test --bin nyx -- remote::first` |
+| Change what a phone does with a tab | [`src/app/remote/tab_menu.rs`](../src/app/remote/tab_menu.rs), and [`src/remote/losses.rs`](../src/remote/losses.rs) for what it has to confirm | Nothing opens a sheet on the Mac, and NyX keeps its last pane. What came up since the phone was told is not closed | `cargo test --bin nyx -- remote::tab_menu remote::losses` |
 | Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
 | Change what a phone does with a review | [`src/remote/reviews.rs`](../src/remote/reviews.rs) for what it reads, [`src/app/remote/findings.rs`](../src/app/remote/findings.rs) for what it says | Only what the person can say in the Git panel. A request goes to an agent through `deliver`, never to a shell | `cargo test --locked -p nyx --bin nyx remote::reviews`, and the same by hand |
 | Change what a phone can look at | [`src/app/remote/look.rs`](../src/app/remote/look.rs) for what there is and who may, [`src/remote/look.rs`](../src/remote/look.rs) for the picture | `page_of` and `all_seen` first: nothing private, and no pane that is kept. The thread of the windows waits for no picture, and a refusal names the switch | `cargo test --locked -p nyx --bin nyx look`, and [`tests/remote_live/look.rs`](../tests/remote_live/look.rs) by hand |

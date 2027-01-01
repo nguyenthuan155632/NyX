@@ -10,7 +10,7 @@ use super::mac::{Fake, Folder, Hand, LONG, Mac, times};
 use super::pictures::PNG;
 use crate::timing::Timing;
 use crate::{
-    CloseAnswer, Event, Host, Mime, Notice, Picture, Session, TermCursor, TermGone, TermHistory, TermInput, TermLine, TermPicture, TermRun, TermScreen, TermStatus, Workspace,
+    CloseAnswer, Closing, Event, Host, Mime, Notice, Picture, Session, TermCursor, TermGone, TermHistory, TermInput, TermLine, TermPicture, TermRun, TermScreen, TermStatus, Workspace,
     feature,
 };
 
@@ -131,9 +131,10 @@ impl Host for Shell {
         self.usual.act(format!("split {pane} {}", if right { "right" } else { "below" }))
     }
 
-    fn pane_close(&self, pane: u64, force: bool) -> Result<CloseAnswer, String> {
-        self.usual.act(format!("close {pane} {force}"))?;
-        Ok(self.runs.lock().unwrap().clone().filter(|_| !force).unwrap_or(CloseAnswer::Closed))
+    fn pane_close(&self, pane: u64, force: bool, listed: Option<&str>) -> Result<Closing<CloseAnswer>, String> {
+        self.usual.act(format!("close {pane} {force}{}", listed.map(|listed| format!(" as {listed}")).unwrap_or_default()))?;
+        let runs = self.runs.lock().unwrap().clone().filter(|_| !force || listed.is_some_and(|listed| listed != "now"));
+        Ok(runs.map_or(CloseAnswer::Closed.into(), |answer| Closing { answer, listed: Some("now".into()) }))
     }
 
     fn notice(&self, what: Notice) {

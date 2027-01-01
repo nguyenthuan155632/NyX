@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant, SystemTime};
 
 use nyx_remote::{
-    AgentAnswer, AgentCommands, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines, FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
+    AgentAnswer, AgentCommands, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, Closing, CommitAnswer, FileDiff, FindingLines, FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
     NewSession, Picture, Repo, Review, SessionOptions, Shot, Size, StepDetail, TabCloseAnswer, TermGone,
     TermHistory, TermInput, TermScreen, Upload, Workspace, feature,
 };
@@ -21,7 +21,7 @@ use super::repos::{self, Repos};
 use super::reviews::{Checks, Known};
 use super::route::Way;
 use crate::agents::NOBODY;
-use crate::agents::commands::{At, Cache, Place};
+use crate::agents::commands::{At, Cache};
 use crate::agents::talks::Talks;
 use super::screen::Screens;
 use super::sessions::{Open, Session};
@@ -36,10 +36,14 @@ pub enum Event {
     NewTab { window: u64, asked: Instant, reply: Reply },
     /// What a new session can be made of.
     Open(SyncSender<Open>),
+    /// What the transcripts of agents say they run with, for those that do not say it
+    /// themselves: a phone was offered it.
+    Models(Vec<(nyx_agents::Agent, String)>),
     /// A tab with this in it, whose pane is the answer.
     NewSession { window: u64, session: Session, asked: Instant, reply: SyncSender<Result<u64, String>> },
     RenameTab { tab: u64, name: String, asked: Instant, reply: Reply },
-    CloseTab { tab: u64, force: bool, asked: Instant, reply: SyncSender<Result<TabCloseAnswer, String>> },
+    /// `listed` stands for what the phone was told that runs there: see `super::losses`.
+    CloseTab { tab: u64, force: bool, listed: Option<String>, asked: Instant, reply: SyncSender<Result<Closing<TabCloseAnswer>, String>> },
     Answer { pane: u64, text: String, asked: Instant, reply: Reply },
     AgentAnswer { pane: u64, ask: String, answer: AgentAnswer, asked: Instant, reply: Reply },
     /// Which agent is in a pane, and where it works.
@@ -56,7 +60,7 @@ pub enum Event {
     PastePicture { pane: u64, picture: Sent, asked: Instant, reply: Reply },
     Input { pane: u64, input: TermInput, asked: Instant, reply: Reply },
     Split { pane: u64, right: bool, asked: Instant, reply: Reply },
-    Close { pane: u64, force: bool, asked: Instant, reply: SyncSender<Result<CloseAnswer, String>> },
+    Close { pane: u64, force: bool, listed: Option<String>, asked: Instant, reply: SyncSender<Result<Closing<CloseAnswer>, String>> },
     /// The folders of the open tabs.
     Folders(SyncSender<Vec<PathBuf>>),
     /// A phone changed something in the repository with this top folder.
@@ -96,6 +100,9 @@ pub type Reply = SyncSender<Result<(), String>>;
 pub const TYPING: Duration = Duration::from_secs(6);
 /// The same with pictures, each of which the agent reads by itself.
 pub const HANDING: Duration = Duration::from_secs(15);
+/// The same for a tab with an agent in it, for which a transcript may have to be read
+/// first. A phone waits for ten seconds, and would ask for a second one after that.
+pub const OPENING: Duration = Duration::from_secs(6);
 /// How long a picture may wait for its turn. It changes nothing, and whoever
 /// watches would see an error in its place each time NyX has much to do.
 pub const SEEING: Duration = Duration::from_secs(6);
@@ -116,7 +123,7 @@ pub struct Link {
     /// What the agents and the person say to each other.
     pub talks: Talks,
     /// What can be typed after a `/` to them.
-    commands: Cache,
+    pub(super) commands: Cache,
     pub repos: Repos,
     /// Where the findings of the reviews are by now.
     pub checks: Checks,
@@ -158,6 +165,10 @@ impl Link {
         }
     }
 
+    pub(super) fn tell(&self, event: Event) {
+        (self.send)(event);
+    }
+
     fn folders(&self) -> Result<Vec<PathBuf>, String> {
         self.ask(instance::ANSWER_WAIT, Event::Folders)
     }
@@ -181,25 +192,6 @@ impl Link {
 
     fn takes_pictures(&self) -> Result<(), String> {
         if self.ask(instance::ANSWER_WAIT, Event::Pictures)? { Ok(()) } else { Err(PICTURES_OFF.into()) }
-    }
-
-    /// Says no to `text` for the agent in `pane` when that is a part of the name of a
-    /// command. Whether there is an agent is for the thread of the windows to say.
-    fn is_whole(&self, pane: u64, text: &str) -> Result<(), String> {
-        if !text.trim_start().starts_with('/') {
-            return Ok(());
-        }
-        let at = self.ask(instance::ANSWER_WAIT, |reply| Event::AgentAt { pane, reply })?;
-        let place = at.ok().filter(|at| !at.asks).and_then(At::place);
-        place.map_or(Ok(()), |place| self.is_whole_there(place, text))
-    }
-
-    /// The same for an agent that is known to be at `place`.
-    pub(super) fn is_whole_there(&self, place: Place, text: &str) -> Result<(), String> {
-        if !text.trim_start().starts_with('/') {
-            return Ok(());
-        }
-        self.commands.of(place).refuses(text).map_or(Ok(()), Err)
     }
 
     fn takers(&self) -> Result<Vec<Taker>, String> {
@@ -264,15 +256,13 @@ impl Host for Link {
         self.ask(instance::ANSWER_WAIT, |reply| Event::RenameTab { tab, name, asked, reply })?
     }
 
-    fn close_tab(&self, tab: u64, force: bool) -> Result<TabCloseAnswer, String> {
-        let asked = Instant::now();
-        self.ask(instance::ANSWER_WAIT, |reply| Event::CloseTab { tab, force, asked, reply })?
+    fn close_tab(&self, tab: u64, force: bool, listed: Option<&str>) -> Result<Closing<TabCloseAnswer>, String> {
+        let (asked, listed) = (Instant::now(), listed.map(Into::into));
+        self.ask(instance::ANSWER_WAIT, |reply| Event::CloseTab { tab, force, listed, asked, reply })?
     }
 
     fn answer(&self, pane: u64, text: &str) -> Result<(), String> {
-        let asked = Instant::now();
-        self.is_whole(pane, text)?;
-        let text = text.to_string();
+        let (asked, text) = (Instant::now(), self.said(pane, text)?);
         self.ask(TYPING, |reply| Event::Answer { pane, text, asked, reply })?
     }
 
@@ -307,9 +297,9 @@ impl Host for Link {
         self.ask(instance::ANSWER_WAIT, |reply| Event::Split { pane, right, asked, reply })?
     }
 
-    fn pane_close(&self, pane: u64, force: bool) -> Result<CloseAnswer, String> {
-        let asked = Instant::now();
-        self.ask(instance::ANSWER_WAIT, |reply| Event::Close { pane, force, asked, reply })?
+    fn pane_close(&self, pane: u64, force: bool, listed: Option<&str>) -> Result<Closing<CloseAnswer>, String> {
+        let (asked, listed) = (Instant::now(), listed.map(Into::into));
+        self.ask(instance::ANSWER_WAIT, |reply| Event::Close { pane, force, listed, asked, reply })?
     }
 
     fn agent_view(&self, pane: u64) -> Result<AgentView, AgentGone> {
@@ -345,9 +335,7 @@ impl Host for Link {
     }
 
     fn agent_reply(&self, pane: u64, text: &str) -> Result<(), String> {
-        let asked = Instant::now();
-        self.is_whole(pane, text)?;
-        let text = text.to_string();
+        let (asked, text) = (Instant::now(), self.said(pane, text)?);
         self.ask(TYPING, |reply| Event::AgentReply { pane, text, asked, reply })?
     }
 
@@ -367,9 +355,7 @@ impl Host for Link {
     }
 
     fn agent_reply_with(&self, pane: u64, text: &str, files: &[String]) -> Result<(), String> {
-        let asked = Instant::now();
-        self.is_whole(pane, text)?;
-        let text = text.to_string();
+        let (asked, text) = (Instant::now(), self.said(pane, text)?);
         let pictures = files.iter().map(|file| self.uploads.find(file)).collect::<Result<_, _>>()?;
         self.ask(HANDING, |reply| Event::AgentPictures { pane, pictures, text, asked, reply })?
     }
@@ -390,10 +376,10 @@ impl Host for Link {
     }
 
     fn agent_like(&self, pane: u64) -> Result<u64, String> {
-        // This can take a moment, which is not the app's.
-        let read = self.talks.runs_with(pane);
+        // Reading can take a moment, and whoever asked waits for that as well.
         let asked = Instant::now();
-        self.ask(instance::ANSWER_WAIT, |reply| Event::AgentLike { pane, read, asked, reply })?
+        let read = self.talks.runs_with(pane);
+        self.ask(OPENING.saturating_sub(asked.elapsed()), |reply| Event::AgentLike { pane, read, asked, reply })?
     }
 
     fn git_repos(&self) -> Result<Vec<Repo>, String> {
@@ -563,43 +549,24 @@ mod tests {
                 Event::Input { pane, input, reply, .. } => drop(reply.try_send(if (pane, input) == (3, TermInput::Type("ls".into())) { Ok(()) } else { Err("no".into()) })),
                 Event::AgentLike { pane, reply, .. } => drop(reply.try_send(if pane == 3 { Ok(12) } else { Err(NOBODY.into()) })),
                 Event::RenameTab { tab, name, reply, .. } => drop(reply.try_send(if (tab, &*name) == (5, "Shop") { Ok(()) } else { Err("no".into()) })),
-                Event::CloseTab { force, reply, .. } => drop(reply.try_send(if force { Ok(TabCloseAnswer::Closed) } else { Err("no".into()) })),
+                Event::CloseTab { force, reply, .. } => drop(reply.try_send(if force { Ok(TabCloseAnswer::Closed.into()) } else { Err("no".into()) })),
                 Event::Split { pane, right, reply, .. } => drop(reply.try_send(if (pane, right) == (3, true) { Ok(()) } else { Err("no".into()) })),
-                Event::Close { force, reply, .. } => drop(reply.try_send(Ok(if force { CloseAnswer::Closed } else { CloseAnswer::Running { command: None } }))),
+                Event::Close { force, listed, reply, .. } => drop(reply.try_send(Ok(if force { CloseAnswer::Closed.into() } else { Closing { answer: CloseAnswer::Running { command: None }, listed } }))),
                 _ => {}
             }
             true
         });
         assert_eq!(link.term_input(3, TermInput::Type("ls".into())), Ok(()));
         assert_eq!((link.pane_split(3, true), link.pane_split(3, false)), (Ok(()), Err("no".into())));
-        assert_eq!((link.pane_close(3, true), link.pane_close(3, false)), (Ok(CloseAnswer::Closed), Ok(CloseAnswer::Running { command: None })));
+        assert_eq!((link.pane_close(3, true, None), link.pane_close(3, false, Some("as before"))), (Ok(CloseAnswer::Closed.into()), Ok(Closing { answer: CloseAnswer::Running { command: None }, listed: Some("as before".into()) })));
         assert_eq!((link.rename_tab(5, "Shop"), link.rename_tab(5, "")), (Ok(()), Err("no".into())));
-        assert_eq!((link.close_tab(5, true), link.close_tab(5, false)), (Ok(TabCloseAnswer::Closed), Err("no".into())));
+        assert_eq!((link.close_tab(5, true, None), link.close_tab(5, false, None)), (Ok(TabCloseAnswer::Closed.into()), Err("no".into())));
         assert_eq!((link.agent_like(3), link.agent_like(4)), (Ok(12), Err(NOBODY.into())));
         assert_eq!(link.term_screen(3), Err(TermGone::Closed), "no pane was named");
         assert!(link.term_history(3, 9, 9).is_err() && link.term_resize(3, 80, 24).is_err());
         assert_eq!(link.workspace(), Ok(Workspace::default()));
         assert_eq!(link.new_tab(9), Err("no window 9".into()));
         assert_eq!(link.answer(3, "yes"), Ok(()));
-    }
-
-    #[test]
-    fn every_way_to_an_agent_looks_whether_a_command_is_whole() {
-        let asked = Arc::new(std::sync::Mutex::new(0));
-        let seen = asked.clone();
-        let link = Link::new(move |event| {
-            if let Event::AgentAt { reply, .. } = event {
-                *seen.lock().unwrap() += 1;
-                let _ = reply.try_send(Err("nobody".into()));
-            }
-            true
-        });
-        // Nothing else is answered.
-        let ways: [&dyn Fn(&str) -> bool; 3] = [&|text| link.answer(3, text).is_err(), &|text| link.agent_reply(3, text).is_err(), &|text| link.agent_reply_with(3, text, &["none".into()]).is_err()];
-        for (at, way) in ways.iter().enumerate() {
-            assert!(way("/") && way("yes"));
-            assert_eq!(*asked.lock().unwrap(), at + 1);
-        }
     }
 
     #[test]

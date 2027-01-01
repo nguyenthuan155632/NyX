@@ -25,9 +25,14 @@ const LIMITS: DiffLimits = DiffLimits { max_lines: nyx_remote::limits::MAX_DIFF_
 #[derive(Default)]
 pub struct Repos(Mutex<HashMap<PathBuf, (String, Repo)>>);
 
-/// What a phone calls the repository at `root`. FNV-1a: the same in every NyX.
+/// What a phone calls the repository at `root`.
 pub fn id(root: &Path) -> String {
-    let hash = root.as_os_str().as_bytes().iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3));
+    hashed(root.as_os_str().as_bytes())
+}
+
+/// A short word for `bytes`. FNV-1a: the same in every NyX.
+pub(super) fn hashed(bytes: &[u8]) -> String {
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3));
     format!("{hash:016x}")
 }
 

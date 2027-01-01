@@ -63,6 +63,7 @@ const REQUESTS: &[&str] = &[
     r#"{"t":"new_session","id":1,"window":1,"folder":"a","program":"claude","model":"m","effort":"high","mode":"plan","prompt":"x"}"#,
     r#"{"t":"rename_tab","id":1,"tab":3,"name":"x"}"#,
     r#"{"t":"close_tab","id":1,"tab":3,"force":false}"#,
+    r#"{"t":"close_tab","id":1,"tab":3,"force":true,"listed":"5f0c"}"#,
     r#"{"t":"git_repos","id":1}"#,
     r#"{"t":"git_diff","id":1,"repo":"a","path":"b","staged":true}"#,
     r#"{"t":"git_stage","id":1,"repo":"a","paths":["b","c"]}"#,

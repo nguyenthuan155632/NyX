@@ -9,12 +9,12 @@ use super::*;
 use crate::agents::of_kind;
 use crate::pilot::destination::Held;
 use crate::pilot::payload::Payload;
-use crate::remote::host::too_late;
+use crate::remote::host::{OPENING, too_late};
 use crate::remote::starting::{LOOKS, Next, Start, like, next};
 
 /// A command for the shell of a tab that was just opened.
 pub(super) struct Starting {
-    pane: u64,
+    pub(super) pane: u64,
     line: String,
     since: Instant,
 }
@@ -23,7 +23,7 @@ impl App {
     /// Opens the tab, and says which pane it has. `read`: what the transcript of the agent
     /// in pane `id` says it runs with.
     pub(super) fn agent_like(&mut self, id: u64, read: Option<Info>, asked: Instant) -> Result<u64, String> {
-        if too_late(asked, instance::ANSWER_WAIT, Instant::now()) {
+        if too_late(asked, OPENING, Instant::now()) {
             return Err(instance::BUSY.into());
         }
         let pane = self.panes.get(&id).ok_or("this pane is closed")?;

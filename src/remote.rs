@@ -14,12 +14,14 @@ pub mod inlaid;
 pub mod keys;
 pub mod labels;
 pub mod look;
+pub mod losses;
 pub mod panel;
 pub mod prompts;
 pub mod qr;
 pub mod repos;
 pub mod reviews;
 pub mod route;
+pub mod saying;
 pub mod screen;
 pub mod sessions;
 pub mod shape;
@@ -47,6 +49,9 @@ pub struct Kept {
     /// The person went to the pane since its last command ended: how that went
     /// is not told any more.
     pub looked: bool,
+    /// A person put something in since it was seen last whether a first prompt can go
+    /// there (see `first`).
+    pub typed: std::cell::Cell<bool>,
 }
 
 /// `time` in seconds since 1970, as phones are told it.

@@ -6,11 +6,11 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use nyx_vt::TermMode;
 
-use super::terminals::in_time;
 use super::*;
 use crate::agents::of_kind;
 use crate::remote::first::{Front, LOOKS, Look, Next, Waits};
-use crate::remote::sessions::{First, Open, Session};
+use crate::remote::host::{OPENING, too_late};
+use crate::remote::sessions::{First, Open, Session, dropped};
 
 /// A first prompt that waits for its agent.
 pub(super) struct Prompt {
@@ -29,9 +29,12 @@ impl App {
     pub(super) fn open_for_sessions(&self) -> Open {
         let told = |id: &u64| !self.agents.is_kept(*id);
         let (mut models, mut unsaid) = (self.remote.models.clone(), Vec::new());
-        for id in self.agents.panes().filter(told) {
+        // In one order each time: they are the newest last, and nobody said anything now.
+        let mut panes: Vec<u64> = self.agents.panes().filter(told).collect();
+        panes.sort_unstable();
+        for id in panes {
             match (self.agents.of(id).map(|known| known.state.agent), self.agent_runs_with(id).and_then(|info| info.model_id)) {
-                (Some(agent), Some(model)) => models.saw(agent, &model),
+                (Some(agent), Some(model)) => models.add([(agent, model)]),
                 (Some(agent), None) => unsaid.push((id, agent)),
                 (None, _) => {}
             }
@@ -51,7 +54,9 @@ impl App {
 
     /// Opens the tab, and says which pane it has.
     pub(super) fn session_for_phone(&mut self, window: u64, session: Session, asked: Instant) -> Result<u64, String> {
-        in_time(asked)?;
+        if too_late(asked, OPENING, Instant::now()) {
+            return Err(instance::BUSY.into());
+        }
         let wid = self.window_numbered(window)?;
         let pane = self.tab_with(wid, session.start)?;
         self.remote.first.extend(session.first.map(|first| Prompt { pane, first, since: None, waits: Waits::default(), sent: None }));
@@ -62,6 +67,16 @@ impl App {
     /// was to be told.
     pub(super) fn forget_first(&mut self, id: u64) {
         self.remote.first.retain(|prompt| prompt.pane != id);
+    }
+
+    /// The remote is off: nothing that a phone began goes on, and the person is told so.
+    pub(super) fn forget_sessions(&mut self) {
+        let starting: Vec<u64> = std::mem::take(&mut self.remote.starting).iter().map(|starting| starting.pane).collect();
+        let waits = |prompt: &Prompt| !starting.contains(&prompt.pane) && !prompt.sent.as_ref().is_some_and(|sent| sent.try_recv() == Ok(Ok(())));
+        let waiting = std::mem::take(&mut self.remote.first).iter().filter(|prompt| waits(prompt)).count();
+        if let Some(what) = dropped(starting.len(), waiting) {
+            self.say(what);
+        }
     }
 
     /// Hands a first prompt to its agent when that reads it. When to look again.
@@ -86,6 +101,8 @@ impl App {
                 Err(TryRecvError::Disconnected) => Ok(false),
             };
         }
+        // Seen with each look: what was typed before the agent had a session is no matter.
+        let typed = self.panes.get(&id).is_some_and(|pane| pane.kept.typed.take());
         if self.is_starting(id) {
             return Ok(true);
         }
@@ -98,14 +115,14 @@ impl App {
         }
         let to = self.agent_to_answer(id).ok().flatten().filter(|to| of_kind(to.job.kind) == prompt.first.agent);
         let front = match to {
-            Some(_) => Front::Agent,
+            Some(to) => Front::Agent(to.job),
             None if pane.pty.shell_in_foreground() => Front::Shell,
             None => Front::Other,
         };
         let known = self.agents.of(id).filter(|known| known.is_told() && known.state.agent == prompt.first.agent && known.state.session.is_some());
         let does = known.map(|known| known.state.status.clone());
         let reads = pane.mode().contains(TermMode::BRACKETED_PASTE) && takes == Ok(true) && !self.is_on_its_way(id);
-        match (prompt.waits.next(&Look { front, does, reads }, now.saturating_duration_since(since)), to) {
+        match (prompt.waits.next(&Look { front, does, reads, typed }, now.saturating_duration_since(since)), to) {
             (Next::GiveUp(why), _) => Err(why.into()),
             (Next::Type, Some(to)) => {
                 let (reply, sent) = mpsc::sync_channel(1);
@@ -116,5 +133,22 @@ impl App {
             }
             _ => Ok(true),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::teardown_tests::Held;
+
+    /// What NyX writes there by itself is not of a person.
+    #[test]
+    fn a_pane_knows_that_a_person_typed_there() {
+        let mut held = Held::new();
+        let id = held.terminal();
+        let pane = &held.panes[&id];
+        pane.write(&b"\x0c"[..]);
+        assert!(!pane.kept.typed.take());
+        pane.type_in(&b"y"[..]);
+        assert!(pane.kept.typed.take() && !pane.kept.typed.take());
     }
 }

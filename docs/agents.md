@@ -273,7 +273,8 @@ What holds:
   Claude Code puts around it for the agent.
 - **Files read one after another are one step**, `Read 3 files` with their names
   for its note, under the id of the first. What the agent thought between two of them, or a
-  notice, does not part them: it follows the step.
+  notice, does not part them: it follows the step. Nor does a prompt that was taken back. One that the
+  agent took up between them does. A conversation reads the same in whatever pages it is read.
 - **A command of Claude Code is a prompt**, as it was typed: `/compact keep the names`. What
   one of its own printed follows as a `Message`, without its colours and as a block of code
   when it has several lines. So does `Unknown command: /zzz`. A command of the shell is
@@ -303,10 +304,10 @@ What holds:
 | --- | --- | --- | --- |
 | `Interrupted` | A `user` line `[Request interrupted by user]`, or `… for tool use]` | Those words | |
 | `Compacted` | `system`, `compact_boundary` | `Conversation compacted` | |
-| `Summary` | A `user` line with `isCompactSummary` | | The whole summary, without the reminder in it |
+| `Summary` | A `user` line with `isCompactSummary` | | The whole summary, without the reminders that stand on lines of their own |
 | `Recap` | `system`, `away_summary` | | What was done so far |
 | `Info` | `system`, `informational`, but for one with the `level` `info` and for `Unknown command`, which is a `Message`; and `model_refusal_fallback`, when another model goes on | The first line | All of it, when there is more |
-| `Task` | `<task-notification>`, of a subagent or a command in the background | Its `<summary>` | Its `<result>`, or else its `<event>` |
+| `Task` | `<task-notification>`, of a subagent or a command in the background | Its `<summary>`. Of a long one what is in quotes is cut, so that how it went is there | Its `<result>`, or else its `<event>`; before that the whole `<summary>` when it was cut |
 | `Agent` | A line whose `origin` is a `peer`: another agent speaks to this one | The name of that agent, which can be its type, such as `Explore` | What it said, without what Claude Code puts around it |
 | `Worked` | `system`, `turn_duration` | `Worked for 2m 3s`; nothing for less than a second | |
 | `Scheduled` | `system`, `scheduled_task_fire` | The first line | As for `Info` |
@@ -318,6 +319,7 @@ An `attachment` is for the agent, but the terminal draws some
 
 | Type | `kind` and `title` | `text` |
 | --- | --- | --- |
+| `compact_file_reference` | `Info`, `Referenced file src/a.rs`: one that the agent knows of after the conversation was compacted | |
 | `file`, `directory` | `Info`, `Read a.md (12 lines)`, `Listed directory src/`: what the person named with an `@` | |
 | `invoked_skills` | `Info`, `Skills restored (loop, run)`, after the conversation was compacted | |
 | `task_status` | `Task`, `Task "Read the cart" completed in background`, or `failed`, `stopped`, `pending`, `still running in background` | |
@@ -328,16 +330,17 @@ An `attachment` is for the agent, but the terminal draws some
 
 - A title is one line of at most 200 characters. What says nothing is no notice.
 - `Task` and `Agent` come as a `user` line, or, while the agent works, as an `attachment` of
-  type `queued_command` alone. Several tasks in one line have the ids `id`, `id#1`, `id#2`.
+  type `queued_command` alone. Several tasks in one line have the ids `id`, `id#1`, `id#2`. One begins
+  a line, after the end of the one before: such a tag in what a task reports is a part of its report.
 - A notice of a task also changes the step that started the [subagent](#subagents), as before.
 - `stop_hook_summary` and every other `system` line give nothing, nor do the other attachments, such as
   `auto_mode`, `edited_text_file`, `hook_cancelled`, `plan_mode_exit`, `read_truncation_notice`, `skill_mention` and
   `blocked_prompts_withdrawn`: the terminal does not draw them. Nor does it draw lines of the types
   `pr-link`, `custom-title`, `declined-call` and `continued-in`, or the `No response requested.` of the model
   `<synthetic>`. Most of all these are not even parsed.
-- Of Codex there are `Compacted` (`ContextCompaction`), `Interrupted` (`turn_aborted`) and
-  `Worked` (`duration_ms` of `task_complete`). The last two have the id of the turn with `:end`
-  after it.
+- Of Codex there are `Compacted` (`ContextCompaction`), `Interrupted` (`turn_aborted`),
+  `Worked` (`duration_ms` of `task_complete`) and `Error` (`error` of `task_complete`, such as at a limit). All but
+  the first have the id of the turn with `:end` after it.
 - Only a phone that says it knows them gets thoughts and notices: see
   [the notes](remote.md#the-notes).
 
@@ -352,6 +355,7 @@ never becomes one. `src/transcript/queue.rs` in the crate reads the lines that t
 | `enqueue` without `content` | One waits, not which: the hooks of the prompt before it still ran. Then the line of that prompt comes after this one |
 | `attachment` of type `queued_command`, and `remove` with the reason `absorbed_mid_turn`, in either order | The agent read it within its turn, after a tool. No `user` line follows |
 | `dequeue`, then a `user` line with `"promptSource":"queued"`, or the lines of a command | The turn ended or was stopped, and it is the next prompt |
+| `dequeue`, then a `user` line with `isMeta` and `"promptSource":"system"` and without an `origin` | A schedule gave it, such as a `/loop`, and not the person: it is shown no more |
 | `popAll` with its `content` | The person took it back into the prompt at the Mac. Sent again it is a new `enqueue` |
 | Nothing | Claude Code ended before it read it |
 

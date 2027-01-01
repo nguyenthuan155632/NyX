@@ -115,7 +115,8 @@ fn requests_about_terminals_are_written_as_the_document_says() {
         (Request::TermPaste { pane: 7, text: "a\nb".into() }, json!({"t": "term_paste", "id": 4, "pane": 7, "text": "a\nb"})),
         (Request::TermResize { pane: 7, cols: 50, rows: 20 }, json!({"t": "term_resize", "id": 4, "pane": 7, "cols": 50, "rows": 20})),
         (Request::PaneSplit { pane: 7, right: true }, json!({"t": "pane_split", "id": 4, "pane": 7, "right": true})),
-        (Request::PaneClose { pane: 7, force: false }, json!({"t": "pane_close", "id": 4, "pane": 7, "force": false})),
+        (Request::PaneClose { pane: 7, force: false, listed: None }, json!({"t": "pane_close", "id": 4, "pane": 7, "force": false})),
+        (Request::PaneClose { pane: 7, force: true, listed: Some("5f0c".into()) }, json!({"t": "pane_close", "id": 4, "pane": 7, "force": true, "listed": "5f0c"})),
     ];
     for (request, written) in all {
         assert_eq!(serde_json::to_value(Call { id: 4, request: &request }).unwrap(), written);

@@ -41,13 +41,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use nyx_remote::{
-    AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, CommitAnswer, FileDiff, FindingLines,
+    AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, Closing, CommitAnswer, FileDiff, FindingLines,
     FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, NewSession, Note, Notice, Options, Pane, Picture, Repo, Review, Server, SessionOptions, Shot, State, StepDetail, Tab, TabCloseAnswer, TermColor, TermGone,
     TermHistory, TermInput, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
 };
 
 use album::Album;
 use changes::{Changes, Reviews};
+use sessions::word;
 use shell::{Outcome, Shell, run};
 use sights::{PAGE, Sights};
 use talk::{Said, Sent, Talk};
@@ -227,9 +228,9 @@ impl Host for FakeMac {
         self.rename(tab, name)
     }
 
-    fn close_tab(&self, tab: u64, force: bool) -> Result<TabCloseAnswer, String> {
-        println!("request: close tab {tab}, by force: {force}");
-        self.close(tab, force)
+    fn close_tab(&self, tab: u64, force: bool, listed: Option<&str>) -> Result<Closing<TabCloseAnswer>, String> {
+        println!("request: close tab {tab}, by force: {force}, as listed: {listed:?}");
+        self.close(tab, force, listed)
     }
 
     fn answer(&self, pane: u64, text: &str) -> Result<(), String> {
@@ -287,15 +288,16 @@ impl Host for FakeMac {
         Ok(())
     }
 
-    fn pane_close(&self, pane: u64, force: bool) -> Result<CloseAnswer, String> {
-        println!("request: close pane {pane}, by force: {force}");
+    fn pane_close(&self, pane: u64, force: bool, listed: Option<&str>) -> Result<Closing<CloseAnswer>, String> {
+        println!("request: close pane {pane}, by force: {force}, as listed: {listed:?}");
         let running = self.shells.lock().unwrap().get(&pane).ok_or(NO_PANE)?.running.clone();
         let running = if pane == AGENT { Some("agent".into()) } else { running };
-        if running.is_some() && !force {
-            return Ok(CloseAnswer::Running { command: running });
+        let now = running.clone().map(|command| word(&[command]));
+        if now.is_some() && (!force || listed.is_some_and(|listed| now.as_deref() != Some(listed))) {
+            return Ok(Closing { listed: now, answer: CloseAnswer::Running { command: running } });
         }
         self.remove(pane);
-        Ok(CloseAnswer::Closed)
+        Ok(CloseAnswer::Closed.into())
     }
 
     fn agent_view(&self, pane: u64) -> Result<AgentView, AgentGone> {

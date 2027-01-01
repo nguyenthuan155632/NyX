@@ -5,10 +5,10 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use super::agent_wire::requests;
-use super::mac::{Fake, Folder, Hand, LONG, Mac, refused, times, workspace};
+use super::mac::{Fake, Folder, Hand, LONG, Mac, refused, times, until, workspace};
 use crate::limits::{MAX_ID, MAX_LINE, MAX_OPTIONS, MAX_REPLY, MAX_REPOS};
 use crate::timing::Timing;
-use crate::{AgentStarted, Host, NewSession, Notice, Request, SessionFolder, SessionModel, SessionOptions, SessionProgram, TabCloseAnswer, Workspace, feature};
+use crate::{AgentStarted, Closing, Host, NewSession, Notice, Request, SessionFolder, SessionModel, SessionOptions, SessionProgram, TabCloseAnswer, Workspace, feature};
 
 struct Desk {
     usual: Arc<Fake>,
@@ -42,9 +42,12 @@ impl Host for Desk {
     fn rename_tab(&self, tab: u64, name: &str) -> Result<(), String> {
         self.usual.act(format!("{tab} is {name:?}"))
     }
-    fn close_tab(&self, tab: u64, force: bool) -> Result<TabCloseAnswer, String> {
-        self.usual.act(format!("close {tab} {force}"))?;
-        Ok(if force { TabCloseAnswer::Closed } else { self.closes.lock().unwrap().clone() })
+    fn close_tab(&self, tab: u64, force: bool, listed: Option<&str>) -> Result<Closing<TabCloseAnswer>, String> {
+        self.usual.act(format!("close {tab} {force}{}", listed.map(|listed| format!(" as {listed}")).unwrap_or_default()))?;
+        if force && listed.is_none_or(|listed| listed == "now") {
+            return Ok(TabCloseAnswer::Closed.into());
+        }
+        Ok(Closing { answer: self.closes.lock().unwrap().clone(), listed: Some("now".into()) })
     }
     fn notice(&self, what: Notice) {
         self.usual.notice(what);
@@ -83,7 +86,8 @@ fn what_is_asked_of_tabs_is_written_as_the_document_says() {
         (Request::NewSession(shell), r#"{"id":4,"t":"new_session","window":1,"folder":"9f3c","program":"shell"}"#),
         (Request::NewSession(claude()), r#"{"id":4,"t":"new_session","window":1,"folder":"9f3c","program":"claude","model":"claude-opus-5-6","effort":"high","mode":"plan","prompt":"Look\naround"}"#),
         (Request::RenameTab { tab: 3, name: "Shop".into() }, r#"{"id":4,"t":"rename_tab","tab":3,"name":"Shop"}"#),
-        (Request::CloseTab { tab: 3, force: false }, r#"{"id":4,"t":"close_tab","tab":3,"force":false}"#),
+        (Request::CloseTab { tab: 3, force: false, listed: None }, r#"{"id":4,"t":"close_tab","tab":3,"force":false}"#),
+        (Request::CloseTab { tab: 3, force: true, listed: Some("5f0c".into()) }, r#"{"id":4,"t":"close_tab","tab":3,"force":true,"listed":"5f0c"}"#),
     ]);
     let model = SessionModel { id: "claude-opus-5-6".into(), name: "Opus 5.6".into() };
     let programs = vec![
@@ -98,6 +102,12 @@ fn what_is_asked_of_tabs_is_written_as_the_document_says() {
     assert_eq!(json!(TabCloseAnswer::Closed), json!({"type": "closed"}));
     assert_eq!(json!(running(&["pnpm dev"], 0)), json!({"type": "running", "commands": ["pnpm dev"]}));
     assert_eq!(json!(running(&[], 2)), json!({"type": "running", "commands": [], "others": 2}));
+    let listed = Closing { answer: running(&["pnpm dev"], 1), listed: Some("5f0c".into()) };
+    assert_eq!(json!(listed), json!({"type": "running", "commands": ["pnpm dev"], "others": 1, "listed": "5f0c"}));
+    assert_eq!(json!(Closing::from(TabCloseAnswer::Closed)), json!({"type": "closed"}));
+    // A phone from before there was one passes over it, and one of a Mac from then has none.
+    assert_eq!(serde_json::from_value::<TabCloseAnswer>(json!(listed)).unwrap(), listed.answer);
+    assert_eq!(serde_json::from_value::<Closing<TabCloseAnswer>>(json!(listed.answer)).unwrap().listed, None);
     // A tab says it only when the person named it.
     let mut named = workspace("Shop");
     assert!(!json!(named).to_string().contains("named"));
@@ -123,6 +133,39 @@ fn a_phone_starts_a_session_and_sees_to_a_tab() {
     assert_eq!(refused(session.new_session(claude(), LONG)), "not now");
     assert_eq!(refused(session.rename_tab(3, "", LONG)), "not now");
     assert_eq!(refused(session.close_tab(3, true, LONG)), "not now");
+}
+
+#[test]
+fn a_tab_is_closed_as_it_was_listed() {
+    let (mac, _desk) = desk();
+    let session = mac.session(&mac.pair("Phone"));
+    let now = Closing { answer: running(&["pnpm dev"], 0), listed: Some("now".into()) };
+    assert_eq!(session.close_tab_listed(3, None, LONG).unwrap(), now);
+    assert_eq!(session.close_tab_listed(3, Some("before"), LONG).unwrap(), now, "something else runs there");
+    assert_eq!(session.close_tab_listed(3, Some("now"), LONG).unwrap(), TabCloseAnswer::Closed.into());
+    assert_eq!(*mac.host.done.lock().unwrap(), ["close 3 false", "close 3 true as before", "close 3 true as now"]);
+    assert!(refused(session.close_tab_listed(3, Some(&"x".repeat(MAX_ID + 1)), LONG)).contains("is too long"));
+}
+
+/// What agents run with may be read from long files first.
+#[test]
+fn a_new_session_holds_up_nothing_else() {
+    let (mac, desk) = desk();
+    let session = mac.session(&mac.pair("Phone"));
+    std::thread::scope(|scope| {
+        let hold = desk.options.lock().unwrap();
+        let options = scope.spawn(|| session.session_options(LONG));
+        until("it was asked for", || !mac.host.done.lock().unwrap().is_empty());
+        assert!(session.request(Request::Ping, LONG).unwrap().ok);
+        drop(hold);
+        assert!(options.join().unwrap().is_ok());
+        let hold = desk.wanted.lock().unwrap();
+        let started = scope.spawn(|| session.new_session(claude(), LONG));
+        until("it was asked for", || mac.host.done.lock().unwrap().len() == 2);
+        assert!(session.request(Request::Ping, LONG).unwrap().ok);
+        drop(hold);
+        assert!(started.join().unwrap().is_ok());
+    });
 }
 
 #[test]

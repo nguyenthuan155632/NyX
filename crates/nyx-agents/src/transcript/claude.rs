@@ -11,7 +11,7 @@
 use serde_json::{Map, Value};
 
 use super::picture::{Picture, PictureSource, inline};
-use super::queue::{self, From};
+use super::queue::{self, From, QueueNews};
 use super::result::{counted, diff, excerpt, of_command, output};
 use super::subagent::{self, SubAgent, millis};
 use super::notice::{Notice, NoticeKind};
@@ -50,7 +50,10 @@ pub(super) fn rows(line: &str, side: bool) -> Vec<Row> {
         let Some(text) = content.and_then(Value::as_str) else { return Vec::new() };
         return match subagent::told_more(&top, text).filter(|_| side) {
             Some(said) => prompt(id, said, Vec::new(), From::Unsaid, None).into_iter().collect(),
-            None => notice::of_user(id, &top, text),
+            None => {
+                let fired = said_by_schedule(&top, text).map(|text| Row::Queue(QueueNews::Fired { text }));
+                fired.into_iter().chain(notice::of_user(id, &top, text)).collect()
+            }
         };
     }
     let mut rows: Vec<Row> = Some(runs(&top)).filter(|info| !info.is_empty()).map(Row::Runs).into_iter().collect();
@@ -112,6 +115,13 @@ fn from(top: &Map<String, Value>) -> From {
         Some("queued") => From::Queue(top.get("sentAtMs").and_then(Value::as_u64)),
         _ => From::Unsaid,
     }
+}
+
+/// `text` as it waited, when a schedule gave it to the agent. That it did is told by
+/// another line.
+fn said_by_schedule(top: &Map<String, Value>, text: &str) -> Option<String> {
+    let is = top.get("promptSource").and_then(Value::as_str) == Some("system") && top.get("origin").is_none_or(Value::is_null);
+    said_by_person(text).filter(|_| is)
 }
 
 /// `text` as the person typed it, unless Claude Code wrote it.

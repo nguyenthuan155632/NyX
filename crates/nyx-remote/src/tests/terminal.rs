@@ -4,7 +4,7 @@ use super::mac::{LONG, Mac, refused, until};
 use super::raw::Raw;
 use super::shell::{MOMENT, Studio, ending, line};
 use crate::limits::{MAX_HISTORY, MAX_PASTED, MAX_SIDE, MAX_TERMS, MAX_TYPED};
-use crate::{CloseAnswer, Event, Request, Session, TermKey, TermStatus, feature};
+use crate::{CloseAnswer, Closing, Event, Request, Session, TermKey, TermStatus, feature};
 
 fn open(session: &Session, pane: u64) {
     session.term_open(pane, LONG).unwrap();
@@ -140,6 +140,10 @@ fn what_a_phone_does_reaches_the_app() {
     *mac.shell.runs.lock().unwrap() = Some(vim.clone());
     assert_eq!(session.pane_close(7, false, LONG), Ok(vim));
     assert_eq!(session.pane_close(7, true, LONG), Ok(CloseAnswer::Closed));
+    let now = Closing { answer: CloseAnswer::Running { command: Some("vim".into()) }, listed: Some("now".into()) };
+    assert_eq!(session.pane_close_listed(7, None, LONG), Ok(now.clone()));
+    assert_eq!(session.pane_close_listed(7, Some("before"), LONG), Ok(now));
+    assert_eq!(session.pane_close_listed(7, Some("now"), LONG), Ok(CloseAnswer::Closed.into()));
     let expected = [
         "Type(\"ls -l é\") into 7",
         "Key { key: Enter, ctrl: false, alt: false, shift: false } into 7",
@@ -150,6 +154,9 @@ fn what_a_phone_does_reaches_the_app() {
         "7 is 50 by 20",
         "close 7 false",
         "close 7 true",
+        "close 7 false",
+        "close 7 true as before",
+        "close 7 true as now",
     ];
     assert_eq!(*mac.host.done.lock().unwrap(), expected);
 

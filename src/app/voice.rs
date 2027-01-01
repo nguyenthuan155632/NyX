@@ -211,7 +211,7 @@ impl App {
             guard.term.scroll_display(Scroll::Bottom);
             guard.term.clear_selection();
         }
-        pane.write(bytes);
+        pane.type_in(bytes);
         self.redraw_bars();
     }
 
@@ -266,7 +266,7 @@ impl App {
             Spoken::Clear => b"\x15".to_vec(),
             Spoken::Nothing | Spoken::Off => return true,
         };
-        pane.write(bytes);
+        pane.type_in(bytes);
         self.redraw(pane.window);
         true
     }

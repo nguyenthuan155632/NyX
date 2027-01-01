@@ -42,6 +42,9 @@ fn what_was_read_for_a_prompt_is_told() {
     assert_eq!(file(json!({ "type": "text", "file": { "content": "x", "numLines": 12 } })), "Info a: Read a.md (12 lines) | -");
     assert_eq!(file(json!({ "type": "notebook", "file": { "cells": [1, 2] } })), "Info a: Read a.md (2 cells) | -");
     assert_eq!(file(json!({ "type": "image", "file": {} })), "Info a: Read a.md | -");
+    for path_only in [false, true] {
+        assert_eq!(says("compact_file_reference", json!({ "filename": "/w/a.md", "displayPath": "a.md", "pathOnly": path_only })), "Info a: Referenced file a.md | -");
+    }
     assert_eq!(says("directory", json!({ "displayPath": "src", "content": "a\nb" })), "Info a: Listed directory src/ | -");
     assert_eq!(says("invoked_skills", json!({ "skills": [{ "name": "loop", "content": "x" }, { "name": "run" }], "z": 1 })), "Info a: Skills restored (loop, run) | -");
 }
@@ -52,6 +55,10 @@ fn how_tasks_and_goals_are_is_told() {
     assert_eq!(task("completed"), "Task a: Task \"Read the cart\" completed in background | -");
     assert_eq!(task("running"), "Task a: Task \"Read the cart\" still running in background | -");
     assert_eq!((task("failed"), task("stopped"), task("killed")), ("Task a: Task \"Read the cart\" failed | -".into(), "Task a: Task \"Read the cart\" stopped | -".into(), String::new()));
+    // What it is called gives way, and not how it is.
+    let long = says("task_status", json!({ "description": "word ".repeat(100), "status": "completed" }));
+    assert!(long.starts_with("Task a: Task \"word word") && long.ends_with("…\" completed in background | -"), "{long}");
+    assert!(long.chars().count() <= "Task a:  | -".len() + limits::NOTICE_TITLE);
     let goal = |more: Value| says("goal_status", more);
     assert_eq!(goal(json!({ "met": false, "sentinel": true })), "");
     assert_eq!(goal(json!({ "met": false, "reason": "One is left" })), "Info a: Goal not yet met… continuing | -", "the terminal does not say why");

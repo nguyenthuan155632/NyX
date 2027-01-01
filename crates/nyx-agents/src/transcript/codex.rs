@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 use super::claude::seconds;
-use super::notice::Notice;
+use super::notice::{Notice, NoticeKind};
 use super::picture::{Picture, PictureSource};
 use super::queue::From;
 use super::result::{counted, diff, excerpt, of_command, output};
@@ -89,7 +89,7 @@ fn took(payload: &Value) -> Option<u64> {
     at("completed_at_ms")?.checked_sub(at("started_at_ms")?)
 }
 
-/// How a turn ended: that the person stopped it, or how long it took.
+/// How a turn ended: that the person stopped it, why it could not go on, or how long it took.
 fn ended(line: &str) -> Option<Notice> {
     if !line.contains("\"turn_aborted\"") && !line.contains("\"task_complete\"") {
         return None;
@@ -99,6 +99,10 @@ fn ended(line: &str) -> Option<Notice> {
     let id = format!("{}:end", text_of(payload, "turn_id")?);
     match text_of(payload, "type")? {
         "turn_aborted" if text_of(payload, "reason") == Some("interrupted") => Notice::interrupted(&id),
+        "task_complete" if payload.get("error").is_some_and(Value::is_object) => {
+            let why = text_of(&payload["error"], "message").unwrap_or("The turn ended with an error");
+            Notice::saying(&id, NoticeKind::Error, why)
+        }
         "task_complete" => Notice::worked(&id, payload.get("duration_ms")?.as_u64()?),
         _ => None,
     }

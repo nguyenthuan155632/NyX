@@ -12,6 +12,9 @@ pub(super) struct Member {
     pub pending: bool,
     pub failed: bool,
     pub refused: bool,
+    /// Of the first file of a step: the person said something before it, which is shown
+    /// elsewhere. So it is no part of the step before it.
+    pub apart: bool,
 }
 
 /// An item that became a part of an older one, as older lines were put in front.
@@ -46,7 +49,7 @@ impl Conversation {
             self.calls.insert(step.id.clone(), self.items.len());
             return self.add(Item::Step(step));
         };
-        let member = Member { call: step.id.clone(), file, pending: step.pending, failed: step.failed, refused };
+        let member = Member { call: step.id.clone(), file, pending: step.pending, failed: step.failed, refused, apart: false };
         let last = self.items.iter().rposition(|item| !item.is_note());
         if let Some(last) = last
             && let (Item::Step(before), Some(members)) = (&mut self.items[last], self.reads.get_mut(&last))
@@ -67,7 +70,7 @@ impl Conversation {
     /// Joins the files that this one read first to those that the one right `before` read
     /// last, where the two meet. This one has an item less then.
     pub(super) fn join_reads(&mut self, before: &mut Conversation) -> Option<Joined> {
-        let at = self.items.iter().position(|item| !item.is_note()).filter(|at| self.reads.contains_key(at))?;
+        let at = self.items.iter().position(|item| !item.is_note()).filter(|at| self.joins(*at))?;
         let last = before.items.iter().rposition(|item| !item.is_note()).filter(|last| before.reads.contains_key(last))?;
         let mut members = self.reads.remove(&at)?;
         before.calls.extend(members.iter().map(|member| (member.call.clone(), last)));
@@ -81,6 +84,47 @@ impl Conversation {
         }
         before.read_again(last);
         Some(Joined { id, at, into })
+    }
+
+    /// Whether the step at `at` reads, and goes on with one right before it that does.
+    fn joins(&self, at: usize) -> bool {
+        self.reads.get(&at).and_then(|members| members.first()).is_some_and(|first| !first.apart)
+    }
+
+    /// Joins the steps that read on both sides of `at`, where something was taken out. Gives
+    /// the place of the one that is gone, and of the one that it is a part of.
+    pub(super) fn join_over(&mut self, at: usize) -> Option<(usize, usize)> {
+        let next = (at..self.items.len()).find(|&next| !self.items[next].is_note()).filter(|next| self.joins(*next))?;
+        let last = self.items[..at].iter().rposition(|item| !item.is_note()).filter(|last| self.reads.contains_key(last))?;
+        let mut members = self.reads.remove(&next)?;
+        for member in &members {
+            self.calls.insert(member.call.clone(), last);
+        }
+        self.reads.entry(last).or_default().append(&mut members);
+        if let (Item::Step(mut gone), Item::Step(step)) = (self.forget_place(next), &mut self.items[last]) {
+            step.pictures.append(&mut gone.pictures);
+        }
+        self.read_again(last);
+        Some((next, last))
+    }
+
+    /// Takes the prompt `id` out of the lines right `before`: it is shown where it was taken
+    /// up, later. Files read before and after it stay two steps, as they are where the
+    /// lines came one by one.
+    pub(super) fn parted_by(&mut self, id: &str, before: &mut Conversation) {
+        let Some(at) = before.place_of(id) else { return };
+        before.forget_place(at);
+        let after = (at..before.items.len()).find(|&after| !before.items[after].is_note());
+        let (of, next) = match after {
+            Some(_) => (before, after),
+            None => {
+                let first = self.items.iter().position(|item| !item.is_note());
+                (self, first)
+            }
+        };
+        if let Some(first) = next.and_then(|at| of.reads.get_mut(&at)).and_then(|members| members.first_mut()) {
+            first.apart = true;
+        }
     }
 
     /// Says anew what the step at `at` read.

@@ -24,7 +24,7 @@ impl App {
                 term.clear_selection();
                 term.mode()
             };
-            pane.write(input::paste(text, mode));
+            pane.type_in(input::paste(text, mode));
             self.redraw(wid);
         }
     }

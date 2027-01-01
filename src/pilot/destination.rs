@@ -32,6 +32,16 @@ impl Job {
     pub fn reader(self) -> nyx_pty::Reader {
         nyx_pty::Reader { group: self.group, pid: self.pid, started: self.started }
     }
+
+    fn runs(self) -> bool {
+        !nyx_pty::is_zombie(self.pid) && nyx_pty::process_started(self.pid) == Some(self.started)
+    }
+
+    /// Whether `now`, in the same pane, is another agent than this one. Of an agent that
+    /// is several processes another can be seen first the next time.
+    pub fn is_replaced_by(self, now: Job) -> bool {
+        now != self && (now.kind != self.kind || now.group != self.group || !self.runs())
+    }
 }
 
 /// An agent and the pane it runs in. No pane gets the number of another.
@@ -145,8 +155,7 @@ impl Held {
 /// Whether `job` is over: it ended, or the shell has the terminal of `pty`
 /// again. What it starts there itself, such as an editor, does not end it.
 pub fn is_over(pty: &Pty, job: Job) -> bool {
-    let runs = || !nyx_pty::is_zombie(job.pid) && nyx_pty::process_started(job.pid) == Some(job.started);
-    pty.live_shell_pid().is_none() || job_in(pty) != Some(job) && (pty.shell_in_foreground() || !runs())
+    pty.live_shell_pid().is_none() || job_in(pty) != Some(job) && (pty.shell_in_foreground() || !job.runs())
 }
 
 /// Whether process `pid` was started in the terminal of `pty`, by its shell or

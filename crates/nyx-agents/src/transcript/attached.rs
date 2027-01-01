@@ -5,12 +5,12 @@
 use serde_json::{Map, Value};
 
 use super::limits::NOTICE_TITLE;
-use super::notice::{Notice, NoticeKind};
+use super::notice::{Notice, NoticeKind, around};
 
 /// Before what kind of attachment it is, as each of these lines has it.
 const MARK: &str = "\"attachment\":{\"type\":\"";
 
-const KINDS: [&str; 8] = ["file", "directory", "invoked_skills", "task_status", "goal_status", "hook_system_message", "hook_non_blocking_error", "hook_permission_decision"];
+const KINDS: [&str; 9] = ["file", "compact_file_reference", "directory", "invoked_skills", "task_status", "goal_status", "hook_system_message", "hook_non_blocking_error", "hook_permission_decision"];
 
 /// Whether `line` can be one of those below. Looked at before it is parsed.
 pub(super) fn may_be(line: &str) -> bool {
@@ -26,6 +26,8 @@ pub(super) fn notice(id: &str, attachment: &Map<String, Value>) -> Option<Notice
     match text("type")? {
         // One that the person named with an `@`.
         "file" => info(format!("Read {}{}", text("displayPath").or(text("filename"))?, length(attachment).unwrap_or_default())),
+        // One that was read before the conversation was compacted.
+        "compact_file_reference" => info(format!("Referenced file {}", text("displayPath").or(text("filename"))?)),
         "directory" => info(format!("Listed directory {}/", text("displayPath").or(text("path"))?.trim_end_matches('/'))),
         // After the conversation was compacted.
         "invoked_skills" => {
@@ -40,7 +42,7 @@ pub(super) fn notice(id: &str, attachment: &Map<String, Value>) -> Option<Notice
                 how @ ("failed" | "stopped" | "pending") => how,
                 _ => return None,
             };
-            Notice::new(id, NoticeKind::Task, Some(&format!("Task \"{}\" {how}", text("description")?)), None)
+            Notice::new(id, NoticeKind::Task, Some(&around("Task \"", text("description")?, &format!("\" {how}"))), None)
         }
         // That a goal was set is said by the command that sets it.
         "goal_status" if is("sentinel") => None,

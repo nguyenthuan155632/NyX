@@ -159,6 +159,12 @@ impl Pane {
         let _ = self.pty.write(bytes);
     }
 
+    /// The same for what a person typed, pasted or said.
+    pub(super) fn type_in(&self, bytes: impl Into<Cow<'static, [u8]>>) {
+        self.kept.typed.set(true);
+        self.write(bytes);
+    }
+
     pub(super) fn mode(&self) -> TermMode {
         self.term.lock().term.mode()
     }

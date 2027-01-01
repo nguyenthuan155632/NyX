@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::error::RequestError;
 use super::session::Session;
+use crate::closing::Closing;
 use crate::key::TermKey;
 use crate::picture::Picture;
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
@@ -70,7 +71,12 @@ impl Session {
 
     /// Close `pane`. Without `force`, not when something runs in it.
     pub fn pane_close(&self, pane: u64, force: bool, timeout: Duration) -> Result<CloseAnswer, RequestError> {
-        self.ask(Request::PaneClose { pane, force }, timeout)
+        self.ask(Request::PaneClose { pane, force, listed: None }, timeout)
+    }
+
+    /// The same as [`close_tab_listed`](Self::close_tab_listed) for a pane.
+    pub fn pane_close_listed(&self, pane: u64, listed: Option<&str>, timeout: Duration) -> Result<Closing<CloseAnswer>, RequestError> {
+        self.ask(Request::PaneClose { pane, force: listed.is_some(), listed: listed.map(Into::into) }, timeout)
     }
 
     fn outcome(&self, request: Request, timeout: Duration) -> Result<Value, RequestError> {

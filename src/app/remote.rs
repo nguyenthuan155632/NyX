@@ -279,7 +279,7 @@ impl App {
         self.remote.typing.clear();
         self.remote.handing.clear();
         self.remote.keys.clear();
-        self.remote.first.clear();
+        self.forget_sessions();
         self.remote.recheck = None;
         self.remote.running = None;
         self.remote.ticket = None;
@@ -342,9 +342,10 @@ impl App {
                 let _ = reply.try_send(self.tab_for_phone(window, asked));
             }
             Event::Open(reply) => drop(reply.try_send(self.open_for_sessions())),
+            Event::Models(read) => self.remote.models.add(read),
             Event::NewSession { window, session, asked, reply } => drop(reply.try_send(self.session_for_phone(window, session, asked))),
             Event::RenameTab { tab, name, asked, reply } => drop(reply.try_send(self.rename_for_phone(tab, &name, asked))),
-            Event::CloseTab { tab, force, asked, reply } => drop(reply.try_send(self.close_tab_for_phone(event_loop, tab, force, asked))),
+            Event::CloseTab { tab, force, listed, asked, reply } => drop(reply.try_send(self.close_tab_for_phone(event_loop, tab, force, listed.as_deref(), asked))),
             Event::Answer { pane, text, asked, reply } => self.answer_from_phone(pane, &text, asked, reply),
             Event::AgentAnswer { pane, ask, answer, asked, reply } => self.agent_answer_from_phone(pane, ask, answer, asked, reply),
             Event::AgentAt { pane, reply } => drop(reply.try_send(self.agent_at(pane))),
@@ -355,7 +356,7 @@ impl App {
             Event::PastePicture { pane, picture, asked, reply } => drop(reply.try_send(self.paste_picture(pane, &picture, asked))),
             Event::Input { pane, input, asked, reply } => drop(reply.try_send(self.input_from_phone(pane, input, asked))),
             Event::Split { pane, right, asked, reply } => drop(reply.try_send(self.split_for_phone(pane, right, asked))),
-            Event::Close { pane, force, asked, reply } => drop(reply.try_send(self.close_for_phone(event_loop, pane, force, asked))),
+            Event::Close { pane, force, listed, asked, reply } => drop(reply.try_send(self.close_for_phone(event_loop, pane, force, listed.as_deref(), asked))),
             Event::Folders(reply) => drop(reply.try_send(self.open_folders())),
             Event::Repo(root) => self.repo_worked_on(&root),
             Event::Reviews(reply) => drop(reply.try_send(self.known_reviews())),

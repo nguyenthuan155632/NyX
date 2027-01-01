@@ -9,6 +9,8 @@
 //! - The agent takes it up within its turn: an `attachment` of type `queued_command`.
 //! - Its turn ends first, or is stopped: `dequeue`, which does not say of what, and
 //!   then a line as of any other prompt, or of any other command.
+//! - A schedule gave it, and not the person: `dequeue`, and then a `user` line for the agent
+//!   alone.
 //! - The person takes it back into the prompt, to change it: `popAll`, once for each.
 //! - The process ends: nothing.
 //!
@@ -61,6 +63,9 @@ pub(crate) enum QueueNews {
     Settled { text: String },
     /// The person took it back.
     Gone { text: Option<String> },
+    /// A schedule gave it: it waited as what the person says does, and was never of the
+    /// person.
+    Fired { text: String },
 }
 
 /// A message that waits.
@@ -78,6 +83,17 @@ pub(crate) struct Waiting {
     ready: bool,
     /// Something was taken out of the queue since.
     taken: bool,
+}
+
+/// Items of older lines, by what the newer ones say became of them.
+#[derive(Debug, Default)]
+pub(crate) struct Followed {
+    /// Each is shown where it was taken up.
+    pub moved: Vec<String>,
+    /// They are not to be shown.
+    pub gone: Vec<String>,
+    /// They wait no more.
+    pub settled: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -171,11 +187,14 @@ impl Queue {
     /// What became of one that no prompt comes of. Gives its item.
     pub fn ends(&mut self, news: QueueNews) -> Option<String> {
         let at = match &news {
-            QueueNews::Settled { text } | QueueNews::Gone { text: Some(text) } => self.find(text, From::Unsaid),
+            QueueNews::Settled { text } | QueueNews::Gone { text: Some(text) } | QueueNews::Fired { text } => self.find(text, From::Unsaid),
             _ => self.waiting.iter().position(|waits| waits.text.is_none() || waits.guessed),
         };
         match at {
             Some(at) => self.waiting.remove(at).item,
+            // While the agent rests a schedule fires without a word of the queue before, and
+            // most often with the same words: those are not to push out the others.
+            None if matches!(news, QueueNews::Fired { .. }) && self.ended.contains(&news) => None,
             None => {
                 keep(&mut self.ended, news);
                 None
@@ -220,20 +239,20 @@ impl Queue {
         new
     }
 
-    /// Joins this one to that of the lines right `before`. Gives the items of those lines
-    /// that are not to be shown, and those that wait no more.
-    pub fn follows(&mut self, mut before: Queue) -> (Vec<String>, Vec<String>) {
-        let (mut gone, mut settled) = (Vec::new(), Vec::new());
+    /// Joins this one to that of the lines right `before`. What becomes of the items of
+    /// those lines.
+    pub fn follows(&mut self, mut before: Queue) -> Followed {
+        let Followed { mut moved, mut gone, mut settled } = Followed::default();
         // It is shown where it was taken up: the phone has that already.
         self.loose.retain(|text| match before.find(text, From::Queue(None)) {
             Some(at) => {
-                gone.extend(before.waiting.remove(at).item);
+                moved.extend(before.waiting.remove(at).item);
                 false
             }
             None => true,
         });
         for news in std::mem::take(&mut self.ended) {
-            let is_gone = matches!(news, QueueNews::Gone { .. });
+            let is_gone = matches!(news, QueueNews::Gone { .. } | QueueNews::Fired { .. });
             if let Some(item) = before.ends(news) {
                 if is_gone { gone.push(item) } else { settled.push(item) }
             }
@@ -250,7 +269,7 @@ impl Queue {
         before.used.append(&mut self.used);
         before.known.drain(..before.known.len().saturating_sub(MOST));
         *self = before;
-        (gone, settled)
+        Followed { moved, gone, settled }
     }
 }
 

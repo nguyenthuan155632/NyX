@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use std::{fs, thread};
 
 use nyx_remote::{
-    AgentAnswer, AgentChange, AgentGone, AgentItem, AgentStatus, AgentStep, AgentView, CloseAnswer, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Mime, Notice, Options, Pane, Picture, Server, Shot, Size, State,
+    AgentAnswer, AgentChange, AgentGone, AgentItem, AgentStatus, AgentStep, AgentView, CloseAnswer, Closing, Host, Kind, Layout, LookAct, LookOffer, LookTarget, Mime, Notice, Options, Pane, Picture, Server, Shot, Size, State,
     StepDetail, Tab, TermGone, TermHistory, TermInput, TermLine, TermRun, TermPicture, TermScreen, TermStatus, Upload, Window, Workspace, feature, pairing_link,
 };
 use serde_json::{Value, json};
@@ -93,8 +93,12 @@ impl Host for Fake {
         self.did(format!("{input:?}"))
     }
 
-    fn pane_close(&self, _: u64, force: bool) -> Result<CloseAnswer, String> {
-        Ok(if force { CloseAnswer::Closed } else { CloseAnswer::Running { command: Some("pnpm dev".into()) } })
+    fn pane_close(&self, _: u64, force: bool, listed: Option<&str>) -> Result<Closing<CloseAnswer>, String> {
+        let now = "5f0c";
+        if force && listed.is_none_or(|listed| listed == now) {
+            return Ok(CloseAnswer::Closed.into());
+        }
+        Ok(Closing { answer: CloseAnswer::Running { command: Some("pnpm dev".into()) }, listed: Some(now.into()) })
     }
 
     fn agent_view(&self, _: u64) -> Result<AgentView, AgentGone> {
@@ -378,7 +382,9 @@ fn a_terminal_is_opened_typed_into_and_ends() {
     assert_eq!((&screen["pictures"], &changed["screen"]["pictures"], &history["pictures"]), (&picture, &picture, &picture));
     let shot = result(session, json!({ "t": "term_picture", "pane": 7, "picture": "9f3c", "max": 128 }));
     assert_eq!(shot, json!({ "mime": "image/png", "data": "AQID", "width": 128, "height": 1 }));
-    assert_eq!(result(session, json!({ "t": "pane_close", "pane": 7, "force": false })), json!({ "type": "running", "command": "pnpm dev" }));
+    assert_eq!(result(session, json!({ "t": "pane_close", "pane": 7, "force": false })), json!({ "type": "running", "command": "pnpm dev", "listed": "5f0c" }));
+    assert_eq!(result(session, json!({ "t": "pane_close", "pane": 7, "force": true, "listed": "0000" }))["type"], "running");
+    assert_eq!(result(session, json!({ "t": "pane_close", "pane": 7, "force": true, "listed": "5f0c" })), json!({ "type": "closed" }));
     assert_eq!(result(session, json!({ "t": "pane_close", "pane": 7, "force": true })), json!({ "type": "closed" }));
     assert_eq!(kind(&read(&calls::request(session, r#"{"t":"term_open","pane":9}"#, LONG))), "refused");
 

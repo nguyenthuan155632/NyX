@@ -187,7 +187,7 @@ impl App {
     fn send_key(&self, wid: WindowId, bytes: Vec<u8>) {
         if let Some(pane) = self.focused(wid) {
             let shows = to_typing(&mut pane.term.lock().term);
-            pane.write(bytes);
+            pane.type_in(bytes);
             if shows {
                 self.redraw(wid);
             }
@@ -435,7 +435,7 @@ impl App {
                         guard.term.scroll_display(Scroll::Bottom);
                         guard.term.clear_selection();
                     }
-                    pane.write(text.into_bytes());
+                    pane.type_in(text.into_bytes());
                 } else {
                     return;
                 }

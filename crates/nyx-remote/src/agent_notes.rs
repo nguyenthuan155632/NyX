@@ -38,23 +38,18 @@ impl AgentChange {
     }
 }
 
-/// The `count` items before the one with the id `before` that are not notes, or some
-/// more. `read` gives all there are. It is asked until there are enough, as a phone
-/// takes an empty page for the beginning.
+/// Most pages that are read for one request. A phone that gets less asks again.
+const READS: usize = 8;
+
+/// Up to `count` items before the one with the id `before` that are not notes, or some
+/// more. `read` gives all there are. It is asked again only while there is none, as a phone
+/// takes an empty page for the beginning: each time it can read far back in a file.
 pub(crate) fn plain_page(before: &str, count: u32, read: impl Fn(&str, u32) -> Result<AgentPage, String>) -> Result<AgentPage, String> {
     let mut page = read(before, count)?;
-    let mut items = Vec::new();
-    loop {
+    for _ in 1..READS {
         let first = page.items.first().map(|item| item.id().to_owned());
-        items.splice(..0, plain(page.items));
-        let Some(first) = first.filter(|_| page.more && items.len() < count as usize) else {
-            return Ok(AgentPage { items, more: page.more });
-        };
-        page = match read(&first, MAX_AGENT_ITEMS as u32) {
-            Ok(page) => page,
-            // What was read is good. The phone asks for the rest when it gets there.
-            Err(_) if !items.is_empty() => return Ok(AgentPage { items, more: true }),
-            Err(error) => return Err(error),
-        };
+        let Some(first) = first.filter(|_| page.more && page.items.iter().all(AgentItem::is_note)) else { break };
+        page = read(&first, MAX_AGENT_ITEMS as u32)?;
     }
+    Ok(AgentPage { items: plain(page.items), more: page.more })
 }

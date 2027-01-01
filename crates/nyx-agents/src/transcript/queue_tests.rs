@@ -333,3 +333,101 @@ fn one_without_its_words_is_known_by_its_time() {
     assert_eq!(all.feed(&Line { offset: 90, text: other.to_string() }), [Update::Changed(1)]);
     assert_eq!(told(&all), ["> Go", "> Mine, as the agent has it"]);
 }
+
+/// A schedule gave the agent `text`.
+fn fires(ms: u64, text: &str) -> [Value; 2] {
+    let fire = json!({ "type": "system", "subtype": "scheduled_task_fire", "uuid": format!("f-{ms}"), "timestamp": time(ms), "content": "Resuming the loop" });
+    let given = json!({ "type": "user", "uuid": format!("g-{ms}"), "timestamp": time(ms), "isMeta": true, "promptSource": "system", "message": { "role": "user", "content": text } });
+    [fire, given]
+}
+
+#[test]
+fn what_a_schedule_gives_the_agent_is_not_of_the_person() {
+    let [fire, given] = fires(3_000, "Look at the build");
+    let [again, given_again] = fires(50_000, "Look at the build");
+    let of = [
+        user(0, "typed", "Go"),
+        waits(900, "And the tests"),
+        waits(1_000, "Look at the build"),
+        says("Hm"),
+        queue("dequeue", 3_000, None),
+        fire,
+        given,
+        queue("dequeue", 3_500, None),
+        user(3_510, "queued", "And the tests"),
+        says("It is red"),
+        // The agent rests: nothing waits before it.
+        again,
+        given_again,
+        user(60_000, "typed", "Go on"),
+    ];
+    let notice = |ms: u64| format!("Scheduled f-{ms}: Resuming the loop | -");
+    assert_eq!(told(&read(&of)), ["> Go", "> And the tests", "Hm", &notice(3_000), "It is red", &notice(50_000), "> Go on"]);
+    holds_in_pages(&of);
+}
+
+/// What schedules gave long ago does not push out what the person took back.
+#[test]
+fn a_loop_leaves_the_rest_of_the_queue_alone() {
+    let mut newer = read(&[queue("popAll", 2_000, Some("one"))]);
+    lines(&(0..200).flat_map(|n| fires(3_000 + n, "Look")).collect::<Vec<_>>()).iter().for_each(|line| drop(newer.feed(line)));
+    newer.prepend(&lines(&[user(0, "typed", "Go"), waits(1_000, "one")]));
+    assert_eq!(told(&newer)[0], "> Go");
+    assert!(told(&newer).iter().all(|item| !item.contains("one")));
+}
+
+fn reads(name: &str) -> [Value; 2] {
+    let [mut call, result] = runs(name);
+    call["message"]["content"][0]["name"] = "Read".into();
+    call["message"]["content"][0]["input"] = json!({ "file_path": format!("/w/{name}.rs") });
+    [call, result]
+}
+
+/// Every item with its id, its place and what it reads.
+fn exactly(all: &Conversation) -> Vec<String> {
+    let note = |item: &Item| if let Item::Step(step) = item { step.note.clone().unwrap_or_default() } else { String::new() };
+    all.items().iter().zip(told(all)).map(|(item, told)| format!("{} {told} {}", item.id(), note(item))).collect()
+}
+
+#[test]
+fn files_read_around_what_was_taken_back_are_one_step() {
+    let [a, a_is] = reads("a");
+    let [b, b_is] = reads("b");
+    let [c, c_is] = reads("c");
+    let [d, d_is] = reads("d");
+    let back = |text| queue("popAll", 2_000, Some(text));
+    let [fire, given] = fires(3_000, "Look");
+    let of = [user(0, "typed", "Go"), a, a_is, waits(1_000, "one"), waits(1_100, "two"), b, b_is, back("one"), back("two"), waits(1_200, "Look"), c, fire, given, c_is, d, d_is, says("Done")];
+    let whole = read(&of);
+    assert_eq!(exactly(&whole), ["u-Go > Go ", "a Read 4 files a.rs, b.rs, c.rs, d.rs", "f-3000 Scheduled f-3000: Resuming the loop | - ", "m-Done Done "]);
+    let all = lines(&of);
+    for first in 0..=all.len() {
+        for second in 0..=first {
+            let mut paged = Conversation::new(Agent::Claude);
+            all[first..].iter().for_each(|line| drop(paged.feed(line)));
+            paged.prepend(&all[second..first]);
+            paged.prepend(&all[..second]);
+            assert_eq!(exactly(&paged), exactly(&whole), "{second} {first}");
+        }
+    }
+    // Who follows it is told of each that goes.
+    let mut live = read(&of[..8]);
+    assert_eq!(live.feed(&Line { offset: 80, text: of[8].to_string() }), [Update::Removed(2), Update::Removed(2), Update::Changed(1)]);
+}
+
+/// What the agent took up stands between them where it was sent, or comes after them: so
+/// they are two steps.
+#[test]
+fn files_read_around_what_was_taken_up_are_two_steps() {
+    let [a, a_is] = reads("a");
+    let [b, b_is] = reads("b");
+    let [remove, taken] = absorbed(5_000, "one");
+    holds_in_pages(&[user(0, "typed", "Go"), a.clone(), a_is.clone(), waits(1_000, "one"), b.clone(), b_is.clone(), remove.clone(), taken.clone(), says("Done")]);
+    // Also when they lie in three pages.
+    let all = lines(&[a, a_is, waits(1_000, "one"), b, b_is, remove, taken]);
+    let mut paged = Conversation::new(Agent::Claude);
+    all[3..].iter().for_each(|line| drop(paged.feed(line)));
+    paged.prepend(&all[2..3]);
+    paged.prepend(&all[..2]);
+    assert_eq!(told(&paged), ["Read a.rs", "Read b.rs", "> one"]);
+}

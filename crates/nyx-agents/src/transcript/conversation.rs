@@ -10,7 +10,7 @@ use std::path::Path;
 
 use super::picture::{Picture, PictureBytes, PictureSource, read_picture};
 use super::subagent::{SubNews, SubWhat};
-use super::queue::{From, Queue, QueueNews, Sent};
+use super::queue::{Followed, From, Queue, QueueNews, Sent};
 use super::tail::{Line, read_at};
 use super::{DetailRef, Item, Outcome, Row, Step, StepDetail, claude, codex, limits, refusal};
 use crate::Millis;
@@ -98,7 +98,10 @@ impl Conversation {
                     updates.append(&mut self.prompt(id, capped(&text, limits::TEXT), pictures, from, at));
                     None
                 }
-                Row::Queue(news) => self.queued(news, line.offset),
+                Row::Queue(news) => {
+                    updates.append(&mut self.queued(news, line.offset));
+                    None
+                }
                 Row::Message { id, markdown } => Some(self.add(Item::Message { id, markdown: capped(&markdown, limits::TEXT) })),
                 Row::Thought { id, text, seconds } => Some(self.add(Item::Thought { id, text: text.map(|text| capped(&text, limits::TEXT)), seconds })),
                 Row::Notice(notice) => Some(self.add(Item::Notice(notice))),
@@ -146,9 +149,12 @@ impl Conversation {
         for (news, place) in std::mem::take(&mut self.waiting) {
             before.hear(news, place);
         }
-        let (gone, settled) = self.queue.follows(std::mem::take(&mut before.queue));
+        let Followed { moved, gone, settled } = self.queue.follows(std::mem::take(&mut before.queue));
         for id in &settled {
             before.settle_prompt(id);
+        }
+        for id in &moved {
+            self.parted_by(id, &mut before);
         }
         for id in &gone {
             before.remove(id);
@@ -256,24 +262,24 @@ impl Conversation {
         if let Some(at) = at.filter(|_| from == From::Typed) {
             let (never, got) = self.queue.begins(at);
             updates.extend(got.iter().filter_map(|id| self.settle_prompt(id)));
-            updates.extend(never.iter().filter_map(|id| self.remove(id)));
+            updates.extend(never.iter().flat_map(|id| self.remove(id)));
         }
         updates.push(self.add(Item::Prompt { id, text, pictures, queued: false }));
         updates
     }
 
-    fn queued(&mut self, news: QueueNews, offset: u64) -> Option<Update> {
+    fn queued(&mut self, news: QueueNews, offset: u64) -> Vec<Update> {
         match news {
             QueueNews::Waits { text, at } => {
-                let (id, text) = self.queue.waits(text.map(|text| capped(&text, limits::TEXT)), at.unwrap_or(0), offset)?;
-                Some(self.add(Item::Prompt { id, text, pictures: Vec::new(), queued: true }))
+                let new = self.queue.waits(text.map(|text| capped(&text, limits::TEXT)), at.unwrap_or(0), offset);
+                new.into_iter().map(|(id, text)| self.add(Item::Prompt { id, text, pictures: Vec::new(), queued: true })).collect()
             }
             QueueNews::Taken => {
                 self.queue.taken();
-                None
+                Vec::new()
             }
-            QueueNews::Settled { .. } => self.queue.ends(news).and_then(|id| self.settle_prompt(&id)),
-            QueueNews::Gone { .. } => self.queue.ends(news).and_then(|id| self.remove(&id)),
+            QueueNews::Settled { .. } => self.queue.ends(news).and_then(|id| self.settle_prompt(&id)).into_iter().collect(),
+            QueueNews::Gone { .. } | QueueNews::Fired { .. } => self.queue.ends(news).map_or_else(Vec::new, |id| self.remove(&id)),
         }
     }
 
@@ -288,10 +294,13 @@ impl Conversation {
         std::mem::replace(queued, false).then_some(Update::Changed(at))
     }
 
-    fn remove(&mut self, id: &str) -> Option<Update> {
-        let at = self.place_of(id)?;
+    /// Takes the prompt `id` out as if it never was there, so files read before and after it
+    /// are one step.
+    fn remove(&mut self, id: &str) -> Vec<Update> {
+        let Some(at) = self.place_of(id) else { return Vec::new() };
         self.forget_place(at);
-        Some(Update::Removed(at))
+        let joined = self.join_over(at).into_iter().flat_map(|(gone, into)| [Update::Removed(gone), Update::Changed(into)]);
+        [Update::Removed(at)].into_iter().chain(joined).collect()
     }
 
     /// Takes out the item at `at`, so that those after it move up.
@@ -364,7 +373,6 @@ impl Conversation {
         }
         Some(Update::Changed(at))
     }
-
 }
 
 /// `step` came out as `outcome`, in the line at `place`.

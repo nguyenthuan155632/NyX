@@ -5,6 +5,7 @@ use std::time::Duration;
 use super::error::RequestError;
 use super::session::Session;
 use crate::agent::AgentStarted;
+use crate::closing::Closing;
 use crate::request::Request;
 use crate::tabs::{NewSession, SessionOptions, TabCloseAnswer};
 
@@ -27,6 +28,12 @@ impl Session {
 
     /// Close a tab with all its panes. Without `force`, not when something runs in one.
     pub fn close_tab(&self, tab: u64, force: bool, timeout: Duration) -> Result<TabCloseAnswer, RequestError> {
-        self.ask(Request::CloseTab { tab, force }, timeout)
+        self.ask(Request::CloseTab { tab, force, listed: None }, timeout)
+    }
+
+    /// The same for a person who confirms what they were told. Without `listed`, not when
+    /// something runs; with the one of that answer, not when something else does by now.
+    pub fn close_tab_listed(&self, tab: u64, listed: Option<&str>, timeout: Duration) -> Result<Closing<TabCloseAnswer>, RequestError> {
+        self.ask(Request::CloseTab { tab, force: listed.is_some(), listed: listed.map(Into::into) }, timeout)
     }
 }
