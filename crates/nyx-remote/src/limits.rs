@@ -133,7 +133,8 @@ pub const MAX_REVIEWS: usize = 50;
 pub const MAX_FINDINGS: usize = 500;
 /// Most agents that a request can go to, and most reviewers of a review.
 pub const MAX_TARGETS: usize = 100;
-/// Most requests that take long under way for one connection.
+/// Most requests that take long under way for one connection. Those that start a session
+/// are counted apart from the others, here and for all connections together.
 pub const MAX_ERRANDS: usize = 4;
 /// Most of them for all connections together, those that are gone too: what a
 /// phone began before it went may still have to end.

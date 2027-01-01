@@ -102,7 +102,8 @@ pub(crate) struct Queue {
     /// Prompts that did not wait as far as is known: what they waited as may lie before
     /// what was read. The same for what became of others.
     loose: Vec<String>,
-    ended: Vec<QueueNews>,
+    /// With how often it was said, which is counted of what a schedule gave alone.
+    ended: Vec<(QueueNews, usize)>,
     /// When a turn began last.
     began: Option<Millis>,
     /// The words of the last prompts, and those of a phone that were shown.
@@ -186,19 +187,31 @@ impl Queue {
 
     /// What became of one that no prompt comes of. Gives its item.
     pub fn ends(&mut self, news: QueueNews) -> Option<String> {
-        let at = match &news {
-            QueueNews::Settled { text } | QueueNews::Gone { text: Some(text) } | QueueNews::Fired { text } => self.find(text, From::Unsaid),
-            _ => self.waiting.iter().position(|waits| waits.text.is_none() || waits.guessed),
-        };
-        match at {
+        match self.end_of(&news) {
             Some(at) => self.waiting.remove(at).item,
-            // While the agent rests a schedule fires without a word of the queue before, and
-            // most often with the same words: those are not to push out the others.
-            None if matches!(news, QueueNews::Fired { .. }) && self.ended.contains(&news) => None,
             None => {
-                keep(&mut self.ended, news);
+                self.ended_before(news, 1);
                 None
             }
+        }
+    }
+
+    /// Which one `news` is of.
+    fn end_of(&self, news: &QueueNews) -> Option<usize> {
+        match news {
+            QueueNews::Settled { text } | QueueNews::Gone { text: Some(text) } | QueueNews::Fired { text } => self.find(text, From::Unsaid),
+            _ => self.waiting.iter().position(|waits| waits.text.is_none() || waits.guessed),
+        }
+    }
+
+    /// `news` came so many `times` of what may lie before what was read. While the agent
+    /// rests a schedule fires without a word of the queue before, and most often with the
+    /// same words: those are counted, and do not push out the others.
+    fn ended_before(&mut self, news: QueueNews, times: usize) {
+        let fired = matches!(news, QueueNews::Fired { .. });
+        match self.ended.iter_mut().find(|(known, _)| fired && *known == news) {
+            Some((_, known)) => *known += times,
+            None => keep(&mut self.ended, (news, times)),
         }
     }
 
@@ -251,10 +264,16 @@ impl Queue {
             }
             None => true,
         });
-        for news in std::mem::take(&mut self.ended) {
-            let is_gone = matches!(news, QueueNews::Gone { .. } | QueueNews::Fired { .. });
-            if let Some(item) = before.ends(news) {
-                if is_gone { gone.push(item) } else { settled.push(item) }
+        for (news, mut times) in std::mem::take(&mut self.ended) {
+            let of = if matches!(news, QueueNews::Settled { .. }) { &mut settled } else { &mut gone };
+            while times > 0
+                && let Some(at) = before.end_of(&news)
+            {
+                of.extend(before.waiting.remove(at).item);
+                times -= 1;
+            }
+            if times > 0 {
+                before.ended_before(news, times);
             }
         }
         if let Some(began) = self.began {

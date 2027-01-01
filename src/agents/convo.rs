@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use nyx_agents::{Agent, Info};
-use nyx_agents::transcript::{Backward, Conversation, Item, Sent, StepDetail, Tail, Update, read_picture, subagents_folder};
+use nyx_agents::transcript::{Backward, Conversation, Item, Joined, Sent, StepDetail, Tail, Update, read_picture, subagents_folder};
 use nyx_remote::{AgentItem, SubState};
 use nyx_remote::limits::MAX_AGENT_ITEMS;
 
@@ -153,6 +153,9 @@ impl Convo {
                 for update in self.items.feed(line) {
                     news.reset |= self.takes(update, &mut places);
                 }
+                for joined in self.items.take_joined() {
+                    self.joins(joined);
+                }
             }
             if !batch.more {
                 break;
@@ -188,6 +191,7 @@ impl Convo {
         if matches!(update, Update::Removed(_)) {
             places.retain(|place| *place != at);
             places.iter_mut().filter(|place| **place > at).for_each(|place| *place -= 1);
+            self.follows_on(at);
             if at < self.first {
                 self.first -= 1;
                 return false;
@@ -198,6 +202,21 @@ impl Convo {
             places.push(at);
         }
         false
+    }
+
+    /// An item is a part of another one now, for who still knows it by the id it had.
+    fn joins(&mut self, joined: Joined) {
+        self.joined.values_mut().filter(|part| part.into == joined.id).for_each(|part| part.into.clone_from(&joined.into));
+        self.joined.insert(joined.id, Part { into: joined.into, next: joined.next });
+    }
+
+    /// The item that was at `at` is gone: what came before it comes before the next one now.
+    fn follows_on(&mut self, at: usize) {
+        let items = self.items.items();
+        let there = |id: &String| items.iter().any(|item| item.id() == id);
+        for part in self.joined.values_mut().filter(|part| part.next.as_ref().is_some_and(|next| !there(next))) {
+            part.next = items.get(at).map(|item| item.id().to_string());
+        }
     }
 
     /// Keeps only the end, as if it was opened now.
@@ -231,9 +250,7 @@ impl Convo {
             // Files read on both sides of where the two meet are one item now.
             if let Some(joined) = joined {
                 self.first -= usize::from(more + joined.at < self.first);
-                self.joined.values_mut().filter(|part| part.into == joined.id).for_each(|part| part.into.clone_from(&joined.into));
-                let next = self.items.items().get(more + joined.at).map(|item| item.id().to_string());
-                self.joined.insert(joined.id, Part { into: joined.into, next });
+                self.joins(joined);
             }
         }
         Ok(())

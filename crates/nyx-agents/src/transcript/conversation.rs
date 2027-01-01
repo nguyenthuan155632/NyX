@@ -54,6 +54,8 @@ pub struct Conversation {
     waiting: Vec<(SubNews, DetailRef)>,
     /// What the person said that the agent has not read yet.
     queue: Queue,
+    /// What became a part of an older item as lines were fed, until somebody asks.
+    joined: Vec<Joined>,
     /// It is of a subagent.
     side: bool,
     info: Info,
@@ -61,7 +63,7 @@ pub struct Conversation {
 
 impl Conversation {
     pub fn new(agent: Agent) -> Self {
-        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new(), screens: HashSet::new(), waiting: Vec::new(), queue: Queue::default(), side: false, info: Info::default() }
+        Self { agent, items: Vec::new(), calls: HashMap::new(), places: HashMap::new(), reads: HashMap::new(), orphans: HashMap::new(), screens: HashSet::new(), waiting: Vec::new(), queue: Queue::default(), joined: Vec::new(), side: false, info: Info::default() }
     }
 
     /// The conversation that a subagent has with the agent that started it, from the
@@ -132,6 +134,12 @@ impl Conversation {
         updates
     }
 
+    /// The items that became a part of an older one as lines were fed since this was asked
+    /// last. Somebody may still know them by the ids they had.
+    pub fn take_joined(&mut self) -> Vec<Joined> {
+        std::mem::take(&mut self.joined)
+    }
+
     /// Puts lines that lie right before all that was fed in front, as a page
     /// of [`Backward`](super::Backward) has them. A call among them whose
     /// result was fed already gets it. Gives the item that became a part of an older one,
@@ -169,6 +177,8 @@ impl Conversation {
         before.screens.extend(self.screens.drain());
         before.info = std::mem::take(&mut self.info).over(before.info);
         before.queue = std::mem::take(&mut self.queue);
+        // Of the older lines nobody knows an item yet.
+        before.joined = std::mem::take(&mut self.joined);
         *self = before;
         joined
     }

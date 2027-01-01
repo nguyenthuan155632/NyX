@@ -379,7 +379,8 @@ The replies come in the order of the requests, but for those to what may take lo
 `findings_refresh`, `agent_commands`, `agent_like`, `session_options`, `new_session`, `agent_picture`,
 `term_picture`, `look_shot` and `note_picture` are done beside the others, and their replies come when they are
 done. There can be 4 of them under way. One more is refused, so a phone that shows many
-pictures asks for them a few at a time. What a phone began goes on when its connection ends, but
+pictures asks for them a few at a time. `agent_like`, `session_options` and `new_session` are counted apart
+from the rest, 4 and 16 of their own, so no picture stands in the way of a session. What a phone began goes on when its connection ends, but
 for the wait for a commit message, and counts among the 16 that all phones have together.
 
 `result` is left out when there is nothing to say.
@@ -526,8 +527,13 @@ says what there is:
 - **It is dropped, and never typed into a shell,** when the agent ends, also when another one runs in the pane
   by then, when it is told something else first, or is not ready two minutes after its command was typed, and when
   the pane is closed or kept on the Mac.
-  What a person types, pastes or says into the pane, at the Mac or from a phone, is something else once the
-  agent has a session: it stands in its prompt, and Return would send both. What was typed before is not.
+  What a person types, pastes or says into the pane, at the Mac or from a phone, is something else: it stands in
+  the prompt of the agent, and Return would send both. So is what was typed while the agent started, which it
+  reads once it is there, but not an answer to what it asks before it has a session: `y`, `no`, the number of an
+  option. A key that puts nothing into the prompt, such as Esc, an arrow or Return alone, is not counted, nor is
+  what is typed while the agent waits for an answer.
+  A command that runs another program first, such as `claude --version`, may do so: the prompt is for the first
+  process that has a session.
 - When the remote is turned off it is dropped too, and an agent whose command was not typed yet is not
   started.
   The status bar says so. The phone is not told: it keeps the text until it stands in the conversation as a prompt.
@@ -566,6 +572,9 @@ phone sends it back as it is:
 - **It closes only what the person was told of.** When something else would be lost by then, such as an
   editor that was opened since, nothing is closed: a new `running` comes, with a new `listed`, to be
   confirmed again. When nothing would be lost any more, it is closed.
+- **One line of a shell is one thing,** whatever it runs by then: `while :; do curl …; sleep 1; done` is
+  confirmed once. The next line is another thing. Where the shell does not say when a command begins, it is the
+  program in front that counts. Unsaved changes in an editor are always a thing of their own.
 - `force` without `listed` closes whatever runs, as it did before there was one. A Mac from before then
   sends none, and passes over one that it gets.
 
@@ -1398,8 +1407,8 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Findings of a review, or named at once | 500 |
 | Agents that can be asked, reviewers of a review | 100 |
 | Text of a request to repair | 512 KiB, then it is cut |
-| Requests that take long, under way for one connection | 4 |
-| of them for all together, with those whose connection is gone | 16 |
+| Requests that take long, under way for one connection | 4, and 4 that start a session |
+| of them for all together, with those whose connection is gone | 16, and 16 that start a session |
 | Text for an agent, also the first prompt of a session | 64 KiB |
 | Name of a tab | 64 characters; more than 4 KiB are refused |
 | Models of a program that are offered | 20 |
@@ -1502,8 +1511,8 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   phone; the windows say only which folders are open and which models were seen. Transcripts are read for the
   options, and for a session only when its model is not known. Its first prompt waits in [`src/app/remote/sessions.rs`](../src/app/remote/sessions.rs),
   which looks every 200 ms; when it is typed or dropped is in [`src/remote/first.rs`](../src/remote/first.rs).
-  It is for the process that was seen there first (`Job::is_replaced_by`), and `Pane::type_in` notes that a person
-  typed something.
+  It is for the process that was the first with a session (`Job::is_replaced_by`). `Pane::type_in` notes what a
+  person typed, of which [`src/remote/typed.rs`](../src/remote/typed.rs) keeps only whether it is text, an answer or neither.
 - **What a phone says to an agent** is made clean in [`src/remote/saying.rs`](../src/remote/saying.rs), where it
   comes in, and is refused there when it is a part of the name of a command.
 - **The repositories** ([`src/remote/repos.rs`](../src/remote/repos.rs)) are read with git on
@@ -1552,7 +1561,7 @@ In NyX:
 | Do something for a phone | An `Event` in [`src/remote/host.rs`](../src/remote/host.rs), done in [`src/app/remote/requests.rs`](../src/app/remote/requests.rs) | `too_late` first, and nothing in a pane that is kept (`Agents::takes`). What goes to an agent goes through `deliver` | The same, and `tests/remote_live.rs` |
 | Start another agent like one that is there | [`src/start.rs`](../crates/nyx-agents/src/start.rs) of `nyx-agents` for the command, [`src/remote/starting.rs`](../src/remote/starting.rs) for when it is refused or typed, [`src/app/remote/like.rs`](../src/app/remote/like.rs) for the tab | What is not known is left out, never guessed | `cargo test -p nyx-agents start`, and `cargo test --bin nyx -- remote::starting` |
 | Change what a new session can be made of | [`src/offer.rs`](../crates/nyx-agents/src/offer.rs) of `nyx-agents` for the words, [`src/remote/sessions.rs`](../src/remote/sessions.rs) for the folders and the choice | No text of a phone is a path or a part of a command: it is looked up among what is offered | `cargo test -p nyx-agents offer`, and `cargo test --bin nyx -- remote::sessions` |
-| Change when its first prompt is typed | [`src/remote/first.rs`](../src/remote/first.rs) | Never into a shell, not before the agent has a session, and not behind what a person typed | `cargo test --bin nyx -- remote::first` |
+| Change when its first prompt is typed | [`src/remote/first.rs`](../src/remote/first.rs) | Never into a shell, not before the agent has a session, and not behind what a person typed | `cargo test --bin nyx -- remote::first remote::typed` |
 | Change what a phone does with a tab | [`src/app/remote/tab_menu.rs`](../src/app/remote/tab_menu.rs), and [`src/remote/losses.rs`](../src/remote/losses.rs) for what it has to confirm | Nothing opens a sheet on the Mac, and NyX keeps its last pane. What came up since the phone was told is not closed | `cargo test --bin nyx -- remote::tab_menu remote::losses` |
 | Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
 | Change what a phone does with a review | [`src/remote/reviews.rs`](../src/remote/reviews.rs) for what it reads, [`src/app/remote/findings.rs`](../src/app/remote/findings.rs) for what it says | Only what the person can say in the Git panel. A request goes to an agent through `deliver`, never to a shell | `cargo test --locked -p nyx --bin nyx remote::reviews`, and the same by hand |

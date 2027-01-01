@@ -161,7 +161,8 @@ impl Pane {
 
     /// The same for what a person typed, pasted or said.
     pub(super) fn type_in(&self, bytes: impl Into<Cow<'static, [u8]>>) {
-        self.kept.typed.set(true);
+        let bytes = bytes.into();
+        self.kept.typed.borrow_mut().put(&bytes);
         self.write(bytes);
     }
 

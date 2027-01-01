@@ -53,22 +53,24 @@ impl App {
 
     /// What would be lost with the panes `ids`, as it is told to a phone.
     fn lost_with(&self, ids: &[u64]) -> Vec<Lost> {
-        ids.iter().filter_map(|&id| Some((id, self.lost_in(id)?))).collect()
+        ids.iter().filter_map(|&id| self.lost_in(id)).collect()
     }
 
     /// The same of one pane, if anything.
-    fn lost_in(&self, id: u64) -> Option<Option<String>> {
+    fn lost_in(&self, id: u64) -> Option<Lost> {
+        let lost = |what| Lost { pane: id, what, line: None };
         let pane = self.panes.get(&id)?;
         // That something runs, and not what.
         if self.agents.is_kept(id) {
             let runs = !pane.ended && (pane.modified || !self.running([id]).is_empty());
-            return runs.then_some(None);
+            return runs.then(|| lost(None));
         }
         if !pane.ended && pane.modified {
             let file = pane.edit_file.as_deref().and_then(|file| Path::new(file).file_name()).map(|name| name.to_string_lossy());
-            return Some(Some(file.map_or("the editor, with unsaved changes".into(), |name| format!("the editor, with unsaved changes in {name}"))));
+            return Some(lost(Some(file.map_or("the editor, with unsaved changes".into(), |name| format!("the editor, with unsaved changes in {name}")))));
         }
-        self.running([id]).into_iter().next()
+        let what = self.running([id]).into_iter().next()?;
+        Some(Lost { line: pane.commands.running_since(), ..lost(what) })
     }
 
     /// Closes pane `id`. Nobody is asked on the Mac: what would be lost is told

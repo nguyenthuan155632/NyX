@@ -17,7 +17,8 @@ pub(super) struct Member {
     pub apart: bool,
 }
 
-/// An item that became a part of an older one, as older lines were put in front.
+/// An item that became a part of an older one: older lines were put in front, or what stood
+/// between the two was taken back.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Joined {
     /// Its id, and where it was among the items that were there.
@@ -25,6 +26,8 @@ pub struct Joined {
     pub at: usize,
     /// The id of the one that it is a part of now.
     pub into: String,
+    /// The id of the one that came after it.
+    pub next: Option<String>,
 }
 
 impl Conversation {
@@ -83,7 +86,8 @@ impl Conversation {
             step.pictures.append(&mut gone.pictures);
         }
         before.read_again(last);
-        Some(Joined { id, at, into })
+        let next = self.items.get(at).map(|item| item.id().to_string());
+        Some(Joined { id, at, into, next })
     }
 
     /// Whether the step at `at` reads, and goes on with one right before it that does.
@@ -92,7 +96,8 @@ impl Conversation {
     }
 
     /// Joins the steps that read on both sides of `at`, where something was taken out. Gives
-    /// the place of the one that is gone, and of the one that it is a part of.
+    /// the place of the one that is gone, and of the one that it is a part of; which these
+    /// are is kept for [`Conversation::take_joined`].
     pub(super) fn join_over(&mut self, at: usize) -> Option<(usize, usize)> {
         let next = (at..self.items.len()).find(|&next| !self.items[next].is_note()).filter(|next| self.joins(*next))?;
         let last = self.items[..at].iter().rposition(|item| !item.is_note()).filter(|last| self.reads.contains_key(last))?;
@@ -101,7 +106,10 @@ impl Conversation {
             self.calls.insert(member.call.clone(), last);
         }
         self.reads.entry(last).or_default().append(&mut members);
-        if let (Item::Step(mut gone), Item::Step(step)) = (self.forget_place(next), &mut self.items[last]) {
+        let gone = self.forget_place(next);
+        let after = self.items.get(next).map(|item| item.id().to_string());
+        self.joined.push(Joined { id: gone.id().to_string(), at: next, into: self.items[last].id().to_string(), next: after });
+        if let (Item::Step(mut gone), Item::Step(step)) = (gone, &mut self.items[last]) {
             step.pictures.append(&mut gone.pictures);
         }
         self.read_again(last);

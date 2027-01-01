@@ -101,13 +101,16 @@ impl App {
                 Err(TryRecvError::Disconnected) => Ok(false),
             };
         }
-        // Seen with each look: what was typed before the agent had a session is no matter.
-        let typed = self.panes.get(&id).is_some_and(|pane| pane.kept.typed.take());
         if self.is_starting(id) {
             return Ok(true);
         }
+        let first = prompt.since.is_none();
         let since = *prompt.since.get_or_insert(now);
         let pane = self.panes.get(&id).filter(|pane| !pane.ended).ok_or("its pane is closed")?;
+        if first {
+            // The shell had what was typed before.
+            pane.kept.typed.borrow_mut().forget();
+        }
         // Kept since then: what a phone says does not get there.
         let takes = self.agents.takes(id).map(|ask| ask.is_none());
         if self.agents.is_kept(id) {
@@ -122,7 +125,8 @@ impl App {
         let known = self.agents.of(id).filter(|known| known.is_told() && known.state.agent == prompt.first.agent && known.state.session.is_some());
         let does = known.map(|known| known.state.status.clone());
         let reads = pane.mode().contains(TermMode::BRACKETED_PASTE) && takes == Ok(true) && !self.is_on_its_way(id);
-        match (prompt.waits.next(&Look { front, does, reads, typed }, now.saturating_duration_since(since)), to) {
+        let next = prompt.waits.next(&Look { front, does, reads }, &mut pane.kept.typed.borrow_mut(), now.saturating_duration_since(since));
+        match (next, to) {
             (Next::GiveUp(why), _) => Err(why.into()),
             (Next::Type, Some(to)) => {
                 let (reply, sent) = mpsc::sync_channel(1);
@@ -139,6 +143,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use crate::app::teardown_tests::Held;
+    use crate::remote::typed::Put;
 
     /// What NyX writes there by itself is not of a person.
     #[test]
@@ -147,8 +152,11 @@ mod tests {
         let id = held.terminal();
         let pane = &held.panes[&id];
         pane.write(&b"\x0c"[..]);
-        assert!(!pane.kept.typed.take());
+        assert_eq!(pane.kept.typed.borrow().most(), Put::Nothing);
         pane.type_in(&b"y"[..]);
-        assert!(pane.kept.typed.take() && !pane.kept.typed.take());
+        assert_eq!(pane.kept.typed.borrow().most(), Put::Answer);
+        pane.type_in(&b"\x1b[A"[..]);
+        pane.type_in(&b" do it"[..]);
+        assert_eq!(pane.kept.typed.borrow().most(), Put::Text);
     }
 }

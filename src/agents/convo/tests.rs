@@ -282,3 +282,23 @@ fn files_read_across_two_pages_are_one_item_whatever_was_thought_between() {
     assert_eq!(ids(&convo.older("t3", 2).unwrap().0), ["t1", "t2"]);
     assert_eq!(ids(&convo.view())[..2], ["t3", "m1"]);
 }
+
+/// Two reads are one once what the person said between them is taken back. A phone that read
+/// back to the second has not heard of that.
+#[test]
+fn files_read_around_what_is_taken_back_are_known_by_the_ids_they_had() {
+    let text = said(0) + &reads(1) + &done(1) + &thinks(1) + &waits("enqueue", "one") + &reads(2) + &done(2) + &waits("enqueue", "two") + &many(1..MAX_AGENT_ITEMS + 50);
+    let file = File::new("taken-back", &text);
+    let mut convo = file.open();
+    let first = convo.view()[0].id().to_string();
+    let (items, _) = convo.older(&first, 51).unwrap();
+    assert_eq!((items[0].id(), items.len()), ("r2", 51));
+    file.add(&waits("popAll", "one"));
+    assert_eq!(convo.look(&[]).unwrap(), News::default());
+    let older = ["m0", "r1", "t1"];
+    assert_eq!(ids(&convo.older("r2", 50).unwrap().0), older);
+    // What came after it goes too.
+    file.add(&waits("popAll", "two"));
+    assert_eq!(convo.look(&[]).unwrap(), News::default());
+    assert_eq!(ids(&convo.older("r2", 50).unwrap().0), older);
+}

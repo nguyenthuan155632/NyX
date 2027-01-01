@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use nyx_agents::Status;
 
+use super::typed::{Put, Typed};
 use crate::pilot::destination::Job;
 
 /// How often it is seen whether the agent reads it by now.
@@ -39,8 +40,6 @@ pub struct Look {
     pub does: Option<Status>,
     /// It asked for pasted text to be marked, and nothing else is on its way to it.
     pub reads: bool,
-    /// A person typed or pasted something there since the last look.
-    pub typed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,29 +49,44 @@ pub enum Next {
     GiveUp(&'static str),
 }
 
+/// Where what a person typed went, as far as the last look said.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Went {
+    /// To an agent that is not known to have a session: to what it asks before, or into
+    /// its prompt, which has all that came before it was there.
+    #[default]
+    Somewhere,
+    /// To a question of the agent.
+    Question,
+    Prompt,
+}
+
 /// What is known of one that waits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Waits {
-    /// The agent that was seen there first: another one after it was not started for this.
+    /// An agent was seen there.
+    seen: bool,
+    /// The first that had a session: another one after it was not started for this. One
+    /// before it may have been a step of a command that starts the agent, such as a look
+    /// for a newer version.
     there: Option<Job>,
-    /// That was seen to have a session: what is typed from then on is in its prompt, and
-    /// would be sent with this. What was typed before answered what it asked.
-    begun: bool,
+    went: Went,
     /// Since when it rests, counted as `since` is.
     rests: Option<Duration>,
 }
 
 impl Waits {
-    /// What to do, `since` the command was typed.
-    pub fn next(&mut self, look: &Look, since: Duration) -> Next {
+    /// What to do, `since` the command was typed. `typed` is what a person put in, and is
+    /// forgotten once it is known where that went.
+    pub fn next(&mut self, look: &Look, typed: &mut Typed, since: Duration) -> Next {
         let agent = if let Front::Agent(job) = look.front { Some(job) } else { None };
-        self.there = self.there.or(agent);
-        let told = look.typed && self.begun;
-        self.begun |= agent.is_some() && look.does.is_some();
+        self.seen |= agent.is_some();
+        self.there = self.there.or(agent.filter(|_| look.does.is_some()));
+        let told = self.there.is_some() && self.is_told(look.does == Some(Status::Waiting), typed);
         let rests = agent.is_some() && look.reads && look.does == Some(Status::Idle);
         self.rests = rests.then(|| self.rests.unwrap_or(since));
         match (&look.front, &look.does) {
-            (Front::Shell, _) if self.there.is_some() => Next::GiveUp(ENDED),
+            (Front::Shell, _) if self.seen => Next::GiveUp(ENDED),
             (Front::Agent(now), _) if self.there.is_some_and(|first| first.is_replaced_by(*now)) => Next::GiveUp(ENDED),
             (Front::Agent(_), Some(Status::Stopped)) => Next::GiveUp(ENDED),
             _ if told => Next::GiveUp(BEGAN),
@@ -82,6 +96,21 @@ impl Waits {
             _ => Next::Wait,
         }
     }
+
+    /// Whether `typed` has something that the agent was told, or that stands in its prompt
+    /// and would be sent with this. `asks`: it has a question now.
+    fn is_told(&mut self, asks: bool, typed: &mut Typed) -> bool {
+        let told = match (self.went, asks) {
+            // Judged when that is over: an answer may be typed letter by letter.
+            (Went::Question, true) => return false,
+            (Went::Question, false) => typed.open() == Put::Text,
+            (Went::Somewhere, _) | (Went::Prompt, true) => typed.most() == Put::Text,
+            (Went::Prompt, false) => typed.most() != Put::Nothing,
+        };
+        self.went = if asks { Went::Question } else { Went::Prompt };
+        typed.forget();
+        told
+    }
 }
 
 #[cfg(test)]
@@ -90,7 +119,7 @@ mod tests {
     use crate::pilot::destination::AgentKind;
 
     fn look(front: Front, does: Option<Status>) -> Look {
-        Look { front, does, reads: true, typed: false }
+        Look { front, does, reads: true }
     }
 
     /// The agent `pid`, which runs nowhere.
@@ -99,7 +128,20 @@ mod tests {
     }
 
     fn at(waits: &mut Waits, look: &Look, ms: u64) -> Next {
-        waits.next(look, Duration::from_millis(ms))
+        waits.next(look, &mut Typed::default(), Duration::from_millis(ms))
+    }
+
+    /// The looks `all` a fifth of a second apart, each with what was typed before it, and
+    /// what came of the last one.
+    fn after(all: &[(&str, Front, Option<Status>)]) -> Next {
+        let (mut waits, mut typed) = (Waits::default(), Typed::default());
+        let mut next = Next::Wait;
+        for (n, (keys, front, does)) in all.iter().enumerate() {
+            assert_eq!(next, Next::Wait, "before look {n}");
+            typed.put(keys.as_bytes());
+            next = waits.next(&look(*front, does.clone()), &mut typed, LOOKS * n as u32);
+        }
+        next
     }
 
     #[test]
@@ -138,30 +180,78 @@ mod tests {
         assert_eq!(at(&mut Waits::default(), &look(agent(7), None), 120_000), Next::GiveUp(LONG));
     }
 
+    const IDLE: Option<Status> = Some(Status::Idle);
+    const ASKS: Option<Status> = Some(Status::Waiting);
+
     /// Return would send both.
     #[test]
     fn it_does_not_go_behind_what_a_person_typed() {
-        let typed = |does| Look { typed: true, ..look(agent(7), does) };
-        let idle = look(agent(7), Some(Status::Idle));
-        let mut waits = Waits::default();
-        // The answer to whether the folder is to be trusted, seen with what came of it.
-        assert_eq!(at(&mut waits, &typed(None), 1000), Next::Wait);
-        assert_eq!(at(&mut waits, &typed(Some(Status::Idle)), 1200), Next::Wait);
-        assert_eq!(at(&mut waits, &idle, 1400), Next::Wait);
-        assert_eq!(at(&mut waits.clone(), &idle, 2400), Next::Type);
-        assert_eq!(at(&mut waits.clone(), &typed(Some(Status::Idle)), 2400), Next::GiveUp(BEGAN));
+        let here = agent(7);
+        for keys in ["h", "y", "1", "\x1b[200~Look\x1b[201~", "Look\r"] {
+            assert_eq!(after(&[("", here, None), ("", here, IDLE), (keys, here, IDLE)]), Next::GiveUp(BEGAN), "{keys:?}");
+        }
         // Also in an editor that the agent opened for its prompt.
-        assert_eq!(at(&mut waits, &Look { typed: true, ..look(Front::Other, Some(Status::Idle)) }, 2400), Next::GiveUp(BEGAN));
+        assert_eq!(after(&[("", here, IDLE), ("h", Front::Other, IDLE)]), Next::GiveUp(BEGAN));
+    }
+
+    /// The terminal keeps it for the agent, which has it in its prompt once it is there.
+    #[test]
+    fn what_was_typed_while_the_agent_started_is_in_its_prompt() {
+        let here = agent(7);
+        assert_eq!(after(&[("Lo", Front::Shell, None), ("ok", here, None), ("", here, None), ("", here, IDLE)]), Next::GiveUp(BEGAN));
+        assert_eq!(after(&[("", here, None), ("Look\r", here, IDLE)]), Next::GiveUp(BEGAN));
+        assert_eq!(after(&[("y", here, None), (" do it", here, None), ("", here, IDLE)]), Next::GiveUp(BEGAN));
+        // An answer to what it asked, such as whether the folder is to be trusted.
+        for keys in ["y", "1", "\r", "\x1b[B\r", "\x1b", "no\r"] {
+            let mut all = vec![("", here, None), (keys, here, None), ("", here, None)];
+            all.extend(vec![("", here, IDLE); 6]);
+            assert_eq!(after(&all), Next::Type, "{keys:?}");
+            assert_eq!(after(&[("", here, None), (keys, here, IDLE), ("", here, IDLE)]), Next::Wait, "{keys:?}");
+        }
+        // It stood there before that, and nothing of it is left to count with what comes.
+        assert_eq!(after(&[("y", here, None), ("", here, IDLE), ("h", here, IDLE)]), Next::GiveUp(BEGAN));
+    }
+
+    #[test]
+    fn a_key_that_leaves_nothing_in_the_prompt_does_not_drop_it() {
+        let here = agent(7);
+        let mut all = vec![("", here, IDLE)];
+        all.extend(["\x1b", "\x1b[A", "\x1b[Z", "\r", "\x1bOB"].map(|keys| (keys, here, IDLE)));
+        assert_eq!(after(&all), Next::Type);
+    }
+
+    #[test]
+    fn what_answers_a_question_of_the_agent_is_not_in_its_prompt() {
+        let here = agent(7);
+        for (one, two) in [("1", ""), ("", "\r"), ("y", "es\r"), ("Not this", " one\r"), ("\x1b[B", "2")] {
+            assert_eq!(after(&[("", here, IDLE), ("", here, ASKS), (one, here, ASKS), (two, here, IDLE)]), Next::Wait, "{one:?} {two:?}");
+        }
+        // What came before it asked, or after that was answered.
+        assert_eq!(after(&[("", here, IDLE), ("Look", here, ASKS)]), Next::GiveUp(BEGAN));
+        assert_eq!(after(&[("", here, IDLE), ("", here, ASKS), ("1\rLook", here, IDLE)]), Next::GiveUp(BEGAN));
     }
 
     #[test]
     fn another_agent_in_the_pane_does_not_get_it() {
         let idle = |pid| look(agent(pid), Some(Status::Idle));
         let mut waits = Waits::default();
-        assert_eq!(at(&mut waits, &look(agent(7), None), 1000), Next::Wait);
+        assert_eq!(at(&mut waits, &idle(7), 1000), Next::Wait);
         // The shell between the two was not seen.
         assert_eq!(at(&mut waits.clone(), &look(agent(8), None), 1200), Next::GiveUp(ENDED));
         assert_eq!(at(&mut waits.clone(), &idle(8), 1200), Next::GiveUp(ENDED));
         assert_eq!((at(&mut waits, &idle(7), 1200), at(&mut waits, &idle(7), 2200)), (Next::Wait, Next::Type));
+    }
+
+    /// A command of the person's own may look for a newer version first, and start it then.
+    #[test]
+    fn one_without_a_session_may_come_before_the_agent() {
+        let (first, then) = (agent(7), agent(8));
+        let mut all = vec![("", first, None), ("", Front::Other, None), ("", then, None)];
+        all.extend(vec![("", then, IDLE); 6]);
+        assert_eq!(after(&all), Next::Type);
+        // When it was all there was, it has ended.
+        assert_eq!(after(&[("", first, None), ("", Front::Shell, None)]), Next::GiveUp(ENDED));
+        // From its session on it is that one.
+        assert_eq!(after(&[("", first, None), ("", then, IDLE), ("", agent(9), IDLE)]), Next::GiveUp(ENDED));
     }
 }

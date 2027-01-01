@@ -12,6 +12,7 @@ use crate::app::workspace_tests::pane_on;
 use crate::gitpanel::pointing::tests::Bench;
 use crate::pilot::payload::compose;
 use crate::pilot::{AgentKind, Slot};
+use crate::remote::typed::Put;
 
 /// Shells with an agent each, or not, as `App::panes` has them.
 pub(in crate::app) struct Desk {
@@ -770,8 +771,9 @@ fn the_text_for_a_pane_is_only_for_that_pane() {
     assert_eq!(deliver(None, to, &text, || ()).map(drop), Err(Refused::Closed));
     assert_eq!((desk.told(0, "a"), desk.told(1, "b")), (String::new(), String::new()));
     // A first prompt of a phone does not go behind it.
-    assert!(!desk.pane(0).kept.typed.get());
-    assert!(deliver(Some(desk.pane(0)), to, &text, || ()).is_ok() && desk.pane(0).kept.typed.get());
+    let put = || desk.pane(0).kept.typed.borrow().most();
+    assert_eq!(put(), Put::Nothing);
+    assert!(deliver(Some(desk.pane(0)), to, &text, || ()).is_ok() && put() == Put::Text);
 }
 
 #[test]

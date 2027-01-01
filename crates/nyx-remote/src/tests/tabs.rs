@@ -6,15 +6,17 @@ use serde_json::json;
 
 use super::agent_wire::requests;
 use super::mac::{Fake, Folder, Hand, LONG, Mac, refused, times, until, workspace};
-use crate::limits::{MAX_ID, MAX_LINE, MAX_OPTIONS, MAX_REPLY, MAX_REPOS};
+use crate::limits::{MAX_ERRANDS, MAX_ERRANDS_IN_ALL, MAX_ID, MAX_LINE, MAX_OPTIONS, MAX_REPLY, MAX_REPOS};
 use crate::timing::Timing;
-use crate::{AgentStarted, Closing, Host, NewSession, Notice, Request, SessionFolder, SessionModel, SessionOptions, SessionProgram, TabCloseAnswer, Workspace, feature};
+use crate::{AgentStarted, Closing, Host, NewSession, Notice, Picture, Request, Session, SessionFolder, SessionModel, SessionOptions, SessionProgram, TabCloseAnswer, Workspace, feature};
 
 struct Desk {
     usual: Arc<Fake>,
     options: Mutex<SessionOptions>,
     closes: Mutex<TabCloseAnswer>,
     wanted: Mutex<Vec<NewSession>>,
+    /// Locked by a test that wants pictures to take long.
+    hold: Mutex<()>,
 }
 
 impl Host for Desk {
@@ -29,6 +31,15 @@ impl Host for Desk {
     }
     fn features(&self) -> &'static [&'static str] {
         &[feature::NEW_SESSION, feature::TAB_MENU]
+    }
+    fn agent_picture(&self, _pane: u64, _item: &str, _picture: &str, _max: u32) -> Result<Picture, String> {
+        self.usual.act("picture".into())?;
+        let _hold = self.hold.lock();
+        Err("there is no such picture".into())
+    }
+    fn agent_like(&self, pane: u64) -> Result<u64, String> {
+        self.usual.act(format!("like {pane}"))?;
+        Ok(13)
     }
     fn session_options(&self) -> Result<SessionOptions, String> {
         self.usual.act("options".into())?;
@@ -59,7 +70,7 @@ fn desk() -> (Mac, Arc<Desk>) {
     let timing = Timing { clock: clock.clone(), ..times() };
     let mut desk = None;
     let mac = Mac::hosted(Folder::new(), timing, clock, |usual| {
-        let new = Arc::new(Desk { usual, options: Mutex::default(), closes: Mutex::new(running(&["pnpm dev"], 0)), wanted: Mutex::default() });
+        let new = Arc::new(Desk { usual, options: Mutex::default(), closes: Mutex::new(running(&["pnpm dev"], 0)), wanted: Mutex::default(), hold: Mutex::default() });
         desk.insert(new).clone()
     });
     (mac, desk.unwrap())
@@ -165,6 +176,30 @@ fn a_new_session_holds_up_nothing_else() {
         assert!(session.request(Request::Ping, LONG).unwrap().ok);
         drop(hold);
         assert!(started.join().unwrap().is_ok());
+    });
+}
+
+/// A conversation full of them loads as many as it may.
+#[test]
+fn a_session_is_started_while_pictures_load() {
+    let (mac, desk) = desk();
+    // Two connections of each, so that there is no room for all together either.
+    let phones = [mac.pair("Phone"), mac.pair("Tablet")];
+    let sessions: Vec<_> = (0..MAX_ERRANDS_IN_ALL / MAX_ERRANDS).map(|n| mac.session(&phones[n % 2])).collect();
+    let session = &sessions[0];
+    let begun = || mac.host.done.lock().unwrap().iter().filter(|done| *done == "picture").count();
+    std::thread::scope(|scope| {
+        let hold = desk.hold.lock().unwrap();
+        let load = |session: &Session| drop(session.agent_picture(7, "m1", "p1", 100, LONG));
+        for session in sessions.iter().flat_map(|session| [session; MAX_ERRANDS]) {
+            scope.spawn(move || load(session));
+        }
+        until("all load", || begun() == MAX_ERRANDS_IN_ALL);
+        assert!(refused(session.agent_picture(7, "m1", "p1", 100, LONG)).contains("busy with 4"));
+        assert_eq!(session.session_options(LONG).unwrap(), SessionOptions::default());
+        assert_eq!(session.new_session(claude(), LONG).unwrap(), AgentStarted { pane: 12 });
+        assert_eq!(session.agent_like(7, LONG).unwrap(), AgentStarted { pane: 13 });
+        drop(hold);
     });
 }
 

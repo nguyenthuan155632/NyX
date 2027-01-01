@@ -79,8 +79,8 @@ impl App {
         if bytes.is_empty() {
             return Ok(());
         }
+        pane.kept.typed.borrow_mut().put(&bytes);
         pane.pty.write(bytes).map_err(|_| "the program in this pane does not read what is typed")?;
-        pane.kept.typed.set(true);
         if to_typing(&mut pane.term.lock().term) {
             self.redraw(pane.window);
         }

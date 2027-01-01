@@ -27,6 +27,7 @@ pub mod sessions;
 pub mod shape;
 pub mod starting;
 pub mod tailscale;
+pub mod typed;
 pub mod uploads;
 
 use std::time::SystemTime;
@@ -49,9 +50,9 @@ pub struct Kept {
     /// The person went to the pane since its last command ended: how that went
     /// is not told any more.
     pub looked: bool,
-    /// A person put something in since it was seen last whether a first prompt can go
-    /// there (see `first`).
-    pub typed: std::cell::Cell<bool>,
+    /// What a person put in since a first prompt that waits there was seen to last (see
+    /// `first`).
+    pub typed: std::cell::RefCell<typed::Typed>,
 }
 
 /// `time` in seconds since 1970, as phones are told it.

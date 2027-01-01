@@ -14,7 +14,11 @@ use crate::request::Request;
 
 /// How many a connection, or the server, has under way: each has one of these.
 #[derive(Default)]
-pub(crate) struct Errands(Arc<()>);
+pub(crate) struct Errands {
+    /// What starts a session. That is not refused because pictures are loaded.
+    starts: Arc<()>,
+    rest: Arc<()>,
+}
 
 /// Whether `request` is one of them.
 pub(crate) fn is_long(request: &Request) -> bool {
@@ -37,18 +41,29 @@ pub(crate) fn is_long(request: &Request) -> bool {
     )
 }
 
+/// Whether `request` is for a new session.
+fn starts(request: &Request) -> bool {
+    matches!(request, Request::AgentLike { .. } | Request::SessionOptions | Request::NewSession(_))
+}
+
 impl Errands {
+    /// What counts with `request`.
+    fn with(&self, request: &Request) -> &Arc<()> {
+        if starts(request) { &self.starts } else { &self.rest }
+    }
+
     /// Do what the phone asks and send the reply once it is done. An error when
     /// it is not even begun.
     pub(crate) fn start(&self, visit: &Visit, outbox: &Arc<Outbox>, id: u64, request: Request) -> Result<(), String> {
-        if Arc::strong_count(&self.0) > MAX_ERRANDS {
+        let own = self.with(&request);
+        if Arc::strong_count(own) > MAX_ERRANDS {
             return Err(format!("NyX is still busy with {MAX_ERRANDS} other things for this phone"));
         }
-        let all = &visit.shared.errands.0;
+        let all = visit.shared.errands.with(&request);
         if Arc::strong_count(all) > MAX_ERRANDS_IN_ALL {
             return Err("NyX is still busy with what phones asked for before: try again shortly".into());
         }
-        let (counted, outbox) = ((self.0.clone(), all.clone()), outbox.clone());
+        let (counted, outbox) = ((own.clone(), all.clone()), outbox.clone());
         let glance = if let Request::LookShot { target, .. } = &request { Some((visit.id, *target)) } else { None };
         let work = move |shared: Arc<super::shared::Shared>| {
             // Whatever comes of it, there is one reply.

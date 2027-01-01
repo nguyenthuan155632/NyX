@@ -366,6 +366,34 @@ fn what_a_schedule_gives_the_agent_is_not_of_the_person() {
     holds_in_pages(&of);
 }
 
+/// Each takes one of them out of the queue, whatever lies between in other pages.
+#[test]
+fn a_schedule_that_waits_twice_with_the_same_words_is_never_of_the_person() {
+    let [fire, given] = fires(3_000, "Look");
+    let [again, given_again] = fires(4_000, "Look");
+    // And once more while the agent rests.
+    let [rests, given_then] = fires(50_000, "Look");
+    let taken = |ms| queue("dequeue", ms, None);
+    let of = [user(0, "typed", "Go"), waits(1_000, "Look"), waits(1_100, "And the tests"), waits(1_200, "Look"), says("Hm"), taken(3_000), fire, given, taken(4_000), again, given_again, taken(5_000), user(5_010, "queued", "And the tests"), says("Done"), rests, given_then];
+    let whole = told(&read(&of));
+    assert_eq!(whole.iter().filter(|item| item.starts_with(['?', '>'])).collect::<Vec<_>>(), ["> Go", "> And the tests"]);
+    holds_in_pages(&of);
+    let sorted = |mut told: Vec<String>| {
+        told.sort();
+        told
+    };
+    let all = lines(&of);
+    for first in 0..=all.len() {
+        for second in 0..=first {
+            let mut paged = Conversation::new(Agent::Claude);
+            all[first..].iter().for_each(|line| drop(paged.feed(line)));
+            paged.prepend(&all[second..first]);
+            paged.prepend(&all[..second]);
+            assert_eq!(sorted(told(&paged)), sorted(whole.clone()), "{second} {first}");
+        }
+    }
+}
+
 /// What schedules gave long ago does not push out what the person took back.
 #[test]
 fn a_loop_leaves_the_rest_of_the_queue_alone() {
@@ -413,6 +441,8 @@ fn files_read_around_what_was_taken_back_are_one_step() {
     // Who follows it is told of each that goes.
     let mut live = read(&of[..8]);
     assert_eq!(live.feed(&Line { offset: 80, text: of[8].to_string() }), [Update::Removed(2), Update::Removed(2), Update::Changed(1)]);
+    assert_eq!(live.take_joined(), [Joined { id: "b".into(), at: 2, into: "a".into(), next: None }]);
+    assert_eq!(live.take_joined(), []);
 }
 
 /// What the agent took up stands between them where it was sent, or comes after them: so

@@ -164,6 +164,11 @@ impl Commands {
         self.started.is_some()
     }
 
+    /// When the command that runs began, if one does.
+    pub fn running_since(&self) -> Option<SystemTime> {
+        self.since.filter(|_| self.running())
+    }
+
     /// The last command finished with a status other than 0; a command
     /// started since, or one that succeeded, clears it. A session tab's
     /// dot turns orange for it.
@@ -309,9 +314,9 @@ mod tests {
         c.finished(Some(0), t0);
         assert_eq!(c.last, None);
         c.started(t0);
-        assert!(c.running());
+        assert!(c.running() && c.running_since().is_some());
         c.finished(Some(2), t0 + Duration::from_millis(1500));
-        assert!(!c.running());
+        assert!(!c.running() && c.running_since().is_none());
         let last = c.last.unwrap();
         assert!(last.failed());
         assert_eq!(last.label(), "✗ 2 · 1.5s");

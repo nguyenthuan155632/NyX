@@ -144,7 +144,7 @@ impl App {
                 nyx_vt::Event::CommandStarted { abs_row } => {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.commands.started(Instant::now());
-                        pane.kept = Default::default();
+                        pane.kept.looked = false;
                         forget_editor(pane);
                         let finished = last_finish.is_some_and(|f| f > i);
                         let cwd = pane.pty.shell_cwd();
@@ -164,7 +164,7 @@ impl App {
                 nyx_vt::Event::CommandFinished { exit } => {
                     if let Some(pane) = self.panes.get_mut(&id) {
                         pane.commands.finished(exit, Instant::now());
-                        pane.kept = Default::default();
+                        pane.kept.looked = false;
                         forget_editor(pane);
                         let remote = pane.pty.live_shell_pid().is_some_and(git::foreground_remote);
                         pane.blocks.ended(remote);
