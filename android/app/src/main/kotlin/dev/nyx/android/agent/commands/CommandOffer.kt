@@ -20,7 +20,7 @@ import dev.nyx.android.design.Space
 import dev.nyx.android.link.AgentCommand
 import kotlinx.coroutines.delay
 
-/** What the field for a reply offers while a "/" is typed. Without a [book] it offers nothing. */
+/** What the field for a reply offers while a "/" is typed, or a "$" to Codex. Without a [book] it offers nothing. */
 @Stable
 class CommandOffer(private val book: CommandBook?, private val draft: Draft) {
     /** The text for which the list went away: one was taken, or it was put away. */
@@ -30,8 +30,13 @@ class CommandOffer(private val book: CommandBook?, private val draft: Draft) {
     var isFresh by mutableStateOf(false)
         internal set
 
-    /** With Return on a "/" alone the agent would run what is first in its menu. */
-    val holdsBack: Boolean get() = isFresh || (book != null && draft.text.trim() == "/")
+    /** With Return on a "/" alone the agent would run what is first in its menu. A "$" is one only where there are skills. */
+    val holdsBack: Boolean
+        get() = isFresh || when (draft.text.trim()) {
+            "/" -> book != null
+            "$" -> book?.all.orEmpty().any { it.name.startsWith('$') }
+            else -> false
+        }
 
     val shown: List<AgentCommand> by derivedStateOf {
         val typed = nameTyped(draft.text)
@@ -44,7 +49,7 @@ class CommandOffer(private val book: CommandBook?, private val draft: Draft) {
     /** Whether the "/" is offered as a button. */
     val hasButton: Boolean get() = book != null && !book.isEmpty && draft.text.isEmpty()
 
-    val asks: Boolean get() = book != null && draft.text.startsWith('/')
+    val asks: Boolean get() = book != null && isCall(draft.text)
 
     fun take(command: AgentCommand) {
         draft.text = completed(command, draft.text)

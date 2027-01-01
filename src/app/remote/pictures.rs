@@ -15,6 +15,7 @@ use super::requests::{THEN, refused};
 use super::*;
 use crate::agents::KEPT;
 use crate::agents::commands::in_parts;
+use crate::agents::of_kind;
 use crate::app::pilot::delivery::deliver;
 use crate::pilot::Way;
 use crate::pilot::destination::Agent;
@@ -101,7 +102,7 @@ impl App {
             return Err(ON_ITS_WAY.into());
         }
         self.end_words_to(id);
-        let mut rest = parts(sent, text);
+        let mut rest = parts(of_kind(to.job.kind), sent, text);
         let (news, said) = (news(sent, to.job.kind.program()), said(sent, text));
         let first = rest.pop_front().ok_or("there is no picture")?;
         let step = self.paste_part(to, first)?;
@@ -213,14 +214,14 @@ impl App {
 
 /// What is pasted for the agent: each picture by itself, then the other files with
 /// what is said of all of them.
-fn parts(sent: &[Sent], text: &str) -> VecDeque<Part> {
+fn parts(agent: nyx_agents::Agent, sent: &[Sent], text: &str) -> VecDeque<Part> {
     let (files, pictures): (Vec<&Sent>, Vec<&Sent>) = sent.iter().partition(|sent| sent.file);
     let paths = files.iter().map(|sent| sent.path.as_path());
     let mut parts: VecDeque<Part> = pictures.iter().map(|sent| Part::Picture(Payload::plain(&shell_word(&sent.path)))).collect();
     if called(text).is_some() {
         // It is a command only when nothing is before it.
         let end = if files.is_empty() { " " } else { "\n" };
-        let (first, rest) = in_parts(&format!("{}{end}{}", text.trim(), prompt::with_files(paths, "")));
+        let (first, rest) = in_parts(agent, &format!("{}{end}{}", text.trim(), prompt::with_files(paths, "")));
         let words = [Some(first), rest].into_iter().flatten().map(|words| Part::Text(Payload::plain(&words)));
         return words.chain(parts).collect();
     }
@@ -229,10 +230,9 @@ fn parts(sent: &[Sent], text: &str) -> VecDeque<Part> {
     if !files.is_empty() && !pictures.is_empty() {
         text.insert(0, '\n');
     }
-    let text = Payload::plain(&text);
-    if !text.is_empty() {
-        parts.push_back(Part::Text(text));
-    }
+    let (text, rest) = in_parts(agent, &text);
+    let words = [Some(text), rest].into_iter().flatten().map(|words| Payload::plain(&words)).filter(|words| !words.is_empty());
+    parts.extend(words.map(Part::Text));
     parts
 }
 
@@ -278,13 +278,14 @@ mod tests {
     #[test]
     fn pictures_come_by_themselves_and_files_with_the_text() {
         let sent = |path: &str, file| Sent { path: path.into(), from: String::new(), bytes: 1, file };
-        let pasted = |sent: &[Sent], text: &str| -> Vec<String> {
+        let pasted_for = |agent, sent: &[Sent], text: &str| -> Vec<String> {
             let part = |part| match part {
                 Part::Picture(path) => format!("picture {}", path.text()),
                 Part::Text(text) => format!("text {}", text.text()),
             };
-            parts(sent, text).into_iter().map(part).collect()
+            parts(agent, sent, text).into_iter().map(part).collect()
         };
+        let pasted = |sent: &[Sent], text: &str| pasted_for(nyx_agents::Agent::Claude, sent, text);
         let (one, two, pdf, doc) = (sent("/a.png", false), sent("/b c.png", false), sent("/c.pdf", true), sent("/d.docx", true));
         // As it was before there were files.
         assert_eq!(pasted(&[one.clone(), two.clone()], " Both "), ["picture /a.png", "picture '/b c.png'", "text Both"]);
@@ -296,6 +297,9 @@ mod tests {
         let one = sent("/a.png", false);
         assert_eq!(pasted(&[one.clone(), pdf.clone()], " /fix it"), ["text /fix ", "text it\n@/c.pdf\n", "picture /a.png"]);
         assert_eq!(pasted(&[one], "/fix it"), ["text /fix it ", "picture /a.png"]);
+        // The menu of the skills of Codex is not left open.
+        let skill = |agent| pasted_for(agent, std::slice::from_ref(&pdf), "$tidy-up");
+        assert_eq!((skill(nyx_agents::Agent::Codex), skill(nyx_agents::Agent::Claude)), (vec!["text @/c.pdf\n$tidy-up ".into()], vec!["text @/c.pdf\n$tidy-up".into()]));
         assert_eq!(pasted(&[pdf], "/tmp/x is it"), ["text @/c.pdf\n/tmp/x is it"]);
     }
 

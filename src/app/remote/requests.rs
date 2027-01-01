@@ -8,6 +8,7 @@ use crate::app::pilot::delivery::deliver;
 use crate::pilot::destination::{Agent, Held, Refused, recheck};
 use crate::pilot::payload::Payload;
 use crate::agents::commands::in_parts;
+use crate::agents::of_kind;
 use crate::pilot::Way;
 use crate::remote::host::{Reply, TYPING, too_late};
 use crate::remote::saying::clean;
@@ -77,7 +78,7 @@ impl App {
         if said.is_empty() {
             return drop(reply.try_send(self.press_return(to)));
         }
-        let (first, rest) = in_parts(&said);
+        let (first, rest) = in_parts(of_kind(to.job.kind), &said);
         match deliver(self.panes.get(&id), to, &Payload::plain(&first), self.went()) {
             Ok(way) => {
                 let rest = rest.map(|rest| Payload::plain(&rest));

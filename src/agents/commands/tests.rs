@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
 
+mod codex;
+
 /// A home folder and a project, gone when the test is over.
 struct Temp(PathBuf);
 
@@ -30,7 +32,7 @@ impl Temp {
     }
 
     fn place(&self, cwd: &str) -> Place {
-        Place { agent: Agent::Claude, cwd: Some(self.0.join(cwd)), config: Some(self.0.join("home")) }
+        Place { agent: Agent::Claude, cwd: Some(self.0.join(cwd)), config: Some(self.0.join("home")), home: None }
     }
 
     fn read(&self, cwd: &str) -> Commands {
@@ -171,17 +173,17 @@ fn a_part_of_a_name_is_not_sent() {
     for sent in ["/", " / ", "/\n"] {
         assert_eq!((all.refuses(sent), codex.refuses(sent)), (Some("there is no command in /: send its whole name".into()), all.refuses("/")), "{sent:?}");
     }
-    assert!(own(&codex).is_empty() && codex.told().commands.iter().any(|command| command.name == "/approve"));
+    assert!(codex.told().commands.iter().any(|command| command.name == "/approve"));
 }
 
 #[test]
 fn a_long_command_goes_in_two_parts() {
     let long = "word ".repeat(60);
-    assert_eq!(in_parts(&format!(" /team:hello {long}")), ("/team:hello ".into(), Some(long.clone())));
-    assert_eq!(in_parts("/fix one\ntwo"), ("/fix ".into(), Some("one\ntwo".into())));
-    assert_eq!(in_parts("  /compact keep names"), ("/compact keep names".into(), None));
+    assert_eq!(in_parts(Agent::Claude, &format!(" /team:hello {long}")), ("/team:hello ".into(), Some(long.clone())));
+    assert_eq!(in_parts(Agent::Claude, "/fix one\ntwo"), ("/fix ".into(), Some("one\ntwo".into())));
+    assert_eq!(in_parts(Agent::Claude, "  /compact keep names"), ("/compact keep names".into(), None));
     for text in [format!("/tmp/a.txt {long}"), long.clone(), " a\n/fix".into()] {
-        assert_eq!(in_parts(&text), (text.clone(), None));
+        assert_eq!(in_parts(Agent::Claude, &text), (text.clone(), None));
     }
 }
 
@@ -197,6 +199,8 @@ fn what_was_read_is_kept_for_a_moment() {
 
 #[test]
 fn the_folder_of_an_agent_is_told_by_its_transcript() {
-    assert_eq!(config_of(Path::new("/h/.claude-work/projects/-w-shop/a.jsonl")), Some("/h/.claude-work".into()));
-    assert_eq!((config_of(Path::new("/h/other/x/a.jsonl")), config_of(Path::new("a.jsonl"))), (None, None));
+    assert_eq!(config_of(Agent::Claude, Path::new("/h/.claude-work/projects/-w-shop/a.jsonl")), Some("/h/.claude-work".into()));
+    assert_eq!((config_of(Agent::Claude, Path::new("/h/other/x/a.jsonl")), config_of(Agent::Claude, Path::new("a.jsonl"))), (None, None));
+    assert_eq!(config_of(Agent::Codex, Path::new("/h/.codex-work/sessions/2027/01/02/rollout-a.jsonl")), Some("/h/.codex-work".into()));
+    assert_eq!(config_of(Agent::Codex, Path::new("/h/other/a.jsonl")), None);
 }

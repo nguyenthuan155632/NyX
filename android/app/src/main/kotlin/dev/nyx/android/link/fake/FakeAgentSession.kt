@@ -37,6 +37,7 @@ class FakeAgentSession(
     private val onAnswer: (String) -> Unit = {},
     private val onClosed: () -> Unit = {},
     private val now: () -> Long,
+    private val commands: List<AgentCommand> = SampleCommands.all,
 ) : AgentSession {
     private val scope = scope + SupervisorJob(scope.coroutineContext[Job])
 
@@ -139,7 +140,7 @@ class FakeAgentSession(
         }
     }
 
-    override suspend fun commands(): List<AgentCommand>? = SampleCommands.all
+    override suspend fun commands(): List<AgentCommand>? = commands
 
     override fun reply(text: String, failed: ((Unsent) -> Unit)?, done: () -> Unit) {
         if (!online) return

@@ -37,6 +37,7 @@ class FakeAgentLink(
             onAnswer = { text -> scope.launch { link.answer(pane, text) } },
             onClosed = { playing.remove(pane) },
             now = now,
+            commands = if (link.workspace.value.pane(pane)?.name == "codex") SampleCommands.codex else SampleCommands.all,
         )
     }.also {
         it.readers++

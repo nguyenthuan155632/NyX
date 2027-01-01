@@ -42,7 +42,7 @@ private val RowHeight = 54.dp
 /** Six of them, and a bit of the next one, which says that there are more. */
 private const val ROWS = 6.4f
 
-/** What can be typed after the "/", over the field. With [firstIsNext] the button to send takes the first one. */
+/** What can be typed after the "/" or the "$", over the field. With [firstIsNext] the button to send takes the first one. */
 @Composable
 internal fun CommandList(commands: List<AgentCommand>, firstIsNext: Boolean, onPick: (AgentCommand) -> Unit, modifier: Modifier = Modifier) {
     val colors = Nyx.colors

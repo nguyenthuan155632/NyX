@@ -266,6 +266,35 @@ class AgentPageTest {
     }
 
     @Test
+    fun `a dollar offers the skills of Codex in the same way`() {
+        offered = SampleCommands.codex
+        open(view(AgentStatus.Finished))
+        type("$")
+        sees("\$tidy-up")
+        misses("/compact")
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+        type("\$ti")
+        misses("\$release-notes")
+        tap("\$tidy-up")
+        holds("\$tidy-up")
+        pause(1_000)
+        tapOn("Send")
+        type("$5 is the price")
+        tapOn("Send")
+        assertEquals(listOf("reply \$tidy-up", "reply $5 is the price"), calls.made)
+        assertEquals("asked once", 1, asked)
+    }
+
+    @Test
+    fun `to an agent without skills a dollar is a text`() {
+        open(view(AgentStatus.Finished))
+        type("$")
+        compose.onNodeWithTag("commands").assertDoesNotExist()
+        tapOn("Send")
+        assertEquals(listOf("reply $"), calls.made)
+    }
+
+    @Test
     fun `a part of a name is completed instead of sent, also by a double tap`() {
         open(view(AgentStatus.Finished))
         type("/cl")

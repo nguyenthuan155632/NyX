@@ -1,4 +1,5 @@
-//! The commands that can be typed after a `/` to an agent, for a phone that offers them.
+//! The commands that can be typed after a `/` to an agent, and the skills that Codex has
+//! after a `$`, for a phone that offers them.
 //! Their words are of files that anybody can have written, so they are made to look
 //! like what they are.
 
@@ -17,9 +18,9 @@ pub struct AgentCommands {
 /// One command.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentCommand {
-    /// With the `/`: what is sent, whole.
+    /// With the `/` or the `$`: what is sent, whole.
     pub name: String,
-    /// Other names of it, each with the `/`.
+    /// Other names of it, each with that sign.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aliases: Vec<String>,
     /// What it does, in a line. Left out when its file does not say.
@@ -73,7 +74,7 @@ impl AgentCommand {
 }
 
 fn is_name(name: &str) -> bool {
-    let named = name.strip_prefix('/').is_some_and(|name| !name.is_empty());
+    let named = name.strip_prefix(['/', '$']).is_some_and(|name| !name.is_empty());
     named && name.chars().count() <= MAX_COMMAND_NAME && !name.chars().any(|c| c.is_whitespace() || c.is_control() || is_hidden(c))
 }
 

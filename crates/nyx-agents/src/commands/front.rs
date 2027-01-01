@@ -6,6 +6,8 @@
 /// no concern of anybody else.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Front {
+    /// Codex calls a skill by this, and Claude Code by its folder.
+    pub name: Option<String>,
     pub description: Option<String>,
     pub argument_hint: Option<String>,
     /// It is only for the agent, and not to be typed.
@@ -27,6 +29,7 @@ impl Front {
             }
             let value = value(&parts);
             match key.trim() {
+                "name" => front.name = value,
                 "description" => front.description = value,
                 "argument-hint" => front.argument_hint = value,
                 "user-invocable" => front.hidden = value.is_some_and(|value| value.eq_ignore_ascii_case("false")),

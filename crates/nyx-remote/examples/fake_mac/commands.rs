@@ -1,4 +1,4 @@
-//! What can be typed after a `/` to the agent.
+//! What can be typed after a `/` to the agent, and a skill after a `$`, as Codex has them.
 
 use nyx_remote::{AgentCommand, AgentCommands, CommandOpens, CommandSource};
 
@@ -6,11 +6,12 @@ use CommandSource::{Builtin, Plugin, Project, Skill, User};
 
 /// The name, what it does, what can come after it, where it is from, and whether it
 /// opens a menu.
-const ALL: [(&str, &str, &str, CommandSource, bool); 14] = [
+const ALL: [(&str, &str, &str, CommandSource, bool); 15] = [
     ("/changelog", "Write the entry for what is staged", "[version]", Project, false),
     ("/db:migrate", "Make a migration and try it on a copy", "<name>", Project, false),
     ("/standup", "Sum up what was done since yesterday", "", User, false),
     ("/release-check", "", "", Skill, false),
+    ("$tidy-up", "Put the files of a folder in order", "", Skill, false),
     ("/tests:flaky", "Run a test until it fails", "<test> [times]", Plugin, false),
     ("/clear", "Start a new session with empty context", "[name]", Builtin, false),
     ("/compact", "Free up context by summarizing the conversation so far", "[instructions]", Builtin, false),

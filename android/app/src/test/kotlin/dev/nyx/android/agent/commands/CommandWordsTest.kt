@@ -63,6 +63,29 @@ class CommandWordsTest {
     }
 
     @Test
+    fun `a dollar offers skills, and a slash only commands`() {
+        val codex = SampleCommands.codex
+        fun skills(typed: String) = codex.like(typed).map { it.name }
+        assertEquals("$", nameTyped("$"))
+        assertEquals("\$tidy-up", nameTyped("\$tidy-up"))
+        for (text in listOf(" $", "a $", "$5 is the price", "$ ")) assertNull(text, nameTyped(text))
+        assertEquals(listOf("\$release-notes", "\$tidy-up"), skills("$"))
+        assertEquals(listOf("/compact", "/model", "/skills"), skills("/"))
+        assertEquals(listOf("\$tidy-up"), skills("\$up"))
+        assertEquals(emptyList<String>(), skills("\$comp") + skills("/tidy") + like("$"))
+        assertEquals("\$tidy-up", completed(codex[1], "\$ti"))
+    }
+
+    @Test
+    fun `a part of a skill is never sent, and any other text with a dollar is`() {
+        val codex = SampleCommands.codex + AgentCommand("\$kit:look") + AgentCommand("\$home-work") + AgentCommand("\$5-steps")
+        fun skill(text: String) = codex.meantBy(text)?.name
+        assertEquals(listOf("\$tidy-up", "\$tidy-up", "\$kit:look"), listOf("\$ti", " \$Tidy-up ", "\$look").map(::skill))
+        val texts = listOf("$", "\$tidy-up", "\$tidy-up it", "\$ti it", "$5", "$5 is the price", "\$HOME", "\$HOME is wrong", "\$zzz", "\$comp", "/tidy", "use \$ti")
+        for (text in texts) assertNull(text, skill(text))
+    }
+
+    @Test
     fun `taking one writes its whole name, with room for what can follow`() {
         assertEquals("/clear ", completed(called("/clear"), "/cl"))
         assertEquals("/standup", completed(called("/standup"), "/st"))

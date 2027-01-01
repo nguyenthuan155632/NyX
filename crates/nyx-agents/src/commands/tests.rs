@@ -40,6 +40,26 @@ fn a_part_of_a_name_is_known_for_the_command_that_it_would_run() {
 }
 
 #[test]
+fn a_skill_is_told_from_what_else_has_a_dollar() {
+    assert!(["tidy-up", "kit:tidy-up", "2fa", "Tidy_up"].iter().all(|name| is_skill(name)));
+    assert!(["", "5", "HOME", "home", "has space", "a.b", "-x", "đọc", "a/b"].iter().all(|name| !is_skill(name)));
+    let known = ["tidy-up", "tidy-up-all", "home-work", "kit:look"];
+    let is = |text: &str| part_of_skill(text, known.iter().copied());
+    assert_eq!((is("$tid"), is(" $up\n"), is("$Tidy-up"), is("$kit")), (Some("tidy-up"), Some("tidy-up"), Some("tidy-up"), Some("kit:look")));
+    assert_eq!(is("$look"), Some("kit:look"), "only the whole name calls it");
+    for text in ["$tidy-up", "$kit:look", "$", "$5", "$HOME", "$zzz", "$tid it", "$5 is the price", "tid", "/tid", "a $tid"] {
+        assert_eq!(is(text), None, "{text:?}");
+    }
+}
+
+/// Tried with Codex 0.180.0: Return after `$tidy-up` takes it from the menu, and sends nothing.
+#[test]
+fn it_is_known_when_the_menu_of_skills_is_open() {
+    assert!(["$", "$tid", "$tidy-up", "Please\n$tidy-up", "a $HOME"].iter().all(|text| ends_in_skill(text)));
+    assert!(["", "$tidy-up ", "$tidy-up it", "5$", "a$b", "$tidy-up\n"].iter().all(|text| !ends_in_skill(text)));
+}
+
+#[test]
 fn the_front_of_a_file_is_read_in_the_forms_that_people_write() {
     let of = |lines: &str| Front::of(&format!("---\n{lines}\n---\nThe body: of it\ndescription: not this\n"));
     let about = |lines: &str| of(lines).description;
@@ -52,6 +72,7 @@ fn the_front_of_a_file_is_read_in_the_forms_that_people_write() {
     assert_eq!(about("description: Goes on\n  in the next").as_deref(), Some("Goes on in the next"));
     assert_eq!(about("metadata:\n  description: of something else"), None);
     assert!(["description:", "description: \"open", "description: '", "description: \"\"", "x"].iter().all(|lines| about(lines).is_none()));
+    assert_eq!(of("name: tidy-up\ndescription: A").name.as_deref(), Some("tidy-up"));
     let all = of("description: A\nargument-hint: [word] [other]\nuser-invocable: False\r");
     assert_eq!((all.argument_hint.as_deref(), all.hidden), (Some("[word] [other]"), true));
 }

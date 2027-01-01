@@ -1,11 +1,13 @@
-//! What can be typed after a `/` to an agent: the commands it has built in, and what
-//! the file of one that the person made says of itself. The files are found by the app;
+//! What can be typed after a `/` to an agent, or after a `$` to Codex: the commands it has
+//! built in, and what the file of one that the person made says of itself. The files are found by the app;
 //! nothing is opened here.
 
 mod builtin;
 mod front;
+mod skill;
 
 pub use front::Front;
+pub use skill::{ends_in_skill, is_skill, part_of_skill};
 
 use crate::Agent;
 
@@ -59,6 +61,11 @@ pub fn mistaken<'a>(name: &str, known: impl Iterator<Item = &'a str> + Clone) ->
     if known.clone().any(|other| other == name || other.rsplit_once(':').is_some_and(|(_, last)| last == name)) {
         return None;
     }
+    nearest(name, known)
+}
+
+/// The one of `known` that begins with the letters of `name`, or has a word that does.
+fn nearest<'a>(name: &str, known: impl Iterator<Item = &'a str> + Clone) -> Option<&'a str> {
     let typed = joined(name);
     let words = |other: &str| other.char_indices().filter(|&(at, _)| at == 0 || other[..at].ends_with(BETWEEN)).any(|(at, _)| joined(&other[at..]).starts_with(&typed));
     let nearest = |is: &dyn Fn(&str) -> bool| known.clone().filter(|other| is(other)).min_by_key(|other| other.len());

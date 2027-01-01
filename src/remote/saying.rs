@@ -22,7 +22,7 @@ impl Link {
     }
 
     /// Says no to `text` for an agent at `place` when that is a part of the name of a
-    /// command.
+    /// command, or of a skill of Codex.
     pub(super) fn is_whole_there(&self, place: Place, text: &str) -> Result<(), String> {
         if !is_command(text) {
             return Ok(());
@@ -32,13 +32,13 @@ impl Link {
 }
 
 /// `text` without control characters and without those that are not seen: one before a `/`
-/// would hide the command from whoever looks for it.
+/// or a `$` would hide the command from whoever looks for it.
 pub fn clean(text: &str) -> String {
     Payload::plain(text).text().into()
 }
 
 fn is_command(text: &str) -> bool {
-    text.trim_start().starts_with('/')
+    text.trim_start().starts_with(['/', '$'])
 }
 
 #[cfg(test)]
@@ -62,7 +62,7 @@ mod tests {
         });
         // Nothing else is answered.
         let ways: [&dyn Fn(&str) -> bool; 3] = [&|text| link.answer(3, text).is_err(), &|text| link.agent_reply(3, text).is_err(), &|text| link.agent_reply_with(3, text, &["none".into()]).is_err()];
-        let hidden = ["/ex", " /ex", "\u{1}/ex", "\u{200b}/ex", "\u{feff}/ex", "\n\u{200b} /ex"];
+        let hidden = ["/ex", " /ex", "\u{1}/ex", "\u{200b}/ex", "\u{feff}/ex", "\n\u{200b} /ex", "$ex", "\u{200b}$ex"];
         for (at, way) in ways.iter().enumerate() {
             assert!(hidden.iter().all(|text| way(text)) && way("yes"));
             assert_eq!(*asked.lock().unwrap(), (at + 1) * hidden.len());

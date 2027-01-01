@@ -36,14 +36,15 @@ fn a_phone_gets_the_commands_and_nothing_that_hides_in_them() {
     let long = "é".repeat(MAX_COMMAND_WORDS + 1);
     let mut odd = command("/ok", "one\n two\u{202e}\u{1b}[31m\u{200b} three");
     (odd.args, odd.aliases) = (Some(" \u{202e}\n".into()), vec!["/fine".into(), "/a b".into(), "x".into()]);
-    let bad = ["no", "/", "", "/a b", "/a\nrm", "/a\u{1b}[A", "/a\u{202e}b", &format!("/{}", "n".repeat(MAX_COMMAND_NAME))];
-    let mut commands = vec![odd, command("/long", &long)];
+    let bad = ["no", "/", "$", "", "$a b", "#a", "/a b", "/a\nrm", "/a\u{1b}[A", "/a\u{202e}b", &format!("/{}", "n".repeat(MAX_COMMAND_NAME))];
+    let mut commands = vec![odd, command("/long", &long), command("$tidy-up", "Tidy")];
     commands.extend(bad.map(|name| command(name, "x")));
     *mac.talk.commands.lock().unwrap() = AgentCommands { commands };
     let got = session.agent_commands(7, LONG).unwrap().commands;
-    let [ok, cut] = &got[..] else { panic!("{got:?}") };
+    let [ok, cut, skill] = &got[..] else { panic!("{got:?}") };
     assert_eq!((ok.about.as_deref(), &ok.args, &ok.aliases[..]), (Some("one two[31m three"), &None, &["/fine".to_owned()][..]));
     assert!(cut.about.as_ref().is_some_and(|about| about.chars().count() == MAX_COMMAND_WORDS && about.ends_with("é…")));
+    assert_eq!((skill.name.as_str(), skill.about.as_deref()), ("$tidy-up", Some("Tidy")));
 
     let many = (0..MAX_COMMANDS + 9).map(|n| command(&format!("/c{n}"), &"é".repeat(MAX_COMMAND_WORDS))).collect();
     *mac.talk.commands.lock().unwrap() = AgentCommands { commands: many };

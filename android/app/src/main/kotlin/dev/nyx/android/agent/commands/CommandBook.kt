@@ -6,7 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.nyx.android.link.AgentCommand
 
-/** The commands of one agent. They are asked for when a "/" is typed, and kept for a short while. */
+/** The commands of one agent. They are asked for when a "/" or a "$" is typed, and kept for a short while. */
 @Stable
 class CommandBook(
     private val now: () -> Long = { System.nanoTime() / 1_000_000 },

@@ -87,7 +87,7 @@ impl Session {
         self.tell(Request::AgentReply { pane, text: text.into(), files: files.into() }, timeout)
     }
 
-    /// What can be typed after a `/` to the agent in `pane`. A Mac of before does not
+    /// What can be typed after a `/` or a `$` to the agent in `pane`. A Mac of before does not
     /// know this and refuses it.
     pub fn agent_commands(&self, pane: u64, timeout: Duration) -> Result<AgentCommands, RequestError> {
         self.ask(Request::AgentCommands { pane }, timeout)

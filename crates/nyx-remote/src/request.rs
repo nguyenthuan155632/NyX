@@ -147,7 +147,7 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<String>,
     },
-    /// What can be typed after a `/` to the agent. The reply has
+    /// What can be typed after a `/` or a `$` to the agent. The reply has
     /// [`AgentCommands`](crate::AgentCommands).
     AgentCommands { pane: u64 },
     /// Let it do what it asks for in `ask`. This and the two after it do

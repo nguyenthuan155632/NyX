@@ -16,4 +16,13 @@ object SampleCommands {
         AgentCommand("/model", about = "Switch the model", args = "[model]", source = "builtin", opens = "menu"),
         AgentCommand("/usage", listOf("/cost", "/stats"), "Show cost, plan limits and activity", source = "builtin", opens = "menu"),
     )
+
+    /** Those of Codex, which has its skills after a "$". */
+    val codex = listOf(
+        AgentCommand("\$release-notes", about = "Write down what is new for who uses it", source = "skill"),
+        AgentCommand("\$tidy-up", about = "Put the files of a folder in order", source = "skill"),
+        AgentCommand("/compact", about = "Free up context by summarizing the conversation so far", source = "builtin"),
+        AgentCommand("/model", about = "Choose the model", source = "builtin", opens = "menu"),
+        AgentCommand("/skills", about = "Use skills", source = "builtin", opens = "menu"),
+    )
 }

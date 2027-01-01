@@ -620,8 +620,8 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
 
 ### Commands
 
-[`src/agents/commands.rs`](../src/agents/commands.rs) reads what can be typed after a `/`, when a phone
-[asks for it](remote.md#commands), on the thread of that phone, and keeps it for five seconds.
+[`src/agents/commands.rs`](../src/agents/commands.rs) reads what can be typed after a `/`, or after a
+`$` to Codex, when a phone [asks for it](remote.md#commands), on the thread of that phone, and keeps it for five seconds.
 
 | Which | From |
 |---|---|
@@ -639,13 +639,38 @@ On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
   that only the name is told.
 - Of several with one name the first is told: skills, then the project's, then the person's. One that has the name of a
   command that is built in is told instead of that, as Claude Code runs it.
-- Codex 0.180.0 has no commands from files, and its skills begin with a `$`.
 - Not found: the prompts of MCP servers.
+
+Codex has no commands from files, but skills, each of which is called with a `$` and its name.
+[`src/agents/commands/codex.rs`](../src/agents/commands/codex.rs) finds them where Codex 0.180.0 does, by its sources
+and by what its own list (`skills/list` of `codex app-server`) had for the same folders:
+
+| Which | From |
+|---|---|
+| Of the project | `.agents/skills` and `.codex/skills` in the folder the agent works in, and in those above it up to the top of the repository, also of one that is not trusted |
+| Of the person | `~/.agents/skills`, and `skills` in the folder of Codex: that of the transcript, or else `CODEX_HOME` or `~/.codex` |
+| Of Codex | `skills/.system` there, without `skills.bundled.enabled = false` |
+| Plugins | Those of `plugins` in `config.toml` that are turned on, from `plugins/cache/<market>/<plugin>/<version>`, as `$plugin:skill` |
+| For all at the Mac | `/etc/codex/skills`. This is only from the sources |
+
+- A skill is a folder with a `SKILL.md`, up to six folders deep. Its name is the `name` in the file, or else that of its
+  folder, and without a `description` it is none. `user-invocable` is nothing to Codex.
+- Left out are those that `skills.config` turns off, and those with a name that no `$` calls: with a space or a dot in
+  it, only of digits, or that of a variable such as `HOME`.
+- The limits are those above. A skill that is a link out of its folder is told by the name of the folder it leads to,
+  which is wrong if its file has another `name`.
+- Not found: the plugins and skills that come with the account of the person, of which no file says whether they
+  are turned on, and apps. `products` in the `agents/openai.yaml` of a skill is not looked at.
 
 **A command is run only when it is the first thing in the prompt and was not taken for a text from elsewhere.** Claude
 Code marks a long paste as such. So the name is pasted first and the rest after it when that is longer than 200 bytes or
 has several lines, and pictures and files come after the text instead of before it. A part of a name is refused, see
 [Commands](remote.md#commands).
+
+**Codex finds a `$name` anywhere in a prompt, but Return does not send one that ends with it.** Its menu of skills is open
+then, also for a whole name: Return puts in what is lit there, and the prompt stays. So a text for Codex whose last word
+begins with a `$` is pasted with a space after it, which closes the menu and is cut off when the prompt is sent. This was
+tried in the terminal of Codex 0.180.0, as was that `$tid` with a space is sent as it is and calls nothing.
 
 ## When something fails
 

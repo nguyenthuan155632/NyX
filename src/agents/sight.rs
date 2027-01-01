@@ -25,15 +25,19 @@ pub struct Sight {
     pub transcript: Option<(String, PathBuf)>,
 }
 
-/// The folder of Claude Code.
-pub(super) fn config() -> Option<PathBuf> {
-    std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from).or_else(|| Some(dirs::home_dir()?.join(".claude")))
+/// The folder of `agent`.
+pub(super) fn config(agent: Agent) -> Option<PathBuf> {
+    let (named, usual) = match agent {
+        Agent::Claude => ("CLAUDE_CONFIG_DIR", ".claude"),
+        Agent::Codex => ("CODEX_HOME", ".codex"),
+    };
+    std::env::var_os(named).filter(|dir| !dir.is_empty()).map(PathBuf::from).or_else(|| Some(dirs::home_dir()?.join(usual)))
 }
 
 pub fn of(job: Job) -> Sight {
     let reader = job.reader();
     let agent = of_kind(job.kind);
-    let config = config().filter(|_| agent == Agent::Claude);
+    let config = config(agent).filter(|_| agent == Agent::Claude);
     let file = config.as_deref().and_then(|config| session_file(config, reader.pid));
     let transcript = config.as_deref().zip(file.as_deref()).and_then(|(config, file)| transcript(config, file));
     Sight { agent, process: Process { pid: reader.pid, started: reader.started }, file, transcript }

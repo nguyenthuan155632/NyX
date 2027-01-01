@@ -7,7 +7,7 @@ use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
-use nyx_agents::commands::{Front, is_name};
+use nyx_agents::commands::{Front, is_name, is_skill};
 use nyx_remote::{AgentCommand, CommandSource};
 
 /// Most of a file that is read for what it says of itself.
@@ -17,10 +17,12 @@ const BYTES: usize = 16 * 1024 * 1024;
 /// Most entries of folders that are looked at for one agent.
 const ENTRIES: usize = 3000;
 /// How deep the folders of commands may be.
-const DEEP: usize = 6;
+pub(super) const DEEP: usize = 6;
 
 /// What was found.
 pub struct Walk {
+    /// What is typed before their names.
+    sign: char,
     all: Vec<AgentCommand>,
     names: Vec<String>,
     seen: HashSet<String>,
@@ -28,20 +30,18 @@ pub struct Walk {
     bytes: usize,
 }
 
-impl Default for Walk {
-    fn default() -> Self {
-        Self { all: Vec::new(), names: Vec::new(), seen: HashSet::new(), left: ENTRIES, bytes: BYTES }
-    }
-}
-
 /// Where the way of an entry leads.
-enum Leads {
+pub(super) enum Leads {
     Within(PathBuf),
     /// Out of the folder.
-    Away,
+    Away(PathBuf),
 }
 
 impl Walk {
+    pub fn new(sign: char) -> Self {
+        Self { sign, all: Vec::new(), names: Vec::new(), seen: HashSet::new(), left: ENTRIES, bytes: BYTES }
+    }
+
     pub fn done(self) -> (Vec<AgentCommand>, Vec<String>) {
         (self.all, self.names)
     }
@@ -62,7 +62,7 @@ impl Walk {
                     let front = self.front(&path);
                     self.add(format!("{prefix}{name}"), front, source);
                 }
-                (Some(name), Leads::Away) if path.is_file() => self.add(format!("{prefix}{name}"), Some(Front::default()), source),
+                (Some(name), Leads::Away(_)) if path.is_file() => self.add(format!("{prefix}{name}"), Some(Front::default()), source),
                 // Not one that has this one in it: that would go around.
                 (None, Leads::Within(path)) if deep > 0 && is_name(&name) && path.is_dir() && !folder.starts_with(&path) => self.commands_in(root, &path, &format!("{prefix}{name}:"), source, deep - 1),
                 _ => {}
@@ -80,7 +80,7 @@ impl Walk {
                     let front = self.front(&file);
                     self.add(format!("{prefix}{name}"), front, source);
                 }
-                Some(Leads::Away) if file.is_file() => self.add(format!("{prefix}{name}"), Some(Front::default()), source),
+                Some(Leads::Away(_)) if file.is_file() => self.add(format!("{prefix}{name}"), Some(Front::default()), source),
                 _ => {}
             }
         }
@@ -88,7 +88,7 @@ impl Walk {
 
     /// What the file says of itself, of which no more than its start is read. `None` when it
     /// cannot be read.
-    fn front(&mut self, path: &Path) -> Option<Front> {
+    pub(super) fn front(&mut self, path: &Path) -> Option<Front> {
         let start = start(path, START.min(self.bytes as u64))?;
         self.bytes -= start.len();
         Some(Front::of(&String::from_utf8_lossy(&start)))
@@ -96,18 +96,19 @@ impl Walk {
 
     /// Of several with one name the first is told.
     fn add(&mut self, name: String, front: Option<Front>, source: CommandSource) {
-        let Some(front) = front.filter(|_| is_name(&name)) else { return };
+        let can_be_typed = if self.sign == '$' { is_skill(&name) } else { is_name(&name) };
+        let Some(front) = front.filter(|_| can_be_typed) else { return };
         if !self.seen.insert(name.clone()) {
             return;
         }
         if !front.hidden {
-            self.all.push(AgentCommand { name: format!("/{name}"), aliases: Vec::new(), about: front.description, args: front.argument_hint, source, opens: None });
+            self.all.push(AgentCommand { name: format!("{}{name}", self.sign), aliases: Vec::new(), about: front.description, args: front.argument_hint, source, opens: None });
         }
         self.names.push(name);
     }
 
     /// The names in `folder` and where they are, in their order.
-    fn entries(&mut self, folder: &Path) -> Vec<(String, PathBuf)> {
+    pub(super) fn entries(&mut self, folder: &Path) -> Vec<(String, PathBuf)> {
         let Ok(entries) = folder.read_dir() else { return Vec::new() };
         let entries: Vec<_> = entries.take(self.left).flatten().collect();
         self.left -= entries.len().min(self.left);
@@ -115,19 +116,29 @@ impl Walk {
         named.sort();
         named
     }
+
+    /// Whether as much was read as may be.
+    pub(super) fn is_full(&self) -> bool {
+        self.bytes == 0
+    }
+
+    /// A skill with this whole name.
+    pub(super) fn skill(&mut self, name: String, about: Option<String>) {
+        self.add(name, Some(Front { description: about, ..Front::default() }), CommandSource::Skill);
+    }
 }
 
 /// `folder` without links in its path.
-fn root(folder: &Path, within: Option<&Path>) -> Option<PathBuf> {
+pub(super) fn root(folder: &Path, within: Option<&Path>) -> Option<PathBuf> {
     let real = folder.canonicalize().ok()?;
     let inside = |within: &Path| within.canonicalize().is_ok_and(|within| real.starts_with(within));
     within.is_none_or(inside).then_some(real)
 }
 
 /// `None` when it leads to nothing.
-fn leads(root: &Path, path: &Path) -> Option<Leads> {
+pub(super) fn leads(root: &Path, path: &Path) -> Option<Leads> {
     let real = path.canonicalize().ok()?;
-    Some(if real.starts_with(root) { Leads::Within(real) } else { Leads::Away })
+    Some(if real.starts_with(root) { Leads::Within(real) } else { Leads::Away(real) })
 }
 
 /// At most `most` bytes from the start of a file that is no link, and no pipe that would

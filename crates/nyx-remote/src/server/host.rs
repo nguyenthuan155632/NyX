@@ -196,7 +196,7 @@ pub trait Host: Send + Sync + 'static {
         let _ = (pane, text);
         Err(NO_AGENTS.into())
     }
-    /// What can be typed after a `/` to the agent. What the file of a command says of
+    /// What can be typed after a `/` or a `$` to the agent. What the file of a command says of
     /// itself, never what it tells the agent.
     fn agent_commands(&self, pane: u64) -> Result<AgentCommands, String> {
         let _ = pane;

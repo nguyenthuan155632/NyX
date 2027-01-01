@@ -815,7 +815,7 @@ has it but part by part, and takes answers for it. The names are those of
 | `{"t":"agent_sub","id":12,"pane":7,"item":"t1"}` | Sends the conversation of the [subagent](#subagents) that the step `item` started, now and whenever it changes | As `agent_open` |
 | `{"t":"agent_sub_close","id":13,"pane":7,"item":"t1"}` | Sends it no more | |
 | `{"t":"agent_reply","id":6,"pane":7,"text":"Go on"}` | Gives the agent the text, with Return. With the feature `upload` there may be `files` beside it: [pictures and files that the phone sent](#pictures-and-files-from-a-phone) | |
-| `{"t":"agent_commands","id":14,"pane":7}` | Reads what can be typed after a `/` to the agent | `{"commands":[…]}`: see [Commands](#commands) |
+| `{"t":"agent_commands","id":14,"pane":7}` | Reads what can be typed after a `/` or a `$` to the agent | `{"commands":[…]}`: see [Commands](#commands) |
 | `{"t":"agent_approve","id":7,"pane":7,"ask":"a1"}` | Lets it do what it asks for | |
 | `{"t":"agent_deny","id":8,"pane":7,"ask":"a1"}` | Does not let it | |
 | `{"t":"agent_choose","id":9,"pane":7,"ask":"a1","index":1}` | Takes an option, counted from 0 | |
@@ -992,8 +992,8 @@ goes with it, and that one is left as it is.
 
 ### Commands
 
-What a person at the Mac gets from the menu of the agent when they type a `/`, a phone can
-ask for, and offer in the box for a reply:
+What a person at the Mac gets from the menu of the agent when they type a `/`, and from that of Codex for a `$`, a
+phone can ask for, and offer in the box for a reply:
 
 ```json
 {"commands":[
@@ -1003,7 +1003,9 @@ ask for, and offer in the box for a reply:
 ]}
 ```
 
-- `name` is always there, and is what to send. `about`, `args` and `aliases` are left out when there is nothing to say.
+- `name` is always there, and is what to send. It begins with `/`, or with `$` when it is a skill of Codex
+  (`{"name":"$tidy-up","about":"Put the files of a folder in order","source":"skill"}`): a phone offers those with the
+  sign that was typed. `about`, `args` and `aliases` are left out when there is nothing to say.
 - `source` is `builtin`, `user` (the person has it for all projects), `project`, `plugin` or `skill`.
 - `opens` is `menu` when the command, with nothing after it, opens something that is answered with keys in
   the terminal: show the terminal after sending it. It says nothing in the conversation.
@@ -1013,6 +1015,9 @@ ask for, and offer in the box for a reply:
   and files may go with it. `/cl` is refused when there is no such command: with Return the agent would run what its
   menu has lit for that, such as `/clear`. A name that nothing is like is sent, and the agent says that it does not know it.
   A `/` alone is refused too: the agent would run the first of its menu.
+- **The same goes for the skills of Codex**: a `$` alone is refused there, and `$tid` when a skill such as `$tidy-up` is
+  meant, as a part of a name calls none. With more after it, it is a text, and so are `$5`, `$HOME` and a `$` that
+  is not the first character. In another agent a `$` is only a character.
 - An agent that waits for an answer takes no command: the text is the answer.
 - A text that begins with `!` is a command of the shell for the agent, as when it is typed at the Mac. A reply
   may be one. The first prompt of a [new session](#a-new-session) may not.
