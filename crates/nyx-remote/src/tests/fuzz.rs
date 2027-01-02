@@ -63,6 +63,7 @@ const REQUESTS: &[&str] = &[
     r#"{"t":"workspaces","id":1}"#,
     r#"{"t":"workspace_add","id":1,"path":"~/work"}"#,
     r#"{"t":"workspace_remove","id":1,"workspace":"a"}"#,
+    r#"{"t":"usage","id":1,"fresh":true}"#,
     r#"{"t":"new_session","id":1,"window":1,"folder":"a","program":"claude","model":"m","effort":"high","mode":"plan","prompt":"x"}"#,
     r#"{"t":"rename_tab","id":1,"tab":3,"name":"x"}"#,
     r#"{"t":"close_tab","id":1,"tab":3,"force":false}"#,

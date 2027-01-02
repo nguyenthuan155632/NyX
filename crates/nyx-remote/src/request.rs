@@ -45,6 +45,12 @@ pub enum Request {
     WorkspaceAdd { path: String },
     /// Take out the one with this id, which a phone added.
     WorkspaceRemove { workspace: String },
+    /// How much of their limits the agents of the person have used. With `fresh` the person
+    /// asked to see it anew. The reply has a [`Usage`](crate::Usage).
+    Usage {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        fresh: bool,
+    },
     /// Give the tab with this id a name; an empty one takes it away again.
     RenameTab { tab: u64, name: String },
     /// Close this tab with all its panes. Without `force`, not when something runs in

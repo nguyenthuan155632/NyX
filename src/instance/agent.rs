@@ -6,6 +6,7 @@
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use nyx_agents::limits::{self, Window};
 use nyx_agents::{Agent, HookEvent, Kind, Shown, hook};
 use serde_json::{Value, json};
 
@@ -25,6 +26,8 @@ pub enum Body {
     Result(String),
     /// Its status line shows this session.
     Shown(Shown),
+    /// Its status line was told that so much of the limits of the subscription is used.
+    Limits(Vec<Window>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +125,7 @@ impl Ask {
         match &self.body {
             Body::Event(event) => event.agent == Agent::Claude && matches!(event.kind, Kind::PermissionAsked { .. }),
             Body::Result(_) => true,
-            Body::Shown(_) => false,
+            Body::Shown(_) | Body::Limits(_) => false,
         }
     }
 }
@@ -197,6 +200,14 @@ pub fn encode_shown(pane: &str, pid: i32, shown: &Shown) -> Option<Vec<u8>> {
     Some(format!("{HEADER}{pane} {} shows={pid}\n{body}", Agent::Codex.program()).into_bytes())
 }
 
+/// The request that says how much of its limits the agent in `pane` has used. `shows` is as
+/// for [`encode`].
+pub fn encode_limits(pane: &str, agent: Agent, shows: Option<i32>, windows: &[Window]) -> Option<Vec<u8>> {
+    parse_pane_ref(pane)?;
+    let shows = shows.map(|pid| format!(" shows={pid}")).unwrap_or_default();
+    Some(format!("{HEADER}{pane} {}{shows}\n{}", agent.program(), json!({ "limits": windows })).into_bytes())
+}
+
 fn shown(body: &Value) -> Option<Shown> {
     let shown = body.get("shown")?;
     let text = |key: &str| shown.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
@@ -230,6 +241,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Ask, String> {
     let body = match body.get("result").and_then(Value::as_str) {
         Some(id) if body.get("hook_event_name").is_none() => Body::Result(Some(id).filter(|id| is_id(id)).ok_or("bad id")?.into()),
         None if body.get("shown").is_some() => Body::Shown(shown(&body).filter(|_| agent == Agent::Codex).ok_or("bad session")?),
+        None if body.get("hook_event_name").is_none() && body.get("limits").is_some() => Body::Limits(Some(limits::read(&body["limits"])).filter(|windows| !windows.is_empty()).ok_or("bad limits")?),
         _ => Body::Event(Box::new(hook::of_value(agent, &body).map_err(|why| why.to_string())?)),
     };
     Ok(Ask { pid, pane, agent, shows, body, from: From::default() })
@@ -290,6 +302,8 @@ mod tests {
             "nyx 1 agent 1:2 codex shows=99999999999\n{\"hook_event_name\":\"Stop\"}",
             "nyx 1 agent 1:2 codex\n{\"shown\":{}}",
             "nyx 1 agent 1:2 claude\n{\"shown\":{\"session\":\"s\"}}",
+            "nyx 1 agent 1:2 claude\n{\"limits\":[]}",
+            "nyx 1 agent 1:2 claude\n{\"limits\":{\"minutes\":300}}",
             "nyx 1 agent 1:2 claude\n",
             "nyx 1 agent 1:2 claude\n[]",
             "nyx 1 agent 1:2 claude\n{}",
@@ -352,6 +366,17 @@ mod tests {
             assert_eq!((ask.pid, ask.pane, ask.shows, ask.body), (12, 3, Some(77), Body::Shown(shown)));
         }
         assert_eq!(decoded(&encode("12:3", Agent::Codex, Some(77), ASKS, Duration::ZERO).unwrap()).shows, Some(77));
+    }
+
+    #[test]
+    fn what_a_status_line_says_of_the_limits_arrives() {
+        let windows = vec![Window::new(300, 12.0, Some(1_798_866_000), None).unwrap(), Window::new(10_080, 66.0, None, Some("Opus")).unwrap()];
+        for (agent, shows) in [(Agent::Claude, None), (Agent::Codex, Some(77))] {
+            let ask = decoded(&encode_limits("12:3", agent, shows, &windows).unwrap());
+            assert!(!ask.waits());
+            assert_eq!((ask.pid, ask.pane, ask.agent, ask.shows, ask.body), (12, 3, agent, shows, Body::Limits(windows.clone())));
+        }
+        assert_eq!(encode_limits("junk", Agent::Claude, None, &windows), None);
     }
 
     #[test]

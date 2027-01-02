@@ -60,6 +60,10 @@ pub const MAX_COMMANDS: usize = 500;
 /// Most characters of the name of one, and of each other text of it.
 pub const MAX_COMMAND_NAME: usize = 120;
 pub const MAX_COMMAND_WORDS: usize = 200;
+/// Most limits of one agent that are told of, and most bytes of what one is for and of the
+/// name of a subscription.
+pub const MAX_USAGE_WINDOWS: usize = 32;
+pub const MAX_USAGE_WORDS: usize = 200;
 /// Most items of a conversation that are sent at once: those of an open one,
 /// and those in one reply.
 pub const MAX_AGENT_ITEMS: usize = 200;

@@ -71,6 +71,20 @@ check "nyx-segment" "$(segment)" "a b"
 "$dir/nyx-segment.sh" build ""
 check "nyx-segment clears" "$(cat "$NYX_STATUS_TTY")" "$(printf '\033]1337;SetUserVar=nyx_status_build=\007')"
 
+# In a pane of NyX the limits go to it, beside the segment.
+cat >"$tmp/nyx" <<'EOF'
+#!/bin/sh
+echo "$*" >>"$NYX_SOCKET"
+[ "$1" = segment ] || jq -c .rate_limits.seven_day >>"$NYX_SOCKET"
+EOF
+chmod +x "$tmp/nyx"
+out=$(unset NYX_STATUS_TTY
+  NYX_PANE=1:2 NYX_SOCKET="$tmp/told" NYX_BIN="$tmp/nyx" "$dir/statusline-nyx.sh" <"$fx/claude-statusline.json")
+check "claude: status line in a pane" "$out" "Opus · ctx 8% · \$1.23 · 5h 23% · 7d 41%"
+check "claude: limits for NyX" "$(cat "$tmp/told")" "segment claude $out
+agent claude StatusLine
+{\"used_percentage\":41.2,\"resets_at\":1738857600}"
+
 # Outside NyX nothing is written.
 unset NYX_STATUS_TTY
 out=$(TERM_PROGRAM=other "$dir/nyx-segment.sh" build x 2>&1)

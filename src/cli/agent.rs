@@ -15,10 +15,11 @@ use std::os::unix::net::UnixStream;
 use std::time::{Duration, Instant};
 
 use nyx_agents::Agent;
+use nyx_agents::limits::of_status;
 
 use super::codex_bar::clients::{Client, showing};
 use super::*;
-use crate::instance::agent::{Told, encode, encode_result};
+use crate::instance::agent::{Told, encode, encode_limits, encode_result};
 
 pub const HELP: &str = "\
 Tell NyX what the agent in this pane does, for a paired phone
@@ -26,6 +27,8 @@ Tell NyX what the agent in this pane does, for a paired phone
 Usage:
   nyx agent claude EVENT     run by a hook of Claude Code
   nyx agent codex EVENT      run by a hook of Codex
+  nyx agent claude StatusLine
+                             run by the status line of Claude Code
 
 You need not run it: nyx setup puts it into the hooks of both. It reads what the
 hook is given on standard input and hands it to the app this shell runs in. When
@@ -34,6 +37,9 @@ prints it; when the question is answered in the terminal first, it ends without 
 word. Outside NyX it does nothing. It always exits with 0.
 ";
 
+/// In place of an event: what the status line is given comes, of which only the limits of
+/// the subscription are told.
+const STATUS_LINE: &str = "StatusLine";
 /// Most that is read of what a hook is given.
 const MAX_INPUT: u64 = 4 * 1024 * 1024;
 /// How long the app may take to hear an event, and to answer one that is waited for.
@@ -50,6 +56,7 @@ pub(super) fn parse(args: &[&OsString]) -> Result<Cli, String> {
     let words: Vec<&str> = args.iter().map(|arg| arg.to_str().unwrap_or_default()).collect();
     match words[..] {
         ["help" | "-h" | "--help"] => Ok(Cli::Help(HELP)),
+        ["claude", STATUS_LINE] => Ok(Cli::AgentLimits),
         // The event is in what the hook is given; the word is for the reader of
         // the settings.
         [agent, event] if !event.is_empty() => Agent::from_program(agent).map(Cli::Agent).ok_or_else(|| format!("{agent:?} is no agent: claude or codex")),
@@ -73,6 +80,26 @@ pub fn run(agent: Agent, env: impl Fn(&str) -> Option<OsString>) -> i32 {
         }
     }
     0
+}
+
+/// Tells NyX how much of the limits is used, as the status line of Claude Code was given it.
+/// Always gives 0.
+pub fn run_limits(env: impl Fn(&str) -> Option<OsString>) -> i32 {
+    if let (Some(pane), Some(socket)) = (env("NYX_PANE"), env("NYX_SOCKET"))
+        && let Some(pane) = pane.to_str()
+    {
+        tell_limits(pane, Path::new(&socket), &input());
+    }
+    0
+}
+
+fn tell_limits(pane: &str, socket: &Path, input: &str) {
+    let windows = serde_json::from_str(input).map(|state| of_status(Agent::Claude, &state)).unwrap_or_default();
+    if !windows.is_empty()
+        && let Some(request) = encode_limits(pane, Agent::Claude, None, &windows)
+    {
+        exchange(socket, &request, HEARS);
+    }
 }
 
 /// What the hook was given.
@@ -189,6 +216,7 @@ mod tests {
     fn agent_is_a_command() {
         assert_eq!(parsed(&["claude", "Stop"]), Ok(Cli::Agent(Agent::Claude)));
         assert_eq!(parsed(&["codex", "SomethingNew"]), Ok(Cli::Agent(Agent::Codex)));
+        assert_eq!(parsed(&["claude", "StatusLine"]), Ok(Cli::AgentLimits));
         assert_eq!(parsed(&["--help"]), Ok(Cli::Help(HELP)));
         for bad in [&[][..], &["claude"], &["gemini", "Stop"], &["claude", ""], &["claude", "Stop", "x"]] {
             assert!(parsed(bad).is_err(), "{bad:?}");
@@ -252,6 +280,19 @@ mod tests {
         }
         assert!(listener.accept().is_err(), "nothing was sent");
         std::fs::remove_file(socket).unwrap();
+    }
+
+    #[test]
+    fn of_what_the_status_line_is_given_only_the_limits_are_told() {
+        let (socket, asked) = app("limits", &["ok\n"]);
+        tell_limits("1:2", &socket, include_str!("../../scripts/fixtures/claude-statusline.json"));
+        let told = r#"{"limits":[{"minutes":300,"used_pct":23,"resets_at":1738425600},{"minutes":10080,"used_pct":41,"resets_at":1738857600}]}"#;
+        assert_eq!(asked.join().unwrap(), [format!("nyx 1 agent 1:2 claude\n{told}")]);
+        // Without them nobody is asked: this app is gone.
+        for nothing in ["{}", "nonsense", r#"{"rate_limits":{}}"#] {
+            tell_limits("1:2", &socket, nothing);
+        }
+        assert_eq!(run_limits(|_| None), 0);
     }
 
     #[test]

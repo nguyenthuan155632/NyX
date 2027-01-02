@@ -72,6 +72,7 @@ impl Nyx {
                         format!("shows {}, transcript: {}, works: {:?}", shown.session_id, shown.transcript_path.is_some(), shown.works)
                     }
                     Body::Result(_) => "asks".into(),
+                    Body::Limits(windows) => format!("limits {windows:?}"),
                 };
                 let known = self.agents.of(ask.pane).unwrap();
                 log(format!("pane {}: {what} -> {:?}, new: {}", ask.pane, told::status(&known.state), known.is_new()));

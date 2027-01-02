@@ -81,7 +81,8 @@
 //!   sent it has to run in that pane. With `shows=<pid>` before `sent`, a process
 //!   that the server of Codex in the background started speaks for the Codex `pid`,
 //!   which has to run in that pane. So does its status line, with
-//!   `{"shown":{"session":"<id>",…}}`: which session is on the screen there.
+//!   `{"shown":{"session":"<id>",…}}`: which session is on the screen there. The
+//!   status lines of both send `{"limits":[…]}`: how much of them is used.
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
 //! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.

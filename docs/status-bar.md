@@ -210,7 +210,8 @@ use them to set things up by hand.
 puts the model, context use, session cost and, for subscribers, 5-hour and
 7-day rate-limit use in the segment `claude`, e.g.
 `Opus · ctx 8% · $1.23 · 5h 23% · 7d 41%`, and prints the same text as
-Claude Code's own status line. `nyx setup claude` enables it; by hand, in
+Claude Code's own status line. It also hands NyX the limits as numbers, for
+[a phone that asks](remote.md#usage). `nyx setup claude` enables it; by hand, in
 `~/.claude/settings.json`:
 
 ```json

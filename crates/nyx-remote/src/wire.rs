@@ -102,6 +102,8 @@ pub mod feature {
     /// The folders whose projects are offered there: `workspaces`, `workspace_add` and
     /// `workspace_remove`.
     pub const WORKSPACES: &str = "workspaces";
+    /// How much of their limits the agents have used: `usage`.
+    pub const USAGE: &str = "usage";
     /// What can be done with a tab: `rename_tab` and `close_tab`, and the `named` of a tab.
     pub const TAB_MENU: &str = "tab_menu";
     /// What the agent thinks and what its terminal says beside the conversation: the

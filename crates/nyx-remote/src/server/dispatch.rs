@@ -10,7 +10,7 @@ use super::findings::{self, FindingMark};
 use super::shared::Shared;
 use super::terminal::{self, Outcome, TermInput};
 use super::watches::Mark;
-use super::{git, look, looks, notes, tabs, uploads, workspaces};
+use super::{git, look, looks, notes, tabs, uploads, usage, workspaces};
 use crate::agent_news::Moment;
 use crate::clip::check;
 use crate::id::DeviceId;
@@ -95,6 +95,7 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         Request::Workspaces => workspaces::list(shared),
         Request::WorkspaceAdd { path } => workspaces::add(shared, &path),
         Request::WorkspaceRemove { workspace } => workspaces::remove(shared, &workspace),
+        Request::Usage { fresh } => usage::told(shared, fresh),
         Request::RenameTab { tab, name } => tabs::rename(shared, tab, &name),
         Request::CloseTab { tab, force, listed } => tabs::close(shared, tab, force, listed.as_deref()),
         Request::Answer { pane, text } => check("text", &text, MAX_REPLY).and_then(|()| host.answer(pane, &text)).map(Value::from),

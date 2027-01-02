@@ -769,6 +769,7 @@ fn main() {
         Ok(cli::Cli::Pilot(order)) => std::process::exit(cli::pilot::run(&order, |name| std::env::var_os(name))),
         Ok(cli::Cli::Remote(command)) => std::process::exit(cli::remote::run(&command)),
         Ok(cli::Cli::Agent(agent)) => std::process::exit(cli::agent::run(agent, |name| std::env::var_os(name))),
+        Ok(cli::Cli::AgentLimits) => std::process::exit(cli::agent::run_limits(|name| std::env::var_os(name))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {

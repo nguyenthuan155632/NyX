@@ -1125,7 +1125,8 @@ nyx web shot e9 /tmp/button.png | nyx remote show -   # the picture that nyx web
 `nyx agent <claude|codex> <event>` is run by the hooks that `nyx setup` adds, not by you. It
 reads what the hook was given, tells NyX, and waits only when Claude Code asks for
 permission and a phone may answer. It always ends with 0 and prints nothing but a
-decision. See [Agents in a pane](agents.md#the-nyx-agent-command).
+decision. `nyx agent claude StatusLine` is run by the status line of Claude Code, and tells how much of
+the [limits](agents.md#how-much-of-the-limits-is-used) is used. See [Agents in a pane](agents.md#the-nyx-agent-command).
 
 ## Requests over the socket
 

@@ -223,6 +223,33 @@ it may do unasked (`mode`) and its folder. Each part is there only when one of t
   model is said without an id, and only the hooks tell the one with 1M of context from the other.
 - What a subagent runs with is not what the pane does.
 
+### How much of the limits is used
+
+A subscription has limits for 5 hours and for a week, and may have one for a single model. NyX tells a phone
+[how much of them is used](remote.md#usage), and has it from two sources:
+
+| | Claude Code | Codex |
+|---|---|---|
+| The status line | `five_hour` and `seven_day` of `rate_limits`, after the first answer of a session. None of a single model | `primary_limit` and `secondary_limit` of the limit `codex` in `account.rate_limits` |
+| The vendor | `GET https://api.anthropic.com/api/oauth/usage`, which has those of single models too | `GET https://chatgpt.com/backend-api/wham/usage` |
+| With the login | `claudeAiOauth.accessToken` of `Claude Code-credentials` in the keychain | `tokens.access_token` and `tokens.account_id` of `auth.json` in `CODEX_HOME` or `~/.codex` |
+
+- **The status line** hands them to NyX as numbers, beside its text: that of Claude Code with `nyx agent claude StatusLine`, that of
+  Codex by itself. They are checked as the hooks are, and **dropped when the pane is
+  [kept on the Mac](#what-leaves-the-mac)**. Run `nyx setup claude` again after an update for the script that does it.
+- **A session says what it heard last**, and that can be hours ago. So of two that are over at the same time the one with more used is the newer, as the use
+  only grows within a window, and the same number again does not make it newer. A limit of Codex without any window says nothing.
+- **The vendor** is asked only for a phone, and not often, as Claude Code does for its `/usage` and Codex for its `/status`.
+  What it answers replaces all that was known. The address and the headers of Codex are those in its sources for 0.180.0. Those of
+  Claude Code are not documented by Anthropic, and may change: then the status lines are left.
+- **The keychain** is read with `security` of macOS, as by Claude Code itself, so most often macOS does not ask the person. When it does, NyX waits for
+  30 seconds. The vendor is asked with `curl` of macOS, without the settings and the variables of the person, so also without their proxy. The
+  login is on its input, where no other program sees it.
+- Percents are rounded down, as Claude Code does in its status line. Anthropic has each number also rounded up, and NyX takes the
+  exact one.
+- Not looked for: a login of Claude Code under another `CLAUDE_CONFIG_DIR`, one of Codex in the keychain, and a workspace of ChatGPT for the
+  government of the US, which needs a header of its own.
+
 ## The conversation
 
 Both agents write a transcript of JSON lines as they go. Most of Claude Code's
@@ -575,6 +602,10 @@ The status line of Codex sends `nyx 1 agent <pane> codex shows=<pid>` with the b
 `{"shown":{"session":"…","transcript":"…","cwd":"…","works":true}}`, of which all but the
 session can be `null`. It is checked in the same way.
 
+How much of the [limits](#how-much-of-the-limits-is-used) is used comes as
+`{"limits":[{"minutes":300,"used_pct":12,"resets_at":1798866000}]}`, for Codex from its status line with `shows=<pid>`, and for
+Claude Code from `nyx agent claude StatusLine`, which its status line runs and which tells nothing else of what it is given.
+
 On the app's side, an answer from a phone for `<ask id>` is: `is_current`, then
 `claude_output` and keep it for the command to fetch (Claude Code), or `may_type`,
 `codex_keys` and write them to the pane (Codex); then `withdraw`.
@@ -710,6 +741,8 @@ Mac", and that its agent works, waits or has finished. They see and do nothing e
   open anywhere, as with a [private page](remote.md#what-leaves-the-mac).
 - `nyx remote show` is refused there, and the notes that came from the pane are forgotten.
   One that a phone has already stays on that phone.
+- What its status line says of the [limits](#how-much-of-the-limits-is-used) is dropped. They are of the account, so a phone may still
+  hear of them from the vendor or from another pane.
 - The tab is called by its folder, or by the name you gave it, and not by what the agent
   calls it. When something runs, a phone that closes the pane hears only that.
 
@@ -717,6 +750,9 @@ Mac", and that its agent works, waits or has finished. They see and do nothing e
 session, and the switch is there also after the agent has ended. What the agent does outside of its pane is
 not covered: a web page that it opened beside it, a review that it publishes, and the files it
 changes.
+
+**The login of an agent** leaves the Mac only for its own vendor, when a phone asks how much of the limits is used: see
+[what leaves the Mac](remote.md#what-leaves-the-mac) for the remote.
 
 The crate itself opens the transcript it is given and, when a picture is asked for that
 Codex looked at, the file that the transcript names. It opens nothing else: the files of
@@ -759,6 +795,7 @@ within the turn, taken back, after Escape, with a picture, a file and a command,
 | How an open conversation is followed | [`src/agents/convo.rs`](../src/agents/convo.rs), and [`src/agents/talks.rs`](../src/agents/talks.rs) for whom | The thread of the windows waits for no file. An item that a phone was not given is not told as new | `cargo test -p nyx --bin nyx agents::` |
 | What is typed for a phone, and when | [`src/app/remote/agents.rs`](../src/app/remote/agents.rs) | The check and the write are one step | `tests/remote_live/agents.rs` |
 | Which commands are offered, and how one is typed | [`src/agents/commands.rs`](../src/agents/commands.rs), and `src/commands.rs` in the crate | Nothing of what a command tells the agent leaves the Mac, and no link is followed | `cargo test commands`, and `agents::commands` of `tests/remote_live.rs` |
+| What a status line says of the limits | [`src/limits.rs`](../crates/nyx-agents/src/limits.rs) of the crate, and [`src/remote/usage.rs`](../src/remote/usage.rs) for what becomes of it | Nothing from a pane that is kept, and nothing old over something new | `cargo test -p nyx-agents limits`, `cargo test -p nyx --bin nyx usage` |
 | What `nyx agent` sends and prints | [`src/cli/agent.rs`](../src/cli/agent.rs) | It ends with 0, and prints nothing but a decision | `cargo test -p nyx --bin nyx agent` |
 | Which pane a session of Codex is in | [`src/cli/codex_bar/clients.rs`](../src/cli/codex_bar/clients.rs), and `From::runs` in [`src/instance/agent.rs`](../src/instance/agent.rs) for who is believed | Where there is a doubt nothing is told. `NYX_PANE` of a hook of Codex is not used | `cargo test -p nyx --bin nyx -- codex_bar instance::agent cli::agent`, and by hand `codex_live` of [`src/agents/live.rs`](../src/agents/live.rs), which sends two prompts |
 | What a hook event means | `crates/nyx-agents/src/hook.rs` | Unknown input never fails: it is `Other`, or ignored | `cargo test -p nyx-agents hook::` |

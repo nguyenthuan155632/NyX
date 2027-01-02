@@ -359,6 +359,8 @@ pub enum Cli {
     Remote(remote::Command),
     /// A hook of an agent was run.
     Agent(nyx_agents::Agent),
+    /// The status line of Claude Code was.
+    AgentLimits,
     Help(&'static str),
     Version,
 }

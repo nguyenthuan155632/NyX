@@ -37,6 +37,7 @@ pub(crate) fn is_long(request: &Request) -> bool {
             | Request::Workspaces
             | Request::WorkspaceAdd { .. }
             | Request::WorkspaceRemove { .. }
+            | Request::Usage { .. }
             | Request::AgentPicture { .. }
             | Request::TermPicture { .. }
             | Request::LookShot { .. }

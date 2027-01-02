@@ -32,6 +32,7 @@ pub mod starting;
 pub mod tailscale;
 pub mod typed;
 pub mod uploads;
+pub mod usage;
 pub mod workspaces;
 
 use std::time::SystemTime;

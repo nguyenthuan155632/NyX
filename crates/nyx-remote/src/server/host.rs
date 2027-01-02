@@ -8,6 +8,7 @@ use super::tabs::{NO_SESSIONS, NO_TAB_MENU};
 use super::workspaces::NO_WORKSPACES;
 use super::terminal::{NO_PICTURES, TermGone, TermInput, UNSUPPORTED};
 use super::uploads::{NO_UPLOAD, Upload};
+use super::usage::NO_USAGE;
 use super::Notice;
 use crate::measure;
 #[cfg(doc)]
@@ -22,6 +23,7 @@ use crate::picture::{self, Mime, Picture};
 use crate::closing::Closing;
 use crate::tabs::{NewSession, SessionOptions, TabCloseAnswer};
 use crate::term::{CloseAnswer, TermHistory, TermScreen};
+use crate::usage::Usage;
 use crate::workspaces::Workspaces;
 
 /// NyX, as the server needs it. Everything here is called on a thread of the
@@ -83,6 +85,17 @@ pub trait Host: Send + Sync + 'static {
         let _ = workspace;
         Err(NO_WORKSPACES.into())
     }
+
+    /// How much of their limits the agents of the person have used. With `fresh` the person
+    /// wants to see it anew: how often that asks somebody else is for the host to bound. It
+    /// may take its time, and is on a thread of its own. **Nothing in it says whose the
+    /// subscription is**, in an error neither.
+    /// A host that does it has [`feature::USAGE`](crate::feature::USAGE).
+    fn usage(&self, fresh: bool) -> Result<Usage, String> {
+        let _ = fresh;
+        Err(NO_USAGE.into())
+    }
+
     /// Call the tab with the id `tab` so, or as it calls itself when nothing is left of
     /// `name`, which is as the phone sent it.
     /// A host that does this and the next has [`feature::TAB_MENU`](crate::feature::TAB_MENU).

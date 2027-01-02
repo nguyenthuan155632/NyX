@@ -66,6 +66,7 @@ mod timing;
 mod topic;
 mod upload;
 mod upload_limits;
+mod usage;
 mod views;
 mod whose;
 mod wire;
@@ -98,5 +99,6 @@ pub use term::{CloseAnswer, TermColor, TermCursor, TermHistory, TermLine, TermRu
 pub use term_picture::{TermClip, TermLeftOut, TermPicture};
 pub use upload::{UploadBegun, UploadKind, Uploaded};
 pub use upload_limits::UploadLimits;
+pub use usage::{ProgramUsage, Usage, UsageFrom, UsageWindow};
 pub use wire::{Reply, Welcome, feature};
 pub use workspaces::{WorkspaceFrom, WorkspaceParent, Workspaces};

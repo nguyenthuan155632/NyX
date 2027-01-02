@@ -20,6 +20,7 @@ mod tabs;
 mod talks;
 mod terminal;
 mod upload;
+mod usage;
 mod workspaces;
 
 pub use error::{ConnectError, PairError, RequestError};

@@ -19,6 +19,7 @@ pub mod answer;
 pub mod commands;
 pub mod hook;
 pub mod info;
+pub mod limits;
 pub mod offer;
 pub mod setup;
 pub mod start;

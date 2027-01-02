@@ -25,7 +25,8 @@ use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
-use nyx_agents::Shown;
+use nyx_agents::limits::{Window, of_status};
+use nyx_agents::{Agent, Shown};
 use serde_json::{Value, json};
 
 use super::agent::HEARS;
@@ -46,6 +47,8 @@ const TICK: Duration = Duration::from_secs(1);
 /// What did not change is sent again after so long: the status bar may have
 /// dropped it, as at the end of a command.
 const AGAIN: Duration = Duration::from_secs(5);
+/// The same for the limits: NyX may not have been there, or the pane was kept on the Mac.
+const LIMITS_AGAIN: Duration = Duration::from_secs(60);
 
 /// Answers Codex until it closes the input. Always gives 0.
 pub fn run() -> i32 {
@@ -128,6 +131,7 @@ struct Bar {
     finder: Finder,
     sent: BTreeMap<String, (String, Instant)>,
     told: BTreeMap<String, Told>,
+    limits: BTreeMap<String, (Client, Vec<Window>, Instant)>,
 }
 
 /// What NyX was told of a session as that of an agent.
@@ -146,8 +150,7 @@ impl Bar {
         let (left, client) = self.finder.seen(id, cwd.as_ref(), working);
         if let Some(left) = left {
             left.set(KEY, "");
-            self.sent.remove(id);
-            self.told.remove(id);
+            self.forget(id);
         }
         let Some(client) = client else { return };
         let text = footer::segment(state);
@@ -156,8 +159,29 @@ impl Bar {
             self.sent.insert(id.into(), (text, Instant::now()));
         }
         if self.finder.is_sure(id) {
+            self.tell_limits(id, of_status(Agent::Codex, state), &client);
             self.tell(id, cwd, works(state), client);
         }
+    }
+
+    fn forget(&mut self, id: &str) {
+        self.sent.remove(id);
+        self.told.remove(id);
+        self.limits.remove(id);
+    }
+
+    /// Tells NyX how much of the limits is used, once `client` is sure to have session `id`:
+    /// of a pane that is kept on the Mac NyX takes none.
+    fn tell_limits(&mut self, id: &str, windows: Vec<Window>, client: &Client) {
+        if windows.is_empty() || self.limits.get(id).is_some_and(|(told, what, at)| told == client && *what == windows && at.elapsed() < LIMITS_AGAIN) {
+            return;
+        }
+        if let Some((pane, socket)) = client.pane()
+            && let Some(request) = instance::agent::encode_limits(pane, Agent::Codex, Some(client.pid()), &windows)
+        {
+            super::agent::exchange(socket, &request, HEARS);
+        }
+        self.limits.insert(id.into(), (client.clone(), windows, Instant::now()));
     }
 
     /// Tells NyX that `client` has session `id`.
@@ -181,8 +205,7 @@ impl Bar {
         for (id, client) in self.finder.ended() {
             // It has NyX look whether the agent there has ended, too.
             client.set(KEY, "");
-            self.sent.remove(&id);
-            self.told.remove(&id);
+            self.forget(&id);
         }
     }
 

@@ -46,5 +46,6 @@ mod terminal;
 mod upload;
 mod upload_file;
 mod upload_wire;
+mod usage;
 mod watching;
 mod workspaces;

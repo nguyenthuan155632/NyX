@@ -63,6 +63,7 @@ pub use list::{
     find_branch_pr,
 };
 pub use repo::{MergeMethod, MergeMethods, RepoInfo};
+pub use time::parse_time;
 
 /// How long a read may take before gh is killed.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);

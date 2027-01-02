@@ -25,6 +25,9 @@ pub struct Remote {
     pub show_screen: bool,
     /// Phones send pictures and other files, for an agent or a terminal.
     pub take_pictures: bool,
+    /// For a phone that wants to know how much of their limits the agents have used, NyX
+    /// asks their vendors, with the login that each agent keeps on the Mac.
+    pub ask_usage: bool,
     /// The folders whose projects phones can begin a session in, such as `~/workspaces`.
     /// Whole paths once they were checked.
     pub workspaces: Vec<PathBuf>,
@@ -42,7 +45,7 @@ pub struct OwnModels {
 
 impl Default for Remote {
     fn default() -> Self {
-        Self { enabled: None, port: PORT, show_pages: true, show_screen: false, take_pictures: true, workspaces: Vec::new(), models: OwnModels::default() }
+        Self { enabled: None, port: PORT, show_pages: true, show_screen: false, take_pictures: true, ask_usage: true, workspaces: Vec::new(), models: OwnModels::default() }
     }
 }
 
@@ -131,6 +134,7 @@ mod tests {
         let (cfg, warnings) = parse("[remote]\nshow_pages = false\nshow_screen = true\n");
         assert_eq!((cfg.remote.show_pages, cfg.remote.show_screen, warnings.len()), (false, true, 0));
         assert!(cfg.remote.take_pictures && !parse("[remote]\ntake_pictures = false\n").0.remote.take_pictures);
+        assert!(cfg.remote.ask_usage && !parse("[remote]\nask_usage = false\n").0.remote.ask_usage);
         for bad in ["port = 0", "port = 70000", "enabled = \"yes\"", "host = \"x\""] {
             let (cfg, warnings) = parse(&format!("cols = 90\n[remote]\n{bad}\n"));
             assert_eq!((cfg.cols, cfg.remote), (90, Remote::default()), "{bad}");

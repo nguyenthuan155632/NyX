@@ -134,6 +134,7 @@ question.
 - **Start a session** in a new tab: a shell, Claude Code or Codex, in a folder that is open in a pane
   or has the repository of one, or in one of its [folders with projects](#folders-with-projects), with a model, an effort, a mode and a first prompt if the person wants them.
   It chooses from what the Mac offers: see [A new session](#a-new-session).
+- **See how much of their limits** Claude Code and Codex have used, and when they begin anew: see [Usage](#usage).
 - **Name the folders with your projects**, such as `~/workspaces`, and take out again those that a phone named.
 - **Name a tab**, or have it make its title again, and **close a tab** with all its panes.
 - **Answer.** The text is typed in the pane, and then Return is pressed. For Claude
@@ -387,7 +388,7 @@ picks, and gets exactly one reply to each:
 The replies come in the order of the requests, but for those to what may take long:
 `git_refresh`, `git_commit`, `git_discard`, `git_undo_discard`, `git_write_message`,
 `findings_refresh`, `agent_commands`, `agent_like`, `session_options`, `new_session`, `workspaces`,
-`workspace_add`, `workspace_remove`, `agent_picture`,
+`workspace_add`, `workspace_remove`, `usage`, `agent_picture`,
 `term_picture`, `look_shot` and `note_picture` are done beside the others, and their replies come when they are
 done. There can be 4 of them under way. One more is refused, so a phone that shows many
 pictures asks for them a few at a time. `agent_like`, `session_options`, `new_session` and the three of `workspaces` are counted apart
@@ -406,6 +407,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | `{"t":"workspaces","id":11}` | Reads the [folders with projects](#folders-with-projects) | [All of them](#folders-with-projects) |
 | `{"t":"workspace_add","id":12,"path":"~/workspaces"}` | Adds the one at this path | The same, with it |
 | `{"t":"workspace_remove","id":13,"workspace":"5d1f…"}` | Takes out the one with this id, which a phone added | The same, without it |
+| `{"t":"usage","id":14}`, with `"fresh":true` when the person wants to see it anew | Reads [how much of their limits](#usage) the agents have used | [That of each](#usage) |
 | `{"t":"rename_tab","id":9,"tab":5,"name":"Shop"}` | Names [a tab](#a-tab). With an empty `name` it makes its title again | |
 | `{"t":"close_tab","id":10,"tab":5,"force":false}`, with [`listed`](#what-was-listed) beside `force` | Closes [a tab](#a-tab) with all its panes. Without `force`, not when something runs in one | `{"type":"closed"}`, or `{"type":"running","commands":["pnpm dev"],"others":1,"listed":"5f0c9a7be21d4408"}` |
 | `{"t":"answer","id":4,"pane":7,"text":"yes"}` | Types the text into the pane of an agent that waits, and presses Return | |
@@ -422,6 +424,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | `agent_like` | [Another agent like one that is there](#another-agent-like-it) |
 | `new_session` | [A new session](#a-new-session): `session_options` and `new_session` |
 | `workspaces` | [Folders with projects](#folders-with-projects): `workspaces`, `workspace_add` and `workspace_remove` |
+| `usage` | [Usage](#usage): `usage` |
 | `tab_menu` | [A tab](#a-tab): `rename_tab` and `close_tab`, and `named` in the workspace |
 | `agent_notes` | [What the agent thinks, and what its terminal says](#the-notes). Only for a phone that `knows` it |
 | `git` | [The repositories](#the-repositories) |
@@ -624,6 +627,64 @@ folder for each of them, as `~/workspaces` may have. They are named in the [conf
 | `NyX could not save the list: …` | The list stays as it was |
 | `this folder is in the config file of NyX: take it out there, on the Mac` | Of `workspace_remove` |
 | `this folder is not in the list any more` | The same: another phone took it out |
+
+### Usage
+
+With the feature `usage` a phone can show how much of the limits of their subscription the agents have used. A
+limit is for a window of time, such as 5 hours or a week, and begins anew when that is over.
+
+```json
+{"programs":[
+  {"program":"claude","from":"account","seen_at":1798860000,"plan":"max",
+   "windows":[{"minutes":300,"used_pct":12,"resets_at":1798866000},
+              {"minutes":10080,"used_pct":41,"resets_at":1799280000},
+              {"minutes":10080,"used_pct":66,"resets_at":1799280000,"label":"Opus"}]},
+  {"program":"codex","error":"Codex is not signed in on the Mac with a ChatGPT account: run codex login there"}]}
+```
+
+| Field | What it is |
+| --- | --- |
+| `program` | `claude` or `codex`. Both are always there, in this order, whether they are installed or not |
+| `windows` | The limits: those for all models first, the shorter ones first, then those with a `label`. Left out when none is known |
+| `minutes` | How long the window is: 300 is 5 hours, and 10080 a week. There can be others |
+| `used_pct` | A whole number from 0 to 100, rounded down |
+| `resets_at` | When the window is over, in seconds since 1970. Left out when nobody said, as of one that has not begun |
+| `label` | The name of the model that the limit is for, as the vendor writes it. Left out when it is for all of them |
+| `from` | Who said the newest of `windows`: `account`, the vendor was asked, or `status`, an agent on the Mac said it in its status line. Left out without `windows` |
+| `seen_at` | When that was said, in seconds since 1970. Left out without `windows`. A window has a `seen_at` of its own when it was said before that, as the one of a model, which no status line has |
+| `plan` | What the vendor calls the subscription: one word, such as `max` or `plus`. Left out until the vendor has answered once |
+| `error` | Why there are no `windows`, or why they are not newer, in words for the person. **It can stand beside `windows`**: show both |
+
+- **A limit may be missing.** Claude Code has no window of 5 hours until something is used in one, and a subscription
+  may have only some of them. A phone shows those that are there.
+- **A window that is over is not sent.** One that is over while the phone shows it has begun anew, and nobody knows yet how
+  much of the next one is used: ask again, without `fresh`.
+- **It is a long request.** The Mac may have to ask both vendors, which have 10 seconds each, at the same time, and macOS may ask the person at the
+  Mac first, for which there are 30 seconds. So the reply can take up to 45 seconds. Most often it takes one or two, and
+  none when the Mac asked shortly before.
+- **`fresh` is for the button of the person**, not for opening the page. The Mac asks a vendor at most once in 5
+  minutes, and with `fresh` at most once in 30 seconds, for all phones together. In between the reply has what is known
+  already, and the same `seen_at`. It is no error. A vendor that wants to be asked less is left alone for as long as it says,
+  from 5 minutes to an hour, also with `fresh`.
+- The whole request is refused only when NyX quits, or has too much under way for the phone. What went wrong with one
+  agent is in its `error`:
+
+| `error` | When |
+| --- | --- |
+| `Claude Code is not signed in on the Mac with a subscription: run claude there, and /login in it` | It has no login in the keychain, or only an API key |
+| `Codex is not signed in on the Mac with a ChatGPT account: run codex login there` | The same. Also when Codex keeps its login in the keychain, where NyX does not look for it |
+| `macOS did not let NyX read the login of Claude Code: refresh, and allow it on the Mac` | The person said no, or nobody answered within 30 seconds. NyX tries it again only with `fresh`, or after it was started anew |
+| `NyX cannot read the login of Codex on the Mac` | Its file is not as it should be |
+| `the login of Claude Code on the Mac is over: use Claude Code there once, which renews it` | NyX renews no login |
+| `Anthropic does not take the login of Claude Code on the Mac: use Claude Code there once, which renews it`, and the same of OpenAI and Codex | |
+| `the Mac could not reach Anthropic`, or OpenAI | |
+| `Anthropic wants to be asked less often: try again later`, or OpenAI | |
+| `NyX does not understand what Anthropic answered`, or OpenAI | It said something else than the limits |
+| `Anthropic names no limit that counts now for the login of Claude Code on the Mac`, and the same of OpenAI and Codex | It answered |
+| `no Claude Code on the Mac has told NyX of its limits lately: use it in a pane, with the status line of nyx setup`, or Codex | [`ask_usage`](configuration.md) is off, and no status line said anything that still counts |
+
+Where the numbers come from is in [Agents in a pane](agents.md#how-much-of-the-limits-is-used), and what leaves the Mac for it
+[below](#what-leaves-the-mac).
 
 ### A tab
 
@@ -1367,6 +1428,19 @@ once it is sent. These are the rules for the app on the Mac, as the crate cannot
   `NyX needs Screen Recording permission on this Mac`.
 - The app scales the picture to what the phone asked for. The crate changes none.
 
+**For [`usage`](#usage)** two things leave the Mac, and each only when a phone asks for it:
+
+- **To the phone** go, for each agent, how much of each limit is used in percent, how long its window is and when it is over, the name of the
+  model that it is for, what the vendor calls the subscription, and when and from where NyX knows it. No name, email, account or
+  organisation goes there, no number of tokens, no amount of money, and nothing of a login. What a status line says in a pane that is
+  [kept on the Mac](agents.md#what-leaves-the-mac) is not taken.
+- **To the vendor** goes the login that its own agent keeps on this Mac, as that agent sends it itself: that of Claude Code to
+  `api.anthropic.com`, and that of Codex, with the id of its account, to `chatgpt.com`. It goes nowhere else, and over TLS only; no redirect is followed. NyX
+  reads it for that one question, and has it in memory only. It is in no file, no log and no error, and NyX never renews
+  or changes it. The vendor is told that NyX asks, and its version. It is about the account and not about a pane, so keeping a
+  pane on the Mac changes nothing of it. `ask_usage = false` in the [config file](configuration.md) turns it off: then no login is read and no
+  vendor asked.
+
 ### What a phone asks
 
 `target` is `{"type":"pane","id":7}`, `{"type":"window","id":1}` or `{"type":"screen","id":2}`.
@@ -1500,6 +1574,9 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Models of a program that are offered | 64 |
 | of them, that agents ran with; of the config file; of the files of Codex | 20 each |
 | Folders that a session can begin in | 500 |
+| Limits that are told of one agent | 32 |
+| Questions to a vendor about them | one in 5 minutes, or in 30 seconds when the person wants to see it anew, for all phones together |
+| Wait for its answer, and for the person to let NyX read the login | 10 seconds, and 30 |
 | Folders with projects | 16 of the config file, and 16 from phones |
 | Path of one, as a phone sends it | 1 KiB |
 | Wait for what is in them, and for the folders that are open | 2 seconds for all together |
@@ -1612,6 +1689,9 @@ remote is on. What needs no window is in [`src/remote/`](../src/remote), where i
   open. Each is on a thread of its own, for which [`src/remote/workspaces/looks.rs`](../src/remote/workspaces/looks.rs) waits no longer than it may.
   What is kept over a restart, with the models and the folders of the last sessions, is one file:
   [`src/remote/choices.rs`](../src/remote/choices.rs). Only the thread of the windows changes it.
+- **How much of the limits is used** is kept in [`src/remote/usage.rs`](../src/remote/usage.rs), one for the app, also
+  while the remote is off. `App::agent_request` puts in what a status line says. The threads of the server ask the vendors in
+  [`src/remote/usage/account.rs`](../src/remote/usage/account.rs), and nothing of it is written to the disk.
 - **What a phone says to an agent** is made clean in [`src/remote/saying.rs`](../src/remote/saying.rs), where it
   comes in, and is refused there when it is a part of the name of a command.
 - **The repositories** ([`src/remote/repos.rs`](../src/remote/repos.rs)) are read with git on
@@ -1661,6 +1741,7 @@ In NyX:
 | Start another agent like one that is there | [`src/start.rs`](../crates/nyx-agents/src/start.rs) of `nyx-agents` for the command, [`src/remote/starting.rs`](../src/remote/starting.rs) for when it is refused or typed, [`src/app/remote/like.rs`](../src/app/remote/like.rs) for the tab | What is not known is left out, never guessed | `cargo test -p nyx-agents start`, and `cargo test --bin nyx -- remote::starting` |
 | Change what a new session can be made of | [`src/offer.rs`](../crates/nyx-agents/src/offer.rs) of `nyx-agents` for the words, [`src/remote/models.rs`](../src/remote/models.rs) for the models, [`src/remote/sessions.rs`](../src/remote/sessions.rs) for the folders and the choice | No text of a phone for a session is a path or a part of a command: it is looked up among what is offered | `cargo test -p nyx-agents offer`, and `cargo test --bin nyx -- remote::sessions remote::models remote::codex` |
 | Change which folders with projects there are | [`src/remote/workspaces.rs`](../src/remote/workspaces.rs), and [`src/app/remote/workspaces.rs`](../src/app/remote/workspaces.rs) for what is kept | `asked` before the disk is, and `allowed` again after links were followed. Never on the thread of the windows, and only names are read | `cargo test --bin nyx -- remote::workspaces remote::choices` |
+| Change what is told of the limits | [`src/remote/usage.rs`](../src/remote/usage.rs) for what counts and when a vendor is asked, [`src/remote/usage/account.rs`](../src/remote/usage/account.rs) for how, [`src/remote/usage/answers.rs`](../src/remote/usage/answers.rs) for what it answers | The rules at the top of `account.rs`: a login goes only to its own vendor, and is in nothing that is kept, logged or told. Nobody is asked but for a phone | `cargo test --bin nyx -- remote::usage`, and with `-- --ignored the_vendors_answer` by hand, which asks them |
 | Change when its first prompt is typed | [`src/remote/first.rs`](../src/remote/first.rs) | Never into a shell, not before the agent has a session, and not behind what a person typed | `cargo test --bin nyx -- remote::first remote::typed` |
 | Change what a phone does with a tab | [`src/app/remote/tab_menu.rs`](../src/app/remote/tab_menu.rs), and [`src/remote/losses.rs`](../src/remote/losses.rs) for what it has to confirm | Nothing opens a sheet on the Mac, and NyX keeps its last pane. What came up since the phone was told is not closed | `cargo test --bin nyx -- remote::tab_menu remote::losses` |
 | Change what a phone does with a repository | [`src/remote/repos.rs`](../src/remote/repos.rs), called from [`src/remote/host.rs`](../src/remote/host.rs) | Never on the thread of the windows. A path of a phone has to be one that changed | `cargo test --locked -p nyx --bin nyx remote::repos`, and [`tests/remote_live/repos.rs`](../tests/remote_live/repos.rs) by hand |
@@ -1696,6 +1777,7 @@ In the crate:
 | Change when a picture is taken, and for whom | [`src/server/plan.rs`](../crates/nyx-remote/src/server/plan.rs), which has no clock, and its thread in [`src/server/gaze.rs`](../crates/nyx-remote/src/server/gaze.rs) | Nobody asks the host while nobody watches | `tests/look_plan.rs`, `tests/look_flow.rs` |
 | Change what a note has, or how many are kept | [`src/note.rs`](../crates/nyx-remote/src/note.rs) and [`src/server/notes.rs`](../crates/nyx-remote/src/server/notes.rs) | Whoever sends one waits for no phone. Only what is a picture is taken for one | `tests/notes.rs` |
 | Change what a phone can upload, or how | [`src/upload.rs`](../crates/nyx-remote/src/upload.rs), and [`src/server/uploads.rs`](../crates/nyx-remote/src/server/uploads.rs) for the rules | The host gets a picture or a file only once it is whole and is what was said. However an upload ends, its bytes go. A phone that is installed knows some refusals by their words: see its `RustUploadLink.kt` | `tests/upload_wire.rs`, `tests/upload.rs`, `tests/upload_file.rs` |
+| Change what is told of the limits of the agents | [`src/usage.rs`](../crates/nyx-remote/src/usage.rs) | Numbers, and no word of whose they are | `cargo test -p nyx-remote usage` |
 | Change what is told of a command | [`src/agent_command.rs`](../crates/nyx-remote/src/agent_command.rs) | A name that is not what it looks like is left out, not mended | `cargo test -p nyx-remote agent_command` |
 | Add a request that takes long | `is_long` in [`src/server/errands.rs`](../crates/nyx-remote/src/server/errands.rs) | The others of the phone go on meanwhile, so their order means nothing | `what_takes_long_holds_up_nothing_else` |
 | Change when a code is good | `Book` in [`src/server/book.rs`](../crates/nyx-remote/src/server/book.rs) | One code at a time. A try counts before it is answered | `tests/codes.rs` |

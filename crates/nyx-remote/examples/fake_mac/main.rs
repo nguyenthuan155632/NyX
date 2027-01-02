@@ -15,9 +15,9 @@
 //!
 //! It says what happens on its output, and takes commands on its input:
 //! `open` and `close` for pairing, `devices`, `note` for one more, `takeback` for the last
-//! of what waits while the agent works, as if it was edited at the Mac, and `quit`. The paired phones are
-//! kept in the folder for temporary files, so they stay paired when it is
-//! started again.
+//! of what waits while the agent works, as if it was edited at the Mac, `usage` to sign Codex out or in again, for what is said
+//! of its limits, and `quit`. The paired phones are kept in the folder for temporary files,
+//! so they stay paired when it is started again.
 
 mod album;
 mod asides;
@@ -30,6 +30,7 @@ mod sessions;
 mod shell;
 mod sights;
 mod talk;
+mod usage;
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead};
@@ -44,7 +45,7 @@ use serde_json::Value;
 use nyx_remote::{
     AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, Closing, CommitAnswer, FileDiff, FindingLines,
     FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, NewSession, Note, Notice, Options, Pane, Picture, Repo, Review, Server, SessionOptions, Shot, State, StepDetail, Tab, TabCloseAnswer, TermColor, TermGone,
-    TermHistory, TermInput, TermScreen, TermStatus, Upload, Window, Workspace, Workspaces, feature, pairing_link,
+    TermHistory, TermInput, TermScreen, TermStatus, Upload, Usage, Window, Workspace, Workspaces, feature, pairing_link,
 };
 
 use album::Album;
@@ -87,6 +88,7 @@ struct FakeMac {
     talk: Mutex<Talk>,
     started: sessions::Started,
     projects: projects::Projects,
+    meter: usage::Meter,
     /// To the agent.
     said: Mutex<Sender<Said>>,
     changes: Mutex<Changes>,
@@ -233,6 +235,11 @@ impl Host for FakeMac {
     fn workspace_remove(&self, workspace: &str) -> Result<Workspaces, String> {
         println!("request: take out the projects of {workspace}");
         self.projects.remove(workspace)
+    }
+
+    fn usage(&self, fresh: bool) -> Result<Usage, String> {
+        println!("request: how much is used, anew: {fresh}");
+        Ok(self.meter.told(fresh))
     }
 
     fn new_session(&self, new: &NewSession) -> Result<u64, String> {
@@ -563,14 +570,15 @@ fn main() -> io::Result<()> {
     let host = Arc::new(FakeMac {
         features: match () {
             () if has("--bare") => &[],
-            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
-            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
+            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::USAGE, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
+            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::USAGE, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
         },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),
         talk: Mutex::new(Talk::new()),
         started: sessions::Started::default(),
         projects: projects::Projects::default(),
+        meter: usage::Meter::default(),
         said: Mutex::new(said),
         changes: Mutex::new(Changes::new()),
         reviews: Arc::new(Mutex::new(Reviews::new())),
@@ -635,9 +643,10 @@ fn main() -> io::Result<()> {
                 "devices" => show_devices(&server),
                 "note" => send_note(&server, &mut notes),
                 "takeback" => drop(mac.say(Said::TakeBack)),
+                "usage" => println!("Codex is signed {}", if mac.meter.turn() { "out" } else { "in" }),
                 "quit" => break,
                 "" => {}
-                other => println!("no command {other:?}: open, close, devices, note, takeback or quit"),
+                other => println!("no command {other:?}: open, close, devices, note, takeback, usage or quit"),
             },
         }
     }

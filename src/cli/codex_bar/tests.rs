@@ -106,3 +106,34 @@ fn whether_it_works() {
     assert_eq!(["starting", "ready", "working", "thinking", "waiting", "new"].map(works), [None, Some(false), Some(true), Some(true), None, None]);
     assert_eq!(super::works(&Value::Null), None);
 }
+
+#[test]
+fn nyx_is_told_of_the_limits_when_they_changed() {
+    let socket = std::path::PathBuf::from(format!("/tmp/nyx-bar-{}.sock", std::process::id()));
+    let _ = std::fs::remove_file(&socket);
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let app = std::thread::spawn(move || {
+        [(); 2].map(|()| {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = String::new();
+            std::io::Read::read_to_string(&mut stream, &mut request).unwrap();
+            stream.write_all(b"ok\n").unwrap();
+            request
+        })
+    });
+    let (mut bar, client) = (Bar::default(), Client::stand_in(Some(("41:7", &socket))));
+    let mut state = state();
+    let mut tell = |state: &Value| bar.tell_limits("s", of_status(Agent::Codex, state), &client);
+    tell(&state);
+    tell(&state);
+    // One without its windows says nothing, and least of all that nothing is used.
+    let full = state["account"]["rate_limits"].take();
+    state["account"]["rate_limits"] = json!([{"limit_id": "codex", "primary_limit": null, "secondary_limit": null}]);
+    tell(&state);
+    state["account"]["rate_limits"] = full;
+    state["account"]["rate_limits"][0]["primary_limit"]["used_percent"] = json!(7.2);
+    tell(&state);
+    let told = |used: u8| format!("nyx 1 agent 41:7 codex shows=77\n{}", json!({"limits": [{"minutes": 300, "used_pct": used, "resets_at": 1_767_240_000}, {"minutes": 10_080, "used_pct": 21, "resets_at": 1_767_800_000}]}));
+    assert_eq!(app.join().unwrap(), [told(6), told(7)]);
+    std::fs::remove_file(socket).unwrap();
+}

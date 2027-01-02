@@ -3,7 +3,7 @@
 
 /// Parses `2026-12-19T06:11:39Z`, with optional fractional seconds and a
 /// `Z` or `±HH:MM` offset. `None` for anything else.
-pub(crate) fn parse_time(s: &str) -> Option<i64> {
+pub fn parse_time(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't' | b' ') || b[13] != b':' || b[16] != b':' {
         return None;

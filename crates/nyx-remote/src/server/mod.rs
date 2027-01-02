@@ -30,6 +30,7 @@ mod terminal;
 mod terms;
 mod threads;
 mod uploads;
+mod usage;
 mod watches;
 mod workspaces;
 

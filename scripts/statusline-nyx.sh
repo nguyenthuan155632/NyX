@@ -4,7 +4,9 @@
 # Claude Code runs this with the session as JSON on stdin and shows what it
 # prints. The same text (model, context use, session cost and, when Claude
 # Code reports them, rate-limit use) goes to NyX as the status segment
-# `claude` of the pane Claude Code runs in.
+# `claude` of the pane Claude Code runs in. How much of the rate limits is used,
+# and when they begin anew, goes to NyX as numbers too, for a paired phone that
+# asks for it.
 #
 # Enable it in ~/.claude/settings.json:
 #   "statusLine": { "type": "command", "command": "/path/to/nyx/scripts/statusline-nyx.sh" }
@@ -12,8 +14,9 @@
 # Needs jq. Field names follow https://code.claude.com/docs/en/statusline
 
 dir=$(dirname "$0")
+input=$(cat)
 
-text=$(jq -r '
+text=$(printf '%s' "$input" | jq -r '
   # Each field is read on its own: a missing field, or one of an unexpected
   # type, drops only that field, never the whole line.
   def num: if type == "number" then . elif type == "string" then (tonumber? // null) else null end;
@@ -41,3 +44,10 @@ text=$(jq -r '
 printf '%s\n' "$text"
 
 "$dir/nyx-segment.sh" claude "$text"
+
+# In a pane of NyX, as nyx-segment.sh tells it.
+if [ -z "${NYX_STATUS_TTY-}" ] && [ -n "${NYX_PANE-}" ] && [ -n "${NYX_SOCKET-}" ] &&
+  [ -n "${NYX_BIN-}" ] && [ -x "$NYX_BIN" ]; then
+  printf '%s' "$input" | "$NYX_BIN" agent claude StatusLine >/dev/null 2>&1
+fi
+exit 0

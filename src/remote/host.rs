@@ -3,6 +3,7 @@
 //! for one of them here.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant, SystemTime};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use nyx_remote::{
     AgentAnswer, AgentCommands, AgentGone, AgentPage, AgentTarget, AgentView, CloseAnswer, Closing, CommitAnswer, FileDiff, FindingLines, FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, LookAct, LookKind, LookOffer, LookTarget, Mime, Notice,
     NewSession, Picture, Repo, Review, SessionOptions, Shot, Size, StepDetail, TabCloseAnswer, TermGone,
-    TermHistory, TermInput, TermScreen, Upload, Workspace, Workspaces, feature,
+    TermHistory, TermInput, TermScreen, Upload, Usage as Used, Workspace, Workspaces, feature,
 };
 
 use super::asking::{self, Taker, Wait};
@@ -26,6 +27,7 @@ use crate::agents::talks::Talks;
 use super::screen::Screens;
 use super::sessions::{Open, Session};
 use super::uploads::{PICTURES_OFF, Sent, Uploads};
+use super::usage::Usage;
 use super::workspaces::looking::Looking;
 use crate::instance::{self, BUSY, QUITTING};
 
@@ -136,6 +138,9 @@ pub struct Link {
     uploads: Uploads,
     /// The folders with projects, as they are looked at.
     pub(super) looking: Looking,
+    /// How much of their limits the agents have used. The app has it too, also while no phone
+    /// is let in.
+    usage: Arc<Usage>,
 }
 
 /// How often it is seen whether the app is still there to answer.
@@ -145,7 +150,12 @@ impl Link {
     /// `send` gives an event to the thread of the windows, and says whether it
     /// is still there.
     pub fn new(send: impl Fn(Event) -> bool + Send + Sync + 'static) -> Self {
-        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), commands: Cache::default(), repos: Repos::default(), checks: Checks::default(), uploads: Uploads::default(), looking: Looking::default() }
+        Self { send: Box::new(send), over: AtomicBool::new(false), screens: Screens::default(), talks: Talks::default(), commands: Cache::default(), repos: Repos::default(), checks: Checks::default(), uploads: Uploads::default(), looking: Looking::default(), usage: Arc::default() }
+    }
+
+    /// The same with what the app knows of the limits of the agents.
+    pub fn with_usage(self, usage: Arc<Usage>) -> Self {
+        Self { usage, ..self }
     }
 
     /// Nothing is answered any more: whoever waits hears so at once. Before the
@@ -270,6 +280,12 @@ impl Host for Link {
         self.remove_workspace(workspace)
     }
 
+    /// Waits for the vendors of the agents, so never for the thread of the windows.
+    fn usage(&self, fresh: bool) -> Result<Used, String> {
+        let used = self.usage.told(fresh, &|| self.over.load(Ordering::Relaxed));
+        if self.over.load(Ordering::Relaxed) { Err(QUITTING.into()) } else { Ok(used) }
+    }
+
     fn rename_tab(&self, tab: u64, name: &str) -> Result<(), String> {
         let (asked, name) = (Instant::now(), name.to_string());
         self.ask(instance::ANSWER_WAIT, |reply| Event::RenameTab { tab, name, asked, reply })?
@@ -286,7 +302,7 @@ impl Host for Link {
     }
 
     fn features(&self) -> &'static [&'static str] {
-        &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
+        &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::USAGE, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES]
     }
 
     fn term_screen(&self, pane: u64) -> Result<TermScreen, TermGone> {
@@ -554,8 +570,6 @@ impl Host for Link {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use super::*;
 
     #[test]

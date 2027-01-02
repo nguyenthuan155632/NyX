@@ -50,6 +50,8 @@ pub(crate) struct Remote {
     starting: Vec<like::Starting>,
     /// What those are told first, once they read it.
     first: Vec<sessions::Prompt>,
+    /// How much of their limits the agents have used.
+    pub(in crate::app) usage: Arc<crate::remote::usage::Usage>,
     /// What is kept for the next session that a phone begins.
     choices: crate::remote::choices::Choices,
     /// Pictures on their way to one.
@@ -106,9 +108,9 @@ struct Running {
 }
 
 impl Running {
-    fn start(port: u16, proxy: EventLoopProxy<UserEvent>) -> Result<Self, String> {
+    fn start(port: u16, usage: Arc<crate::remote::usage::Usage>, proxy: EventLoopProxy<UserEvent>) -> Result<Self, String> {
         let state = instance::state_dir().ok_or("this Mac has no folder for the state of NyX")?;
-        let link = Arc::new(Link::new(move |event| proxy.send_event(UserEvent::Remote(event)).is_ok()));
+        let link = Arc::new(Link::new(move |event| proxy.send_event(UserEvent::Remote(event)).is_ok()).with_usage(usage));
         let mac = crate::remote::mac_name();
         let options = Options { port, store: state.join(crate::remote::STORE), mac_name: mac.clone(), nyx_version: env!("CARGO_PKG_VERSION").into() };
         // Tailscale brings the phones here: no network reaches the port.
@@ -169,7 +171,8 @@ impl App {
         if self.remote.running.is_some() || !self.has_phones() {
             return;
         }
-        match Running::start(self.config.remote.port, self.proxy.clone()) {
+        self.remote.usage.allow(self.config.remote.ask_usage);
+        match Running::start(self.config.remote.port, self.remote.usage.clone(), self.proxy.clone()) {
             Ok(running) => {
                 self.remote.running = Some(running);
                 (self.remote.failed, self.remote.retry) = (None, None);
