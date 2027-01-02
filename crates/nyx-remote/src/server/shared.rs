@@ -46,6 +46,7 @@ pub(crate) struct Shared {
     pub agents: Agents,
     pub git: Watches,
     pub findings: Watches,
+    pub councils: Watches,
     pub gaze: Gaze,
     pub notes: Notes,
     pub uploads: Uploads,
@@ -66,6 +67,7 @@ impl Shared {
             agents: Agents::default(),
             git: Watches::default(),
             findings: Watches::default(),
+            councils: Watches::default(),
             gaze: Gaze::default(),
             notes: Notes::default(),
             uploads: Uploads::default(),
@@ -110,6 +112,7 @@ impl Shared {
         self.agents.leave(id);
         self.git.leave(id);
         self.findings.leave(id);
+        self.councils.leave(id);
         self.gaze.leave(id);
         self.notes.leave(id);
         self.uploads.leave(id);

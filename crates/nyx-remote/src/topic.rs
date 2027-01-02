@@ -14,6 +14,10 @@ pub(crate) enum Topic {
     GitStatus(String),
     /// The reviews, and who can take a request.
     Findings,
+    /// The Councils there are, each in a line.
+    Councils,
+    /// One of them, as one branch of it has it. None is the first.
+    Council { council: String, branch: Option<String> },
     /// What something looks like. When that is found out is for
     /// `server/gaze.rs`, not for `server/watches.rs` as with the others.
     Look(LookTarget),
@@ -37,6 +41,10 @@ impl Snapshot for Shot {
             // When it was read makes no difference.
             (FromMac::GitStatus { repo, status }, FromMac::GitStatus { repo: other, status: before }) => repo == other && status.says(before),
             (FromMac::Findings { reviews, agents }, FromMac::Findings { reviews: before, agents: others }) => reviews.says(before) && agents == others,
+            (FromMac::Councils { councils }, FromMac::Councils { councils: before }) => councils.says(before),
+            (FromMac::Council { council, branch, view }, FromMac::Council { council: other, branch: another, view: before }) => {
+                council == other && branch == another && view.says(before)
+            }
             // When it was taken makes none either.
             (FromMac::Look { shot, .. }, FromMac::Look { shot: before, .. }) => shot.shows(before),
             (message, other) => message == other,
@@ -51,6 +59,8 @@ impl Topic {
             Event::GitRepos { .. } => Some(Topic::GitRepos),
             Event::GitStatus { repo, .. } => Some(Topic::GitStatus(repo.clone())),
             Event::Findings { .. } => Some(Topic::Findings),
+            Event::Councils { .. } => Some(Topic::Councils),
+            Event::Council { council, branch, .. } => Some(Topic::Council { council: council.clone(), branch: branch.clone() }),
             Event::Look { target, .. } | Event::LookFailed { target, .. } => Some(Topic::Look(*target)),
             Event::Workspace { .. } | Event::Term { .. } | Event::TermStatus { .. } | Event::Agent { .. }
             | Event::AgentSub { .. } | Event::Note { .. } | Event::Closed { .. } => None,
@@ -60,5 +70,10 @@ impl Topic {
     /// The one that `git_watch` and `git_unwatch` name.
     pub(crate) fn git(repo: Option<String>) -> Self {
         repo.map_or(Topic::GitRepos, Topic::GitStatus)
+    }
+
+    /// The one that `council_watch` and `council_unwatch` name.
+    pub(crate) fn council(council: Option<String>, branch: Option<String>) -> Self {
+        council.map_or(Topic::Councils, |council| Topic::Council { council, branch: crate::council::branch(branch) })
     }
 }

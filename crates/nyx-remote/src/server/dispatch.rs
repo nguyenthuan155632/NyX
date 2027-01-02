@@ -10,7 +10,7 @@ use super::findings::{self, FindingMark};
 use super::shared::Shared;
 use super::terminal::{self, Outcome, TermInput};
 use super::watches::Mark;
-use super::{git, look, looks, notes, tabs, uploads, usage, workspaces};
+use super::{council, git, look, looks, notes, tabs, uploads, usage, workspaces};
 use crate::agent_news::Moment;
 use crate::clip::check;
 use crate::id::DeviceId;
@@ -71,6 +71,7 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
         Request::GitUnwatch { repo } => looks::unwatch(visit, outbox, &Topic::git(repo)),
         Request::FindingsWatch => return looks::watch(visit, outbox, Topic::Findings),
         Request::FindingsUnwatch => looks::unwatch(visit, outbox, &Topic::Findings),
+        request if request.is_of_council() => return council::answer(visit, outbox, device, request),
         Request::LookWatch { target, max, every } => return look::watch(visit, outbox, target, max, every),
         Request::LookUnwatch { target } => look::unwatch(visit, outbox, &target),
         Request::NotesWatch => return notes::watch(visit, outbox),
@@ -166,6 +167,11 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &(dyn Fn() -> bool +
         | Request::GitUnwatch { .. }
         | Request::FindingsWatch
         | Request::FindingsUnwatch
+        | Request::CouncilWatch { .. }
+        | Request::CouncilUnwatch { .. }
+        | Request::CouncilTurns { .. }
+        | Request::CouncilThing { .. }
+        | Request::CouncilAct { .. }
         | Request::LookWatch { .. }
         | Request::LookUnwatch { .. }
         | Request::NotesWatch

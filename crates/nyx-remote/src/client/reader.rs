@@ -38,6 +38,8 @@ impl Inner {
             Request::GitUnwatch { repo } => self.unwatch(&Topic::git(repo.clone())),
             Request::FindingsWatch => self.watch(Topic::Findings),
             Request::FindingsUnwatch => self.unwatch(&Topic::Findings),
+            Request::CouncilWatch { council, branch } => self.watch(Topic::council(council.clone(), branch.clone())),
+            Request::CouncilUnwatch { council, branch } => self.unwatch(&Topic::council(council.clone(), branch.clone())),
             Request::LookWatch { target, .. } => self.watch(Topic::Look(*target)),
             Request::LookUnwatch { target } => self.unwatch(&Topic::Look(*target)),
             _ => {}
@@ -108,6 +110,8 @@ impl Inner {
                 Ok(FromMac::GitRepos { repos }) => self.see(Event::GitRepos { repos }),
                 Ok(FromMac::GitStatus { repo, status }) => self.see(Event::GitStatus { repo, status }),
                 Ok(FromMac::Findings { reviews, agents }) => self.see(Event::Findings { reviews, agents }),
+                Ok(FromMac::Councils { councils }) => self.see(Event::Councils { councils }),
+                Ok(FromMac::Council { council, branch, view }) => self.see(Event::Council { council, branch, view }),
                 Ok(FromMac::Look { target, shot }) => self.see(Event::Look { target, shot }),
                 Ok(FromMac::LookFailed { target, error }) => self.see(Event::LookFailed { target, error }),
                 Ok(FromMac::Note { note }) => self.events.add_note(note),

@@ -31,6 +31,8 @@ pub(crate) struct Outbox {
     /// Whether the phone at the other end knows the [notes](crate::AgentItem::is_note) of a
     /// conversation.
     notes_known: bool,
+    /// Whether it knows what a Council is.
+    council_known: bool,
 }
 
 #[derive(Default)]
@@ -93,11 +95,16 @@ impl State {
 impl Outbox {
     /// For a phone that said it knows these [features](crate::feature).
     pub(crate) fn knowing(knows: &[String]) -> Self {
-        Self { notes_known: knows.iter().any(|feature| feature == feature::AGENT_NOTES), ..Self::default() }
+        let has = |name| knows.iter().any(|feature| feature == name);
+        Self { notes_known: has(feature::AGENT_NOTES), council_known: has(feature::COUNCIL), ..Self::default() }
     }
 
     pub(crate) fn knows_notes(&self) -> bool {
         self.notes_known
+    }
+
+    pub(crate) fn knows_council(&self) -> bool {
+        self.council_known
     }
 
     /// Send `message` after what waits already. `false` when it is not taken:

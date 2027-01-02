@@ -91,13 +91,22 @@ impl Watches {
     }
 
     pub(crate) fn changed(&self, topic: &Topic) {
+        self.changed_where(|other| other == topic);
+    }
+
+    /// All that are `such` may be different.
+    pub(crate) fn changed_where(&self, such: impl Fn(&Topic) -> bool) {
         self.changes.fetch_add(1, Ordering::SeqCst);
         if self.watched.load(Ordering::SeqCst) == 0 {
             return;
         }
         let mut state = lock(&self.state);
         // One that is known to have changed wakes nobody again.
-        if state.topics.get_mut(topic).is_some_and(|entry| !std::mem::replace(&mut entry.changed, true)) {
+        let mut fresh = false;
+        for (_, entry) in state.topics.iter_mut().filter(|(topic, _)| such(topic)) {
+            fresh |= !std::mem::replace(&mut entry.changed, true);
+        }
+        if fresh {
             self.ready.notify_all();
         }
     }

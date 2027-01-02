@@ -9,6 +9,7 @@ mod answer;
 mod calls;
 mod jni;
 mod sessions;
+mod taps;
 mod whole;
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::agent::{AgentView, is_false};
 use crate::findings::{AgentTarget, Review};
@@ -27,6 +28,8 @@ use crate::whose::Whose;
 /// `{"t":"git_repos","repos":[…]}`,
 /// `{"t":"git_status","repo":"…","status":{"type":"ready","value":{…}}}`,
 /// `{"t":"findings","reviews":{"type":"ready","value":[…]},"agents":[…]}`,
+/// `{"t":"councils","councils":{"type":"ready","value":[…]}}`,
+/// `{"t":"council","council":"cn_7k2m9p4x","view":{"type":"ready","value":{…}}}`,
 /// `{"t":"look","target":{…},"shot":{…}}`,
 /// `{"t":"look_failed","target":{…},"error":"…"}`,
 /// `{"t":"note","note":{…}}` or
@@ -70,6 +73,17 @@ pub enum Event {
     /// The reviews, the newest first, and who can take a request, while they
     /// are watched. They are never [`Loaded::Loading`].
     Findings { reviews: Loaded<Vec<Review>>, agents: Vec<AgentTarget> },
+    /// The Councils there are, each in a line, while the list is watched. They are
+    /// never [`Loaded::Loading`].
+    Councils { councils: Loaded<Vec<Value>> },
+    /// One of them, as it stands now, while it is watched. Without a `branch` it
+    /// is the first one.
+    Council {
+        council: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        view: Loaded<Value>,
+    },
     /// What something looks like now, while it is watched.
     Look { target: LookTarget, shot: Shot },
     /// No picture of it could be taken, and why, in words for the person. It is

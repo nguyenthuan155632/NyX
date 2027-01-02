@@ -122,6 +122,10 @@ pub mod feature {
     /// Pictures from a phone, and what other files there are: every request that begins with `upload_`,
     /// `term_paste_file`, and the `files` of `agent_reply`.
     pub const UPLOAD: &str = "upload";
+    /// The Councils, where agents decide something together: every request that
+    /// begins with `council_`. Only a phone that has this in the `knows` of its
+    /// `hello` is told anything of them.
+    pub const COUNCIL: &str = "council";
     /// Any other file from a phone too: `upload_begin` with the kind `file`.
     pub const UPLOAD_FILES: &str = "upload_files";
 }
@@ -169,6 +173,15 @@ pub(crate) enum FromMac {
     GitStatus { repo: String, status: Loaded<GitStatus> },
     /// The reviews, and who can take a request, for who watches them.
     Findings { reviews: Loaded<Vec<Review>>, agents: Vec<AgentTarget> },
+    /// The Councils, for who watches the list of them.
+    Councils { councils: Loaded<Vec<Value>> },
+    /// One of them, for who watches it.
+    Council {
+        council: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        view: Loaded<Value>,
+    },
     /// What a phone looks at, for who watches it.
     Look { target: LookTarget, shot: Shot },
     /// No picture of it can be taken now, and why.

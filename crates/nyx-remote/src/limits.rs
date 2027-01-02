@@ -144,6 +144,23 @@ pub const MAX_WORDS: usize = 64 * 1024;
 pub const MAX_REVIEWS: usize = 50;
 /// Most findings of a review, and most that are named in one request.
 pub const MAX_FINDINGS: usize = 500;
+/// Most Councils of the list, and most bytes of a line of it. Those of
+/// `nyx-council` have less than 300.
+pub const MAX_COUNCILS: usize = 50;
+pub(crate) const MAX_COUNCIL_ENTRY: usize = 1024;
+/// Most bytes of a whole Council. Those of `nyx-council` have less than 40,000.
+pub const MAX_COUNCIL: usize = 64 * 1024;
+/// Most turns of a discussion in one reply, and most bytes of them.
+pub const MAX_COUNCIL_TURNS: u32 = 20;
+pub(crate) const MAX_COUNCIL_TURNS_BYTES: usize = 1024 * 1024;
+/// Most bytes of a piece of a long text.
+pub const MAX_COUNCIL_PIECE: u32 = 64 * 1024;
+/// Most bytes of a name in a Council, and of that of an act.
+pub const MAX_COUNCIL_ID: usize = 80;
+/// Most acts that a phone keeps because it does not know what came of them, and
+/// how long the Mac still takes one, in milliseconds.
+pub const MAX_COUNCIL_TAPS: usize = 32;
+pub const COUNCIL_TAP_LASTS: u64 = 24 * 60 * 60 * 1000;
 /// Most agents that a request can go to, and most reviewers of a review.
 pub const MAX_TARGETS: usize = 100;
 /// Most requests that take long under way for one connection. Those that start a session
