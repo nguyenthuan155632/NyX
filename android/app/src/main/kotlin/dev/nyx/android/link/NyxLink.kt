@@ -109,6 +109,9 @@ enum class Feature(val id: String) {
 
     /** How much of their limits the agents have used. */
     Usage("usage"),
+
+    /** Two agents that work out a plan together, and what of it waits for the person. */
+    Council("council"),
 }
 
 /** The app's only way to the NyX on the Mac. Every call returns at once; the flows tell what came of it. */

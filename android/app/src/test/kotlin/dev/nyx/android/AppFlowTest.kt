@@ -77,9 +77,6 @@ class AppFlowTest {
 
     private fun sees(text: String) = compose.onNodeWithText(text).assertExists()
 
-    /** For how long is said too. */
-    private fun works(place: String) = compose.onNodeWithText("Working in $place", substring = true).assertExists()
-
     private fun back() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         settle()
@@ -278,7 +275,9 @@ class AppFlowTest {
         compose.onNodeWithContentDescription("Terminal").performClick()
         settle()
         compose.onNodeWithContentDescription("Opening the terminal").assertExists()
-        works("web")
+        // Named by its tab, which the state then does not say again.
+        sees("web")
+        sees("Working")
         compose.onNodeWithContentDescription("Chat").performClick()
         settle()
         sees("Editing timeout.test.ts…")

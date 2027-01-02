@@ -21,8 +21,10 @@ import androidx.compose.ui.unit.dp
 import dev.nyx.android.BuildConfig
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.link.CouncilLink
 import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.UploadLink
+import dev.nyx.android.link.fake.FakeCouncilLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeLink
 import dev.nyx.android.link.fake.FakeUploadLink
@@ -45,6 +47,7 @@ fun DebugMenuHost(
     sample: FakeLink?,
     findings: FindingsLink,
     uploads: UploadLink,
+    council: CouncilLink,
     useSample: (Boolean) -> Unit,
     content: @Composable () -> Unit,
 ) {
@@ -60,6 +63,9 @@ fun DebugMenuHost(
                     for (scene in FakeLink.Scene.entries) Choice(scene.label) { close { sample.show(scene) } }
                     if (findings is FakeFindingsLink) {
                         for (scene in FakeFindingsLink.Scene.entries) Choice(scene.label) { close { findings.show(scene) } }
+                    }
+                    if (council is FakeCouncilLink) {
+                        for (scene in FakeCouncilLink.Scene.entries) Choice(scene.label) { close { council.show(scene) } }
                     }
                     if (uploads is FakeUploadLink) {
                         for (hitch in FakeUploadLink.Hitch.entries) Choice(hitch.label) { close { uploads.next = hitch } }

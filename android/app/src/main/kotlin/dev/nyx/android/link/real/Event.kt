@@ -5,6 +5,7 @@ import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem
 import dev.nyx.android.link.AgentStatus
 import dev.nyx.android.link.AgentTarget
+import dev.nyx.android.link.CouncilEntry
 import dev.nyx.android.link.GitStatus
 import dev.nyx.android.link.Loaded
 import dev.nyx.android.link.LookTarget
@@ -18,6 +19,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
+import kotlinx.serialization.json.JsonElement
 
 /** What the Mac sends on its own. The library puts changes together, so each has all there is of its thing. */
 @OptIn(ExperimentalSerializationApi::class)
@@ -71,6 +73,15 @@ internal sealed interface Event {
     @Serializable
     @SerialName("note")
     data class Note(val note: PhoneNote) : Event
+
+    @Serializable
+    @SerialName("councils")
+    data class Councils(val councils: Loaded<List<CouncilEntry>>) : Event
+
+    /** As the Mac wrote it, as the library reads it too. */
+    @Serializable
+    @SerialName("council")
+    data class Council(val council: String, val branch: String? = null, val view: Loaded<JsonElement>) : Event
 
     @Serializable
     @SerialName("closed")

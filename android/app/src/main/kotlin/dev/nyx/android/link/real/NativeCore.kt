@@ -55,6 +55,9 @@ internal class NativeCore : Core {
     override suspend fun parsePairingLink(text: String) =
         blocking { CoreJson.answer<PairingLink>(Native.parsePairingLink(text)) }
 
+    override suspend fun councilTaps(kept: String, step: CouncilStep) =
+        blocking { CoreJson.answer<CouncilStepped>(Native.councilTaps(kept, CoreJson.write(step))) }
+
     /**
      * A caller that is cancelled goes on at once, while the call itself runs to its end: nothing can stop it
      * from here, except closing the session it waits on.

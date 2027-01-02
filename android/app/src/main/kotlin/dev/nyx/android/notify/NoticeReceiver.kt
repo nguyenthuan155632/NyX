@@ -19,6 +19,7 @@ class NoticeReceiver : BroadcastReceiver() {
             // An empty reply: drawing the notice again ends the waiting mark Android puts on it.
             null -> container.notices.redraw()
             Press.CheckNow -> container.link.retry()
+            is Press.CouncilLater -> container.notices.councils.later(press.council)
             is Press.Dismissed -> container.notices.dismissed(press.pane)
             is Press.Answer -> {
                 val pending = goAsync()

@@ -38,6 +38,9 @@ data class NyxColors(
     val running: Color,
     /** Errors, removed, a finding of high weight. */
     val bad: Color,
+    /** What one seat of a Council says and holds, and what the other does: a line, a bar, a name. */
+    val seatA: Color,
+    val seatB: Color,
     val isDark: Boolean,
     // The soft forms: the fill of a chip, a tag or a banner whose text has the strong colour.
     val goodSoft: Color,
@@ -77,6 +80,8 @@ val LightColors = NyxColors(
     busy = Color(0xFF7F5510),
     running = Color(0xFF456079),
     bad = Color(0xFF9E322B),
+    seatA = Color(0xFFA8472A),
+    seatB = Color(0xFF0B6B58),
     isDark = false,
     goodSoft = Color(0xFFE4EAD8),
     busySoft = Color(0xFFF5E7C8),
@@ -103,6 +108,8 @@ val DarkColors = NyxColors(
     busy = Color(0xFFE0B565),
     running = Color(0xFF9DB5D0),
     bad = Color(0xFFEC9A8E),
+    seatA = Color(0xFFF2A184),
+    seatB = Color(0xFF4FD1B0),
     isDark = true,
     goodSoft = Color(0xFF2F3826),
     busySoft = Color(0xFF40331B),

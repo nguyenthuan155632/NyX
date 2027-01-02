@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.getSystemService
 import dev.nyx.android.AppContainer
 import dev.nyx.android.NyxApplication
+import dev.nyx.android.link.Feature
 import dev.nyx.android.link.LinkState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +76,16 @@ class LinkService : Service() {
             container.link.state.map { it.isPaired }.distinctUntilChanged().collectLatest { paired ->
                 if (paired) container.link.sample.collectLatest { board.notes.follow(container.look) }
             }
+        }
+        scope.launch {
+            // Only of a Mac that has them: another one would be asked in vain.
+            combine(container.link.state, container.link.features, container.link.sample) { state, features, sample -> Triple(state.isPaired, features, sample) }
+                .distinctUntilChanged()
+                .collectLatest { (paired, features, _) ->
+                    // Null only says that the Mac was not reached yet.
+                    if (paired && features?.contains(Feature.Council) == true) board.councils.follow(container.council)
+                    else if (!paired || features != null) board.councils.clear()
+                }
         }
         scope.launch {
             container.settings.settings.map { it.notifications }.distinctUntilChanged().drop(1).collect { board.redraw() }

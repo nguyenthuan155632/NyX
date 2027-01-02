@@ -14,6 +14,7 @@ import dev.nyx.android.design.NyxTheme
 import dev.nyx.android.design.gallery.BannerGallery
 import dev.nyx.android.design.gallery.ButtonGallery
 import dev.nyx.android.design.gallery.CardGallery
+import dev.nyx.android.design.gallery.DecisionGallery
 import dev.nyx.android.design.gallery.DiffGallery
 import dev.nyx.android.design.gallery.InputGallery
 import dev.nyx.android.design.gallery.KeyGallery
@@ -28,6 +29,7 @@ import dev.nyx.android.design.gallery.StatusGallery
 import dev.nyx.android.design.gallery.SwitchGallery
 import dev.nyx.android.design.gallery.TagGallery
 import dev.nyx.android.design.gallery.TerminalGallery
+import dev.nyx.android.design.gallery.ThreadGallery
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -98,6 +100,12 @@ class ComponentScreenshots(private val theme: String) {
 
     @Test
     fun states() = picture("states") { StateGallery() }
+
+    @Test
+    fun threads() = picture("threads") { ThreadGallery() }
+
+    @Test
+    fun decision() = picture("decision") { DecisionGallery() }
 
     @Test
     fun terminal() = picture("terminal-colours") { TerminalGallery(Palettes.getValue(theme).terminal) }

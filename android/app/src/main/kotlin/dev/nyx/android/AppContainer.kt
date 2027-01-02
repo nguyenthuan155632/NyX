@@ -11,6 +11,8 @@ import dev.nyx.android.attach.PictureFiles
 import dev.nyx.android.attach.Preparer
 import dev.nyx.android.changes.WrapStore
 import dev.nyx.android.link.AgentLink
+import dev.nyx.android.council.CouncilSeen
+import dev.nyx.android.link.CouncilLink
 import dev.nyx.android.link.FindingsLink
 import dev.nyx.android.link.GitLink
 import dev.nyx.android.link.LookLink
@@ -22,6 +24,7 @@ import dev.nyx.android.link.UsageLink
 import dev.nyx.android.link.WaitingAsks
 import dev.nyx.android.link.fake.FakeAgentLink
 import dev.nyx.android.link.fake.FakeAlbum
+import dev.nyx.android.link.fake.FakeCouncilLink
 import dev.nyx.android.link.fake.FakeFindingsLink
 import dev.nyx.android.link.fake.FakeGitLink
 import dev.nyx.android.link.fake.FakeLink
@@ -70,6 +73,7 @@ class AppContainer(app: Application) {
         val tabs: FakeTabsLink,
         val uploads: UploadLink,
         val usage: UsageLink,
+        val council: CouncilLink,
         val outbox: Outbox,
     )
 
@@ -90,6 +94,7 @@ class AppContainer(app: Application) {
             FakeTabsLink(scope, link, agents, edit = { link.sample.value?.change(it) }),
             uploads,
             FakeUsageLink(link),
+            FakeCouncilLink(scope, link),
             Outbox(scope, words, link, { uploads }, preparer, pictureFiles),
         )
     }
@@ -104,6 +109,10 @@ class AppContainer(app: Application) {
     val look: LookLink get() = if (sampling) samples.look else mac.look
     val uploads: UploadLink get() = if (sampling) samples.uploads else mac.uploads
     val usage: UsageLink get() = if (sampling) samples.usage else mac.usage
+    val council: CouncilLink get() = if (sampling) samples.council else mac.council
+
+    /** How far each of its Councils was seen here. */
+    val councilSeen = CouncilSeen(app)
 
     val settings = SettingsStore.of(app, scope)
 

@@ -20,6 +20,11 @@ sealed interface OpenRequest {
     /** The changed files. [pane] is the one whose notice led there. */
     data class Changes(override val pane: Long) : OpenRequest
 
+    /** A Council, where what waits for the person stands first. It leads to no pane. */
+    data class Council(val id: String, val branch: String? = null) : OpenRequest {
+        override val pane: Long get() = -1
+    }
+
     /** What the Mac sent, at the note with this [id]. It leads to no pane. */
     data class Note(val id: Long) : OpenRequest {
         override val pane: Long get() = -1
@@ -33,6 +38,8 @@ object NoticeLinks {
     private const val Ask = "dev.nyx.android.ANSWER"
     private const val Check = "dev.nyx.android.CHECK_NOW"
     private const val Swept = "dev.nyx.android.DISMISSED"
+    private const val CouncilLater = "dev.nyx.android.COUNCIL_LATER"
+    private const val CouncilId = "council"
     private const val Pane = "pane"
     private const val Question = "question"
     private const val Label = "label"
@@ -49,6 +56,7 @@ object NoticeLinks {
             is OpenRequest.Terminal -> "nyx://open/terminal/${request.window}/${request.tab}/${request.pane}"
             is OpenRequest.Changes -> "nyx://open/changes/${request.pane}"
             is OpenRequest.Note -> "nyx://open/note/${request.id}"
+            is OpenRequest.Council -> "nyx://open/council/" + listOfNotNull(request.id, request.branch).joinToString("/", transform = Uri::encode)
         }
         return Intent(Intent.ACTION_VIEW, address.toUri(), context, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -59,8 +67,10 @@ object NoticeLinks {
         val address = intent?.data?.takeIf { it.scheme == "nyx" && it.host == "open" } ?: return null
         // From the list of recent apps the last intent comes again, long after it was meant.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
-        val ids = address.pathSegments.drop(1).map { it.toLongOrNull() ?: return null }
         val place = address.pathSegments.firstOrNull()
+        val names = address.pathSegments.drop(1)
+        if (place == "council") return names.takeIf { it.size in 1..2 }?.let { OpenRequest.Council(it[0], it.getOrNull(1)) }
+        val ids = names.map { it.toLongOrNull() ?: return null }
         return when {
             place == "agent" && ids.size == 3 -> OpenRequest.Agent(ids[0], ids[1], ids[2])
             place == "terminal" && ids.size == 3 -> OpenRequest.Terminal(ids[0], ids[1], ids[2])
@@ -111,6 +121,14 @@ object NoticeLinks {
         UPDATE or PendingIntent.FLAG_IMMUTABLE,
     )
 
+    /** The notice of [council] goes until something else waits there. */
+    fun councilLater(context: Context, council: String): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(CouncilLater, "nyx://council-later/${Uri.encode(council)}".toUri(), context, NoticeReceiver::class.java).putExtra(CouncilId, council),
+        UPDATE or PendingIntent.FLAG_IMMUTABLE,
+    )
+
     // The address keeps the pending intents of different panes and buttons apart. Extras do not.
     private fun answerIntent(context: Context, notice: Notice, button: String): Intent =
         Intent(Ask, "nyx://answer/${notice.pane}/${Uri.encode(button)}".toUri(), context, NoticeReceiver::class.java)
@@ -141,12 +159,14 @@ object NoticeLinks {
         data class Answer(val pane: Long, val questionKey: String, val answer: NoticeAction.Answer) : Press
         data object CheckNow : Press
         data class Dismissed(val pane: Long) : Press
+        data class CouncilLater(val council: String) : Press
     }
 
     /** [typed] is the text of a direct reply, if there was one. */
     fun press(intent: Intent, typed: String?): Press? = when (intent.action) {
         Check -> Press.CheckNow
         Swept -> Press.Dismissed(intent.getLongExtra(Pane, -1))
+        CouncilLater -> intent.getStringExtra(CouncilId)?.let { Press.CouncilLater(it) }
         Ask -> {
             val gives = typed?.trim()?.let { Gives.Text(it) } ?: gives(intent)
             val question = intent.getStringExtra(Question)

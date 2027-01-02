@@ -48,6 +48,9 @@ import dev.nyx.android.agent.sub.SubAgentScreen
 import dev.nyx.android.attach.Attaching
 import dev.nyx.android.changes.ChangesModel
 import dev.nyx.android.changes.ChangesScreen
+import dev.nyx.android.council.CouncilEntries
+import dev.nyx.android.council.CouncilRoute
+import dev.nyx.android.council.councilPages
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.GlyphButton
@@ -62,8 +65,8 @@ import dev.nyx.android.findings.FindingsScreen
 import dev.nyx.android.findings.PageActions
 import dev.nyx.android.findings.findingsLeft
 import dev.nyx.android.home.HomeActions
-import dev.nyx.android.home.UnlessEditor
 import dev.nyx.android.home.NotAnswering
+import dev.nyx.android.home.UnlessEditor
 import dev.nyx.android.home.WorkspaceScreen
 import dev.nyx.android.home.tabs.TabsModel
 import dev.nyx.android.home.tabs.tabsHost
@@ -114,6 +117,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
     val sampling = sample != null
     val terminals = remember(container, sampling) { Terminals(link, container.terminals, container.settings, container.outbox, container.shots) }
     val context = LocalContext.current
+    val councils = if (features?.contains(Feature.Council) == true) remember(sampling) { container.council.councils }.collectAsStateWithLifecycle().value.valueOrNull() else null
     val reviews by remember(sampling) { container.findings.reviews }.collectAsStateWithLifecycle()
     val looks = remember(container, sampling) { Looks(link, container.look, container.settings) }
     val notes by remember(sampling) { container.look.notes }.collectAsStateWithLifecycle()
@@ -190,6 +194,9 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     notKnown = state is LinkState.NotKnown,
                     connecting = (state as? LinkState.Reconnecting)?.tried == false,
                     look = LookEntry({ go { nav.navigate(LookListRoute) } }, { go { nav.navigate(NotesRoute()) } }, notes.firstOrNull(), notePictures),
+                    councils = councils?.let { all ->
+                        CouncilEntries(all) { go { nav.navigate(CouncilRoute(it.id, it.need?.branch)) { launchSingleTop = true } } }
+                    },
                     slots = DetailSlots(
                         single = { open ->
                             if (open.pane.isKept) {
@@ -343,6 +350,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
             }
             settingsPages(nav, container, macName, bottom)
             usagePage(nav, container, macName, bottom, openSettings = { nav.select(Destination.Settings) })
+            councilPages(nav, container, macName, bottom, openSettings = { nav.select(Destination.Settings) })
             lookPages(nav, container, looks, notePictures, bottom, has = { has(Feature.Look) }) { window, tab, pane ->
                 if (pane.kind == Pane.Kind.Agent) nav.toAgent(window, tab, pane.id, ::has) else nav.navigate(TerminalRoute(window, tab, pane.id))
             }
@@ -356,6 +364,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                     launchSingleTop = true
                 }
                 is OpenRequest.Changes -> nav.select(Destination.Changes)
+                is OpenRequest.Council -> nav.navigate(CouncilRoute(request.id, request.branch)) { launchSingleTop = true }
                 is OpenRequest.Note -> nav.navigate(NotesRoute(request.id)) { launchSingleTop = true }
             }
         }

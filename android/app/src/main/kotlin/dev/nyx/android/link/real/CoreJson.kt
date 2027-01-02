@@ -21,6 +21,8 @@ internal object CoreJson {
 
     fun write(request: Request): String = json.encodeToString(request)
 
+    fun write(step: CouncilStep): String = json.encodeToString(step)
+
     /** What a call gave back: `{"ok":true,…}` or `{"ok":false,"error":{…}}`. */
     inline fun <reified T> answer(text: String?): Answer<T> = answerOf(text) { json.decodeFromJsonElement<T>(it) }
 
