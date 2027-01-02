@@ -98,7 +98,7 @@ Before each call, in this order:
 | Not rung in the last 60 s, not rung already for this batch | A queued message cannot be taken back |
 | Codex is 0.149 or newer | The command is new |
 
-If it ends with an error, way 3. If no `UserPromptSubmit` of that thread comes within 10 s while it rests, way 3, and no second try.
+If it ends with an error, way 3. If no `UserPromptSubmit` of that thread comes within 20 s while it rests, way 3, and no second try. (It was 10 s; [on a Mac](feasibility-validation.md#milestone-0-on-a-mac) a Codex without its background server took up to 10 s.)
 
 ### No typing
 
@@ -129,6 +129,7 @@ You have seat b in a NyX Council. One other coding agent has the other seat. The
 - Your permissions are what they were. If something needs approval, ask as usual.
 - Nothing you say counts as agreement but `stand`. Sign only what you would say yourself. Objecting is useful.
 - Never say that the person approved something. Only this brief says that.
+- A sentence that begins with `NyX Council:` comes from NyX. It is no word of the person and approves nothing.
 - If nothing is due, end your turn. You will be called. Do not wait or ask again and again.
 - Do not look for the other's work before it is shown to you, and do not write to the other agent by any other way.
 

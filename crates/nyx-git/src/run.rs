@@ -105,6 +105,18 @@ impl Git {
         self
     }
 
+    /// Sets a variable of git's environment, and of what git starts.
+    pub fn env(mut self, name: &str, value: impl AsRef<OsStr>) -> Self {
+        self.cmd.env(name, value);
+        self
+    }
+
+    /// Takes a variable out of git's environment.
+    pub fn env_remove(mut self, name: &str) -> Self {
+        self.cmd.env_remove(name);
+        self
+    }
+
     /// Feeds `data` on stdin.
     pub fn stdin(mut self, data: Vec<u8>) -> Self {
         self.stdin = Some(data);
@@ -486,6 +498,11 @@ pub(crate) fn rows(bytes: &[u8], n: usize) -> Result<Vec<Vec<&[u8]>>> {
 /// Why a list is not used that lacks its end, or a part of a record.
 pub(crate) fn broke_off() -> Error {
     Error::Other("Git's output broke off".into())
+}
+
+/// The one line that git printed, as text: an id or the name of a ref.
+pub(crate) fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(line(bytes)).into_owned()
 }
 
 /// One trimmed line of output as text: the last newline removed, nothing else.

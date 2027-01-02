@@ -88,7 +88,7 @@ fn why(out: &Output, has_hook: impl Fn() -> bool) -> NotCommitted {
     }
 }
 
-fn words(out: &Output) -> String {
+pub(crate) fn words(out: &Output) -> String {
     let texts = [&out.stdout, &out.stderr].map(|bytes| String::from_utf8_lossy(bytes).trim_end().to_string());
     texts.into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join("\n")
 }

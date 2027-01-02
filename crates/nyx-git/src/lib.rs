@@ -31,6 +31,7 @@
 
 mod branch;
 mod commit;
+mod commit_for;
 mod compare;
 mod diff;
 mod discard;
@@ -40,13 +41,17 @@ mod graph;
 mod log;
 mod repo;
 mod run;
+mod scratch;
 mod status;
 mod sync;
+mod tree;
 mod turns;
 mod words;
+mod worktree;
 
 pub use branch::{Branch, Branches, PushTarget, Remote, RemoteBranch, RemoteUrl, UniqueCommits};
 pub use commit::{CommitRefusal, Committed, NotCommitted};
+pub use commit_for::{Blob, CommitFor, CommittedFor, FoundCommit, LineChange, Mode, NotCommittedFor, Untrusted};
 pub use diff::{Diff, DiffLimits, DiffLine, FileDiff, Hunk, LineKind, SplitRow, parse_diff, split_rows};
 pub use discard::{Discard, Discarded, KEPT_FOR, MAX_DISCARD, MAX_KEPT, kept_copy, prune_kept};
 pub use error::{Error, Result};
@@ -55,3 +60,6 @@ pub use log::{Commit, CommitDetail, LogQuery, LogScope, RefKind, RefLabel};
 pub use repo::Repo;
 pub use status::{FileChange, FileStatus, Group, Head, LineCounts, Operation, Status, Upstream};
 pub use sync::PushMode;
+pub use worktree::{
+    Clash, CommitFiles, Content, Differences, FoundJoin, FoundJoins, How, Joined, JoinedAll, Landed, Landing, Losses, MAX_JOIN, Moved, NotLanded, Removed, Replanted, SeenFile, Snapshot, Worktree,
+};

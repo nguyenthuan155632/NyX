@@ -13,7 +13,7 @@ use super::{Name, fnv, no};
 
 /// What is at a place, as `lstat` says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum There {
+pub(crate) enum There {
     Nothing,
     File(Stamp),
     Link(PathBuf),
@@ -24,7 +24,7 @@ pub(super) enum There {
 
 /// Tells whether a file was written to since.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Stamp {
+pub(crate) struct Stamp {
     pub len: u64,
     pub mode: u32,
     inode: (u64, u64),
@@ -44,7 +44,7 @@ impl Stamp {
     }
 }
 
-pub(super) fn look(path: &Path) -> io::Result<There> {
+pub(crate) fn look(path: &Path) -> io::Result<There> {
     let is = match fs::symlink_metadata(path) {
         Ok(is) => is,
         // Without the folder there is no file either.
@@ -62,7 +62,7 @@ pub(super) fn look(path: &Path) -> io::Result<There> {
 /// What was at a place, in words that can be written down and compared later.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum Was {
+pub(crate) enum Was {
     Nothing,
     File { len: u64, mode: u32, hash: u64 },
     Link(Name),
@@ -102,7 +102,7 @@ fn hash(path: &Path) -> io::Result<u64> {
 
 /// Whether `path` is one that stays inside of the folder it is joined to, and
 /// out of `.git`.
-pub(super) fn is_inside(path: &Path) -> bool {
+pub(crate) fn is_inside(path: &Path) -> bool {
     let plain = |part: Component| matches!(part, Component::Normal(name) if !name.eq_ignore_ascii_case(".git"));
     path.components().next().is_some() && path.components().all(plain)
 }

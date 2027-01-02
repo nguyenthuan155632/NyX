@@ -7,7 +7,7 @@
 //! to replace anything, so what is saved there meanwhile stays.
 
 mod kept;
-mod place;
+pub(crate) mod place;
 
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -58,17 +58,17 @@ pub struct Discarded {
 /// The exact bytes of a path: as text where they are.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
-enum Name {
+pub(crate) enum Name {
     Text(String),
     Bytes(Vec<u8>),
 }
 
 impl Name {
-    fn of(path: &Path) -> Name {
+    pub(crate) fn of(path: &Path) -> Name {
         path.to_str().map_or_else(|| Name::Bytes(path.as_os_str().as_bytes().into()), |text| Name::Text(text.into()))
     }
 
-    fn path(&self) -> PathBuf {
+    pub(crate) fn path(&self) -> PathBuf {
         match self {
             Name::Text(text) => text.into(),
             Name::Bytes(bytes) => OsString::from_vec(bytes.clone()).into(),
@@ -76,7 +76,7 @@ impl Name {
     }
 }
 
-fn no(why: impl Into<String>) -> Error {
+pub(crate) fn no(why: impl Into<String>) -> Error {
     Error::Other(why.into())
 }
 
@@ -225,7 +225,7 @@ impl Repo {
     }
 
     /// An error while another git writes to the index.
-    fn is_idle(&self) -> Result<()> {
+    pub(crate) fn is_idle(&self) -> Result<()> {
         if self.git_dir().join("index.lock").exists() {
             return Err(no("Git is at work in this repository (it has an index.lock): try again when it is done"));
         }

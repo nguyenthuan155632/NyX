@@ -415,7 +415,7 @@ pub(crate) fn join_counts(files: &mut [FileChange], numstat: Vec<Numstat>) {
 }
 
 /// The operation in progress, from the marker files in the git directory.
-fn operation(git_dir: &Path) -> Option<Operation> {
+pub(crate) fn operation(git_dir: &Path) -> Option<Operation> {
     let exists = |name: &str| git_dir.join(name).exists();
     if exists("rebase-merge") || exists("rebase-apply") {
         Some(Operation::Rebase)

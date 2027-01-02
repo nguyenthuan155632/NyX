@@ -88,6 +88,30 @@ Tried on 2 January 2027 with Git 2.43.0 on Linux, by [feasibility/commit.sh](fea
 
 These are [milestone 0](implementation-plan.md#milestones). None was claimed as done anywhere else in this package.
 
+## Milestone 0, on a Mac
+
+Tried on 2 January 2027 on macOS (Darwin 25.6) with the same two versions, Git 2.53.0 and git-lfs 3.7.1: the rows above with the played model, and 12 short sessions of each client with real models. All of it, with the JSON of each hook, the settings that work and the process chains, is in [feasibility/macos-results.md](feasibility/macos-results.md).
+
+| | Result |
+| --- | --- |
+| O1 | V1 to V8 and the findings 1 to 9 hold on macOS, with the differences below. The tool server of Codex runs outside the sandbox, reaches the socket and gets `_meta.threadId`; `approval_mode = "approve"` stops the question |
+| O2 | 19 of 19 bells were followed by a fetch of the inbox (Claude Code 10, Codex 9; in 4 of Codex the model had said before that it would look). A small sample: 20 sessions of each are still to be done |
+| O3 | **Open.** 10 minutes worked, half typed text stayed. Hours, sleep and a change of network need a night |
+| O4 | 4 of 4 proposals had the form, and every file and line they named exists. Two objectives only; maps were not tried |
+| O5 | The memory of Codex is off by default. When it is on, sessions in two worktrees read the same folder, so it is in the list of leaks |
+| O6 | **Open** until the seam is seen in a build |
+
+| Found on the Mac | Decision |
+| --- | --- |
+| Codex without its background server takes a queued message only after 6.6 to 10 s | The wait for `UserPromptSubmit` before way 3 is 20 s |
+| A subagent of Codex has the `sessionId` of its parent and a `threadId` of its own | A seat of Codex is bound by `threadId` only |
+| A subagent of Claude Code has the process chain and the environment of the main session; only `agent_id` in its hook events tells it apart, and the main `Stop` comes while it works | `not_you` rests on `agent_id`. A request that comes while a subagent has a tool open and cannot be told apart is taken as the subagent's for what binds |
+| A wake of Claude Code also gives `UserPromptSubmit`, with a prompt that begins with `<task-notification>` | It does not count as the person typing, and does not end the waiting hook's successor |
+| A queued sentence reaches Codex as a plain message of the user; its calls carry `turn_trigger: "queue"` | The brief says that sentences beginning with `NyX Council:` come from NyX and approve nothing |
+| `git commit-tree` ignores `commit.gpgsign`; with `-S` a missing or locked key ends with 1 and no commit | The commit for a seat reads the setting and passes `-S`; a failure is a refusal and nothing is changed |
+| `SessionStart` of Codex comes only with the first prompt | The thread of a new session is known from its status line |
+| Models join commands, try `--help`, a bare `say`, `read d3@1#…` | Each is answered with the right form, and an answered item leaves the inbox |
+
 ---
 
 [Back to the Council README](README.md)

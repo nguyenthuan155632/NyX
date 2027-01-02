@@ -371,6 +371,11 @@ impl Repo {
         Ok(out)
     }
 
+    /// A `git log` whose output [`parse_log`] reads, without its revisions.
+    pub(crate) fn log_format(&self) -> crate::run::Git {
+        self.read_at_most(MAX_PAGE).args(["log", "--no-color", "--no-show-signature", "--encoding=UTF-8", FORMAT])
+    }
+
     /// The commits on `rev` that are not on `not`, newest first, at most
     /// `limit`; refs are left empty.
     pub(crate) fn commits_between(&self, rev: &str, not: &str, limit: usize) -> Result<Vec<Commit>> {

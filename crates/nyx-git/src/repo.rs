@@ -98,6 +98,21 @@ impl Repo {
         Git::new(&self.root, false)
     }
 
+    /// A git command that changes the repository and starts no hook. One that
+    /// lies in a worktree may have been written by whoever works there.
+    pub(crate) fn quiet(&self) -> Git {
+        let git = self.write().args(["-c", "core.hooksPath=/dev/null"]);
+        // A key with a passphrase is asked for in a window, if the person has a
+        // program for that, and else fails: in the terminal that NyX may have
+        // been started from nobody would answer.
+        if std::env::var_os("SSH_ASKPASS_REQUIRE").is_some() { git } else { git.env("SSH_ASKPASS_REQUIRE", "force") }
+    }
+
+    /// Another working tree of this repository, whose folders are known.
+    pub(crate) fn with_folders(&self, root: PathBuf, git_dir: PathBuf) -> Repo {
+        Repo { root, git_dir, ..self.clone() }
+    }
+
     /// A git command that talks to a remote, with the time limit.
     pub(crate) fn network(&self) -> Git {
         Git::new(&self.root, false).timeout(self.network_timeout)
