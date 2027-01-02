@@ -1,0 +1,12 @@
+4d710e60 {"v":1,"seq":1,"at":1800000001000,"by":{"person":"window"},"op":"op_KF2MMKJWBMKNFA0DQEJQA39ZS2","created":{"council":"cn_r6b4wzhv","objective":"First","mode":"debate","alone":false,"policy":"checkpoints","budget":{"turns":4,"rounds":3,"minutes":90,"experiments":2,"remind":10,"give_up":20},"seats":["claude","codex"],"commits_for_seats":false,"wakes":true,"wake_limit":20,"shared":true}}
+17143657 {"v":1,"seq":2,"at":1800000001000,"by":{"person":"window"},"op":"op_KF2MMKJWBMKNFA0DQEJQA39ZS2","invited":{"seat":"a","agent":"claude","code":"ZJT9","until":1800000601000}}
+94dcebef {"v":1,"seq":3,"at":1800000001000,"by":{"person":"window"},"op":"op_KF2MMKJWBMKNFA0DQEJQA39ZS2","invited":{"seat":"b","agent":"codex","code":"8G5K","until":1800000601000}}
+97f959ea {"v":1,"seq":4,"at":1800000002000,"by":{"seat":"a"},"op":"op_X262E3F98XJSZ6TW75YXF4ZTEW","joined":{"seat":"a","agent":"claude","session":"main-a-0"}}
+f3b7daff {"v":1,"seq":5,"at":1800000003000,"by":{"seat":"b"},"op":"op_HDY2HK282W7D1YDK6R01Z12QCA","joined":{"seat":"b","agent":"codex","session":"main-b-0"}}
+c9422b93 {"v":1,"seq":6,"at":1800000003000,"by":{"nyx":true},"op":"op_HDY2HK282W7D1YDK6R01Z12QCA","phase":{"to":"talking"}}
+1abf935f {"v":1,"seq":7,"at":1800000004000,"by":{"person":"window"},"op":"op_TE8K700JTV3KAA9B7S82NJM9HC","decision_added":{"id":"d1","title":"One","text":"text of One"}}
+e4e9db7b {"v":1,"seq":8,"at":1800000005000,"by":{"person":"window"},"op":"op_JCTDTBJ2G8VPEK60J37PS61140","mode_changed":{"mode":"build"}}
+9a8b2b91 {"v":1,"seq":9,"at":1800000006000,"by":{"person":"window"},"op":"op_SZMTXMQ3JQ50Q26VAGAXEWZZ2T","forked":{"id":"f1","name":"another way","parent":"main","at":8,"who":"same_sessions"}}
+7bd7d596 {"v":1,"seq":10,"at":1800000006000,"by":{"person":"window"},"op":"op_SZMTXMQ3JQ50Q26VAGAXEWZZ2T","branch_rested":{"id":"main","rests":true}}
+408ac4e5 {"v":1,"seq":11,"at":1800000007000,"by":{"person":"window"},"op":"op_TPN74AWPNF03GWWVK3ZDH1GFCF","branch_rested":{"id":"f1","rests":true}}
+31452347 {"v":1,"seq":12,"at":1800000007000,"by":{"person":"window"},"op":"op_TPN74AWPNF03GWWVK3ZDH1GFCF","branch_rested":{"id":"main","rests":false}}

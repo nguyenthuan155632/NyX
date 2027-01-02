@@ -1,0 +1,24 @@
+4d710e60 {"v":1,"seq":1,"at":1800000001000,"by":{"person":"window"},"op":"op_KF2MMKJWBMKNFA0DQEJQA39ZS2","created":{"council":"cn_r6b4wzhv","objective":"First","mode":"debate","alone":false,"policy":"checkpoints","budget":{"turns":4,"rounds":3,"minutes":90,"experiments":2,"remind":10,"give_up":20},"seats":["claude","codex"],"commits_for_seats":false,"wakes":true,"wake_limit":20,"shared":true}}
+17143657 {"v":1,"seq":2,"at":1800000001000,"by":{"person":"window"},"op":"op_KF2MMKJWBMKNFA0DQEJQA39ZS2","invited":{"seat":"a","agent":"claude","code":"ZJT9","until":1800000601000}}
+94dcebef {"v":1,"seq":3,"at":1800000001000,"by":{"person":"window"},"op":"op_KF2MMKJWBMKNFA0DQEJQA39ZS2","invited":{"seat":"b","agent":"codex","code":"8G5K","until":1800000601000}}
+97f959ea {"v":1,"seq":4,"at":1800000002000,"by":{"seat":"a"},"op":"op_X262E3F98XJSZ6TW75YXF4ZTEW","joined":{"seat":"a","agent":"claude","session":"main-a-0"}}
+f3b7daff {"v":1,"seq":5,"at":1800000003000,"by":{"seat":"b"},"op":"op_HDY2HK282W7D1YDK6R01Z12QCA","joined":{"seat":"b","agent":"codex","session":"main-b-0"}}
+c9422b93 {"v":1,"seq":6,"at":1800000003000,"by":{"nyx":true},"op":"op_HDY2HK282W7D1YDK6R01Z12QCA","phase":{"to":"talking"}}
+1abf935f {"v":1,"seq":7,"at":1800000004000,"by":{"person":"window"},"op":"op_TE8K700JTV3KAA9B7S82NJM9HC","decision_added":{"id":"d1","title":"One","text":"text of One"}}
+72213235 {"v":1,"seq":8,"at":1800000005000,"by":{"person":"window"},"op":"op_JCTDTBJ2G8VPEK60J37PS61140","decision_added":{"id":"d2","title":"Two","text":"text of Two"}}
+b59fb7b7 {"v":1,"seq":9,"at":1800000006000,"by":{"person":"window"},"op":"op_SZMTXMQ3JQ50Q26VAGAXEWZZ2T","decision_added":{"id":"d3","title":"Three","text":"text of Three"}}
+7c184ff5 {"v":1,"seq":10,"at":1800000007000,"by":{"seat":"a"},"op":"op_TPN74AWPNF03GWWVK3ZDH1GFCF","decision_added":{"id":"d4","title":"x","text":"only x","parents":["d1"]}}
+2d1b4164 {"v":1,"seq":11,"at":1800000007000,"by":{"seat":"a"},"op":"op_TPN74AWPNF03GWWVK3ZDH1GFCF","decision_added":{"id":"d5","title":"y","text":"only y","parents":["d1"]}}
+9df8c899 {"v":1,"seq":12,"at":1800000007000,"by":{"seat":"a"},"op":"op_TPN74AWPNF03GWWVK3ZDH1GFCF","split":{"decision":"d1","into":["d4","d5"]}}
+531341c5 {"v":1,"seq":13,"at":1800000007000,"by":{"nyx":true},"op":"op_TPN74AWPNF03GWWVK3ZDH1GFCF","cancelled":{"seat":"a","items":["i7"],"why":"decided"}}
+718b1fed {"v":1,"seq":14,"at":1800000007000,"by":{"nyx":true},"op":"op_TPN74AWPNF03GWWVK3ZDH1GFCF","cancelled":{"seat":"b","items":["i7"],"why":"decided"}}
+67bee4ae {"v":1,"seq":15,"at":1800000008000,"by":{"seat":"b"},"op":"op_YPSW6VF1WEWBCHRSQ7ZB5V73P9","replaced_by":{"decision":"d2","by":"d3"}}
+b18e096a {"v":1,"seq":16,"at":1800000008000,"by":{"nyx":true},"op":"op_YPSW6VF1WEWBCHRSQ7ZB5V73P9","cancelled":{"seat":"a","items":["i8"],"why":"decided"}}
+47384d63 {"v":1,"seq":17,"at":1800000008000,"by":{"nyx":true},"op":"op_YPSW6VF1WEWBCHRSQ7ZB5V73P9","cancelled":{"seat":"b","items":["i8"],"why":"decided"}}
+77f2bd68 {"v":1,"seq":18,"at":1800000009000,"by":{"person":"window"},"op":"op_ACVJ3QS09X5S6AZB7GTCE1ER1V","frozen":{"decision":"d3","on":true}}
+d0211a8a {"v":1,"seq":19,"at":1800000011000,"by":{"person":"window"},"op":"op_VHV5NT1TMJVHQKSE2YYMNK78FM","frozen":{"decision":"d3","on":false}}
+9d3f1a0d {"v":1,"seq":20,"at":1800000012000,"by":{"seat":"a"},"op":"op_9ER2F2PSZGGGQ3K6SDHP4EW377","turn":{"id":"d3.1","by":{"seat":"a"},"kind":"talk","about":"d3","text":"Why three?"}}
+2121e325 {"v":1,"seq":21,"at":1800000013000,"by":{"person":"window"},"op":"op_9TCAHSV0GVQ1MQ2DJ1PTPA0KHK","marked":{"turn":"d3.1","idea":true}}
+c9fe05e9 {"v":1,"seq":22,"at":1800000014000,"by":{"person":"window"},"op":"op_NPYYRA5J7QK2BQ0SY6DDFDPZB0","ruled":{"decision":"d3","revision":"9252e06fd59fc1383929b30a9e148d4c46de4a229ee7dae0b146c704d27c8994","yes":false,"later":true}}
+5189118c {"v":1,"seq":23,"at":1800000014000,"by":{"nyx":true},"op":"op_NPYYRA5J7QK2BQ0SY6DDFDPZB0","cancelled":{"seat":"a","items":["i9"],"why":"decided"}}
+19607c88 {"v":1,"seq":24,"at":1800000014000,"by":{"nyx":true},"op":"op_NPYYRA5J7QK2BQ0SY6DDFDPZB0","cancelled":{"seat":"b","items":["i9","i20"],"why":"decided"}}
