@@ -236,6 +236,7 @@ fn paint(
             tip: None,
             pilot: Some(view),
             found: None,
+            council: None,
         },
         gpu,
     );

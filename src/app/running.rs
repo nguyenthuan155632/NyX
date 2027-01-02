@@ -182,6 +182,8 @@ impl App {
             }
             Action::ToggleVoice => self.toggle_voice(),
             Action::TogglePilot => self.toggle_pilot(wid),
+            // For the window that has one: `CouncilAct::Cycle`.
+            Action::ToggleCouncil => {}
             Action::SwitchEngine => self.switch_engine(),
             Action::ToggleWebPanes => self.toggle_web_panes(wid),
             Action::PrivateTab => {

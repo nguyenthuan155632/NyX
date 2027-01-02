@@ -1226,6 +1226,7 @@ mod tests {
             tip: None,
             pilot: None,
             found: None,
+            council: None,
         }
     }
 

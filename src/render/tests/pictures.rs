@@ -52,6 +52,7 @@ fn picture_with(gpu: &mut Gpu, name: &str, panel: &Panel, (w, h): (f32, f32), ho
         tip: None,
         pilot,
         found: found.as_ref(),
+        council: None,
     };
     let layout = ui::build(&st, gpu);
     let metrics = CellMetrics::new(gpu, "Menlo", 14.0, s.into());

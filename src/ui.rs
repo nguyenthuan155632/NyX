@@ -7,6 +7,9 @@ use crate::actions::Action;
 use crate::commands::{chip_word, keys};
 use crate::scene::{Font, Label, Measure, Prim, Quad, Rect, Rgba, Watermark, rgb};
 
+// Not all of it is asked for until the windows hold a Council.
+#[allow(dead_code, unused_imports)]
+pub mod council;
 pub mod git;
 mod menu;
 mod overlays;
@@ -286,6 +289,9 @@ pub struct UiState<'a> {
     pub pilot: Option<&'a pilotbar::PilotView>,
     /// The place of a finding that has a mark, with Pilot open or closed.
     pub found: Option<&'a pilotbar::Found>,
+    /// The Council of the tab: its chip, and where its panes are in the tab the
+    /// seam between them. None: there is none, and nothing of it is drawn.
+    pub council: Option<&'a council::CouncilView>,
 }
 
 impl UiState<'_> {
@@ -379,6 +385,8 @@ pub enum Hit {
     /// The "Preview" / "Source" chip of a pane, by its place in
     /// `UiState::panes`.
     PreviewChip(usize),
+    /// The surface of a Council, or its chip in the title bar.
+    Council(council::CouncilHit),
     /// The "Git ⇧⌘G" chip: shows or hides the Git panel.
     GitButton,
     /// The "Review 2" chip, while the repository has reviews: shows them in
@@ -669,6 +677,15 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     let palette = state.palette();
     let find = state.find.map(|f| find_field_rect(f.pane, s));
     pointed(&mut ui, state, pilotbar::Layer::Panes, &|r| !palette && clear(r) && find.is_none_or(|f| !overlaps(&f, &r)));
+    // Over the edges of the panes, and under all that opens over them.
+    let covered_by_it = ui.over.len();
+    let surface = state.council.and_then(|v| council::draw(&mut ui, v));
+    let drawn = ui.over.len() - covered_by_it;
+    if let Some(r) = surface {
+        drop_covered_labels(&mut ui, 0, covered_by_it, &[r]);
+    }
+    let council_to = ui.over.len();
+    let council_from = council_to - drawn;
     if let Some(v) = state.sidebar {
         sidebar::draw(&mut ui, state, v);
     }
@@ -697,6 +714,16 @@ pub fn build(state: &UiState, measure: &mut dyn Measure) -> Layout {
     if let Some(m) = &menu {
         menu::draw(&mut ui, state, m);
     }
+    // What opened over the Council covers its text as well.
+    let mut gone = 0;
+    if surface.is_some() {
+        let over = |h: &Hit| matches!(h, Hit::Finder | Hit::History | Hit::Glass | Hit::Menu | Hit::Git | Hit::Find);
+        let tops: Vec<Rect> = ui.hits.iter().filter(|(_, h)| over(h)).map(|(r, _)| *r).collect();
+        let all = ui.over.len();
+        drop_covered_labels(&mut ui, council_from, council_to, &tops);
+        gone = all - ui.over.len();
+    }
+    let (git_from, git_to, under_workers) = (git_from - gone, git_to - gone, under_workers - gone);
     if let Some(panel) = workers.map(|(panel, _)| panel).or(phone) {
         // The panel's labels are among them.
         drop_covered_labels(&mut ui, 0, under_workers, &[panel]);

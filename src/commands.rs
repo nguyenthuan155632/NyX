@@ -8,6 +8,7 @@ use std::borrow::Cow;
 use crate::actions::Action;
 use crate::browsing::Engine;
 use crate::swarm::Counts;
+use crate::ui::council::CouncilHit;
 use crate::ui::webextras::ListKind;
 use crate::ui::{Hit, pilotbar, webextras};
 
@@ -101,6 +102,7 @@ pub const TABLE: &[Command] = &[
     command(Action::TogglePreview, "Show preview", "⇧⌘V", Group::View),
     chip("Pilot", command(Action::TogglePilot, "Point and ask with Pilot", "⇧⌘P", Group::View)),
     chip("Phone", command(Action::TogglePhone, "Pair and manage phones", "⇧⌘I", Group::View)),
+    chip("Council", command(Action::ToggleCouncil, "Council of two agents", "⇧⌘U", Group::View)),
     command(Action::ToggleVoice, "Turn voice typing on", "⇧⌘M", Group::View),
     command(Action::ClearScrollback, "Clear scrollback", "⇧⌘K", Group::View),
     command(Action::FontBigger, "Larger terminal text", "⌘=", Group::View),
@@ -161,6 +163,8 @@ pub struct Now {
     pub workers: Option<Counts>,
     /// Pilot is open.
     pub pilot: bool,
+    /// There is a Council in the tab, or one can be started there.
+    pub council: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -232,6 +236,7 @@ impl Now {
             Action::PrevTab | Action::NextTab => self.tabs > 1,
             Action::TogglePreview => self.preview.is_some(),
             Action::ClearScrollback => self.text,
+            Action::ToggleCouncil => self.council,
             _ => true,
         }
     }
@@ -259,6 +264,7 @@ fn tip_of(hit: Hit) -> Option<Tip> {
         Hit::SwarmButton => Does(Action::ToggleSwarm),
         Hit::PilotToggle => Does(Action::TogglePilot),
         Hit::PhoneButton => Does(Action::TogglePhone),
+        Hit::Council(CouncilHit::Chip) => Does(Action::ToggleCouncil),
         Hit::NewTab => Does(Action::NewTab),
         Hit::NewWebTab => Does(Action::WebPage),
         Hit::TabClose(_) => Says("Close tab"),

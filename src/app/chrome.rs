@@ -594,6 +594,7 @@ impl App {
             tip: tip.as_ref(),
             pilot: key.pilot.as_ref(),
             found: key.found.as_ref(),
+            council: None,
         };
         let layout = ui::build(&state, gpu);
         if let Some(win) = self.windows.get_mut(&wid) {

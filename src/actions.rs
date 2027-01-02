@@ -111,6 +111,8 @@ pub enum Action {
     ToggleVoice,
     /// Open Pilot, to point at things and ask about them, or close it.
     TogglePilot,
+    /// The Council of the tab: one form further, or the start of one.
+    ToggleCouncil,
 }
 
 impl Action {
@@ -183,6 +185,7 @@ pub fn shortcut(key: &str, shift: bool, ctrl: bool) -> Option<Action> {
         ("l", true) => Action::ToggleWebPanes,
         ("s", true) => Action::ToggleSwarm,
         ("i", true) => Action::TogglePhone,
+        ("u", true) => Action::ToggleCouncil,
         ("e", true) => Action::FocusSidebar,
         ("=" | "+", _) => Action::FontBigger,
         ("-" | "_", _) => Action::FontSmaller,
@@ -288,6 +291,7 @@ mod tests {
         assert_eq!(shortcut("M", true), Some(Action::ToggleVoice));
         assert_eq!(shortcut("m", false), None);
         assert_eq!(shortcut("Y", true), None);
+        assert_eq!((shortcut("U", true), shortcut("u", false)), (Some(Action::ToggleCouncil), None));
         assert_eq!(shortcut("l", false), Some(Action::WebPage));
         assert_eq!(shortcut("L", true), Some(Action::ToggleWebPanes));
         assert_eq!(shortcut("E", true), Some(Action::FocusSidebar));

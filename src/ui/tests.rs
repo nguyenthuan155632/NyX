@@ -96,6 +96,7 @@ fn state<'a>(w: f32, h: f32, tabs: &'a [TabInfo], status: &'a StatusInfo) -> UiS
         tip: None,
         pilot: None,
         found: None,
+        council: None,
     }
 }
 

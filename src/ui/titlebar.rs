@@ -105,7 +105,24 @@ pub(super) fn title_bar(ui: &mut Ui, st: &UiState) -> usize {
             }
         }
     }
-    for chip in chips.iter().take(shown.saturating_sub(first)).chain(&review).rev() {
+    // So is the one of the Council, left of that. It outlasts some of the last
+    // four as well while it waits for the person, unless Review is there.
+    let mut council = None;
+    if let Some(v) = st.council.filter(|_| shown > 0) {
+        let need = v.head.needs_you;
+        let least = if need && review.is_none() { shown.min(first + 1) } else { shown };
+        let forms = (least..=shown).rev().flat_map(|keep| [2, 1, 0].map(|form| (keep, form)));
+        for (keep, form) in forms.filter(|(_, form)| !(words && *form == 0)) {
+            let next = review.as_ref().map_or(buttons[keep - 1], |chip| chip.rect);
+            let chip = Chip::council(ui, next, form, (v.form != council::Form::Rest, need));
+            let inside = chip.rect.x >= review.as_ref().map_or(buttons[shown - 1], |chip| chip.rect).x;
+            if fits(&chip.rect) && (inside || tabs.plan(ui, room(&[chip.rect])).same(&plan)) {
+                (council, shown) = (Some(chip), keep);
+                break;
+            }
+        }
+    }
+    for chip in chips.iter().take(shown.saturating_sub(first)).chain(&review).chain(&council).rev() {
         chip.draw(ui);
     }
     if let Some(chip) = workers.as_ref().filter(|_| shown >= first) {
@@ -159,6 +176,8 @@ struct Chip {
     hit: Hit,
     /// `None`: it does nothing now.
     lit: Option<bool>,
+    /// It waits for the person.
+    need: bool,
 }
 
 impl Chip {
@@ -180,17 +199,30 @@ impl Chip {
         Chip::of(ui, next, (if letter { "R" } else { "Review" }, count.into()), Hit::ReviewButton, Some(lit))
     }
 
+    /// The one of the Council: 2 says that it is new, 1 is a word, 0 a letter.
+    fn council(ui: &mut Ui, next: Rect, form: u8, (lit, need): (bool, bool)) -> Chip {
+        let word = match form {
+            2 => "Council preview",
+            1 => chip_word(Action::ToggleCouncil),
+            _ => "C",
+        };
+        let hit = Hit::Council(council::CouncilHit::Chip);
+        Chip { need, ..Chip::of(ui, next, (word, keys(Action::ToggleCouncil).into()), hit, Some(lit)) }
+    }
+
     fn of(ui: &mut Ui, next: Rect, (word, keys): (&'static str, Cow<'static, str>), hit: Hit, lit: Option<bool>) -> Chip {
         let s = ui.s;
         let keys_x = if word.is_empty() { 10.0 * s } else { 16.0 * s + ui.width(word, Font::UiMedium, CHIP_SIZE * s) };
         let after = if keys.is_empty() { 4.0 * s } else { ui.width(&keys, Font::UiMedium, CHIP_SIZE * s) + 10.0 * s };
         let w = keys_x + after;
-        Chip { rect: Rect::new(next.x - 6.0 * s - w, next.y, w, next.h), word, keys, keys_x, hit, lit }
+        Chip { rect: Rect::new(next.x - 6.0 * s - w, next.y, w, next.h), word, keys, keys_x, hit, lit, need: false }
     }
 
     fn draw(&self, ui: &mut Ui) {
         let (s, r) = (ui.s, self.rect);
+        let orange = council::colors::DARK.need;
         let (fill, color, keys) = match (self.lit, ui.hover == self.hit) {
+            (_, hov) if self.need => ([orange[0], orange[1], orange[2], if hov { 0.24 } else { 0.18 }], orange, orange),
             (Some(true), hov) => (mint(if hov { 0.22 } else { 0.16 }), MINT, mint(0.7)),
             (Some(false), true) => (white(0.12), BRIGHT, CHIP),
             (Some(false), false) => (white(0.08), CHIP, MUTED),

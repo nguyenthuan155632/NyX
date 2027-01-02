@@ -38,6 +38,7 @@ pub(super) fn state<'a>(w: f32, status: &'a StatusInfo, pilot: Option<&'a PilotV
         tip: None,
         pilot,
         found: None,
+        council: None,
     }
 }
 

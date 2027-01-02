@@ -2,6 +2,10 @@ mod agents;
 mod chrome;
 mod close;
 mod council;
+// Not all of it is asked for until the windows hold a Council.
+#[allow(dead_code, unused_imports)]
+#[path = "app/council/shown.rs"]
+pub mod council_shown;
 mod fields;
 mod fnkey;
 pub(crate) mod following;
