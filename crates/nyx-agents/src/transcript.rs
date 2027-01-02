@@ -30,6 +30,7 @@ mod base64;
 mod claude;
 mod codex;
 mod conversation;
+mod file_url;
 pub mod limits;
 mod local;
 mod notice;

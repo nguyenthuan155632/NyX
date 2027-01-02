@@ -8,6 +8,7 @@
 use serde_json::Value;
 
 use super::claude::seconds;
+use super::file_url::path_of;
 use super::notice::{Notice, NoticeKind};
 use super::picture::{Picture, PictureSource};
 use super::queue::From;
@@ -63,7 +64,8 @@ pub(super) fn rows(line: &str) -> Vec<Row> {
             let title = format!("Searched the web for {}", text_of(item, "query").unwrap_or("something"));
             Some(Row::Done { step: done(step(id, StepKind::Search, title)), file: None, detail: false })
         }
-        "ImageView" => text_of(item, "path").map(|path| {
+        "ImageView" => text_of(item, "path").map(path_of).map(|path| {
+            let path = path.as_ref();
             let mut step = done(step(id, StepKind::Read, format!("Read {}", file_name(path))));
             // The rollout has only the name of the file.
             step.pictures = vec![Picture::file(format!("{id}:0"), PictureSource::Read, path)];

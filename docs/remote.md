@@ -1108,6 +1108,8 @@ A prompt and a step say which pictures they have, when they have any:
   `agent_picture`. `mime` is `image/jpeg`, `image/png`, `image/webp` or `image/gif`.
 - The app on the Mac makes it as small as the phone wants it. The crate changes no picture: one
   of more than 2,359,296 bytes, which are 3 MiB of base64, is refused with an error that says so.
+- Of a picture whose file was deleted the error is `this picture is not there any more`. Then the
+  app for Android says that it is gone, and does not offer to try again.
 - An app that does not know `pictures` passes over it. A prompt that is only a picture has an
   empty `text`.
 

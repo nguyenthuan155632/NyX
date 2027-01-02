@@ -19,10 +19,13 @@ sealed interface Loaded<out T> {
     @SerialName("ready")
     data class Ready<T>(val value: T, val stale: Boolean = false, val readAt: Long? = null) : Loaded<T>
 
-    /** Nothing could be read. [message] says why, in words for the person. */
+    /**
+     * Nothing could be read. [message] says why, in words for the person. When it is [gone], the Mac does not have it
+     * any more, and to ask again is of no use.
+     */
     @Serializable
     @SerialName("failed")
-    data class Failed(val message: String) : Loaded<Nothing>
+    data class Failed(val message: String, val gone: Boolean = false) : Loaded<Nothing>
 }
 
 /** The value, or null while there is none. */

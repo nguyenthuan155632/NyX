@@ -144,3 +144,18 @@ fn codex_names_the_file_of_a_picture() {
     let folder = Picture { place: PicturePlace::File(std::env::temp_dir()), ..all.find_picture("i11:0").unwrap().clone() };
     assert_eq!(read_picture(Path::new("/nowhere"), &folder).unwrap_err().to_string(), "the picture is no file");
 }
+
+#[test]
+fn codex_names_the_file_of_a_picture_by_a_url_too() {
+    let source = Temp::new("url-source", PICTURES);
+    let png = read(Agent::Claude, PICTURES).picture(&source.0, "p1:0").unwrap().bytes;
+    let named = Temp::new("my shot", "");
+    fs::write(&named.0, &png).unwrap();
+    // As Codex 0.180 writes it.
+    let url = format!("file://{}", named.0.to_str().unwrap().replace(' ', "%20"));
+    let all = read(Agent::Codex, &CODEX.replace("/Users/sam/work/shop/docs/login.png", &url));
+    assert_eq!(all.find_picture("i11:0").unwrap().place, PicturePlace::File(named.0.clone()));
+    assert_eq!(all.picture(Path::new("/nowhere"), "i11:0").unwrap().bytes, png);
+    fs::remove_file(&named.0).unwrap();
+    assert_eq!(all.picture(Path::new("/nowhere"), "i11:0").unwrap_err().kind(), ErrorKind::NotFound);
+}

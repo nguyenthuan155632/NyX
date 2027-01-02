@@ -199,6 +199,17 @@ fn a_picture_is_read_when_it_is_asked_for_and_only_of_its_item() {
 }
 
 #[test]
+fn a_picture_whose_file_was_deleted_is_gone() {
+    let shot = File::new("shot", "no picture");
+    let line = serde_json::json!({ "type": "event_msg", "payload": { "type": "item_completed", "item": { "type": "ImageView", "id": "v1", "path": format!("file://{}", shot.0.display()) } } });
+    let file = File::new("viewed", &format!("{line}\n"));
+    let convo = Convo::open(Agent::Codex, &file.0, &Heard::default());
+    assert_eq!(convo.picture("v1", "v1:0").unwrap_err(), "the picture cannot be read: the file is no picture");
+    std::fs::remove_file(&shot.0).unwrap();
+    assert_eq!(convo.picture("v1", "v1:0").unwrap_err(), "this picture is not there any more");
+}
+
+#[test]
 fn a_transcript_that_is_not_there_yet_is_waited_for() {
     let file = File::new("later", "");
     std::fs::remove_file(&file.0).unwrap();
