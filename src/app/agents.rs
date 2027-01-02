@@ -22,7 +22,7 @@ impl App {
             Body::Event(event) => self.agents.hear(ask.pane, event, process, self.phones_can_answer(), now, at),
             Body::Result(id) => self.agents.result(ask.pane, id, now, at),
             Body::Limits(windows) => {
-                self.remote.usage.heard(ask.agent, windows, self.agents.is_kept(ask.pane));
+                self.remote.usage.heard(ask.pane, ask.agent, windows, self.agents.is_kept(ask.pane));
                 return Ok(Told::Gone.body());
             }
             Body::Shown(shown) => (Told::Gone, self.agents.shown(ask.pane, shown, process, now)),

@@ -58,10 +58,10 @@ impl Mac {
         Self { vendor: Some((code, text.into())), ..self }
     }
 
-    fn run(&self, call: Call) -> Option<Said> {
+    fn run(&self, call: Call) -> Result<Said, Unsaid> {
         let says = if call.program.ends_with("security") { &self.keychain } else { &self.vendor };
         self.ran.borrow_mut().push((call.program, call.args, call.input.unwrap_or_default()));
-        says.clone().map(|(code, text)| Said { code: Some(code), text })
+        says.clone().map(|(code, text)| Said { code: Some(code), text }).ok_or(Unsaid::Failed)
     }
 
     fn claude(&self) -> Result<Reading, No> {
@@ -181,6 +181,16 @@ fn why_there_is_nothing_is_said() {
 }
 
 #[test]
+fn what_is_given_up_is_no_refusal() {
+    for asked in ["security", "curl"] {
+        let mac = Mac::new(&login(), &of_anthropic());
+        let run = |call: Call| if call.program.ends_with(asked) { Err(Unsaid::Gone) } else { mac.run(call) };
+        assert_eq!(claude(&run, NOW), Err(No::Gone), "{asked}");
+    }
+    assert_eq!(codex(&|_| Err(Unsaid::Gone), &Home::new("left", &codex_login()).0), Err(No::Gone));
+}
+
+#[test]
 fn a_codex_without_such_a_login_asks_nobody() {
     let asked = |home: &Path| codex(&|_| panic!("somebody was asked"), home).unwrap_err();
     assert_eq!(asked(Path::new("/nonexistent")), No::SignedOut);
@@ -217,8 +227,11 @@ fn a_program_that_takes_too_long_is_stopped() {
     let said = run(call(&["-c", "cat; echo \"${HOME-none}\"; exit 3"], Some("hi "), 5000), &|| false).unwrap();
     assert_eq!((said.code, &*said.text), (Some(3), "hi none\n"), "it has nothing of our environment");
     let began = std::time::Instant::now();
-    assert!(run(call(&["-c", "exec sleep 20"], None, 100), &|| false).is_none());
-    assert!(run(call(&["-c", "exec sleep 20"], None, 20_000), &|| true).is_none(), "nobody waits for it");
+    assert_eq!(run(call(&["-c", "exec sleep 20"], None, 100), &|| false).err(), Some(Unsaid::Failed));
+    let leaves = || began.elapsed() > Duration::from_millis(300);
+    assert_eq!(run(call(&["-c", "exec sleep 20"], None, 20_000), &leaves).err(), Some(Unsaid::Gone), "nobody waits for it");
+    let missing = Call { program: "/nonexistent", ..call(&[], None, 100) };
+    assert_eq!(run(missing, &|| false).err(), Some(Unsaid::Failed));
     assert!(began.elapsed() < Duration::from_secs(5));
 }
 

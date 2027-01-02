@@ -634,7 +634,7 @@ With the feature `usage` a phone can show how much of the limits of their subscr
 limit is for a window of time, such as 5 hours or a week, and begins anew when that is over.
 
 ```json
-{"programs":[
+{"now":1798860060,"programs":[
   {"program":"claude","from":"account","seen_at":1798860000,"plan":"max",
    "windows":[{"minutes":300,"used_pct":12,"resets_at":1798866000},
               {"minutes":10080,"used_pct":41,"resets_at":1799280000},
@@ -644,6 +644,7 @@ limit is for a window of time, such as 5 hours or a week, and begins anew when t
 
 | Field | What it is |
 | --- | --- |
+| `now` | What the clock of the Mac said when it answered, in seconds since 1970. Reckon the other times from it, and not from the clock of the phone, which may be wrong. Left out by an older NyX |
 | `program` | `claude` or `codex`. Both are always there, in this order, whether they are installed or not |
 | `windows` | The limits: those for all models first, the shorter ones first, then those with a `label`. Left out when none is known |
 | `minutes` | How long the window is: 300 is 5 hours, and 10080 a week. There can be others |
@@ -651,7 +652,7 @@ limit is for a window of time, such as 5 hours or a week, and begins anew when t
 | `resets_at` | When the window is over, in seconds since 1970. Left out when nobody said, as of one that has not begun |
 | `label` | The name of the model that the limit is for, as the vendor writes it. Left out when it is for all of them |
 | `from` | Who said the newest of `windows`: `account`, the vendor was asked, or `status`, an agent on the Mac said it in its status line. Left out without `windows` |
-| `seen_at` | When that was said, in seconds since 1970. Left out without `windows`. A window has a `seen_at` of its own when it was said before that, as the one of a model, which no status line has |
+| `seen_at` | When that was heard, in seconds since 1970. That an agent says the same again does not make it newer. Left out without `windows`. A window has a `seen_at` of its own when it was said before that, as the one of a model, which no status line has |
 | `plan` | What the vendor calls the subscription: one word, such as `max` or `plus`. Left out until the vendor has answered once |
 | `error` | Why there are no `windows`, or why they are not newer, in words for the person. **It can stand beside `windows`**: show both |
 
@@ -661,7 +662,9 @@ limit is for a window of time, such as 5 hours or a week, and begins anew when t
   much of the next one is used: ask again, without `fresh`.
 - **It is a long request.** The Mac may have to ask both vendors, which have 10 seconds each, at the same time, and macOS may ask the person at the
   Mac first, for which there are 30 seconds. So the reply can take up to 45 seconds. Most often it takes one or two, and
-  none when the Mac asked shortly before.
+  none when the Mac asked shortly before. Phones that ask meanwhile wait for the same answer.
+- **When the connection ends nobody is asked any more.** The Mac stops asking, also the person, unless another phone waits for the same. That
+  counts as not asked: the next request begins anew, at once.
 - **`fresh` is for the button of the person**, not for opening the page. The Mac asks a vendor at most once in 5
   minutes, and with `fresh` at most once in 30 seconds, for all phones together. In between the reply has what is known
   already, and the same `seen_at`. It is no error. A vendor that wants to be asked less is left alone for as long as it says,
@@ -674,13 +677,13 @@ limit is for a window of time, such as 5 hours or a week, and begins anew when t
 | `Claude Code is not signed in on the Mac with a subscription: run claude there, and /login in it` | It has no login in the keychain, or only an API key |
 | `Codex is not signed in on the Mac with a ChatGPT account: run codex login there` | The same. Also when Codex keeps its login in the keychain, where NyX does not look for it |
 | `macOS did not let NyX read the login of Claude Code: refresh, and allow it on the Mac` | The person said no, or nobody answered within 30 seconds. NyX tries it again only with `fresh`, or after it was started anew |
-| `NyX cannot read the login of Codex on the Mac` | Its file is not as it should be |
+| `NyX cannot read the login of Codex on the Mac` | Its file is not as it should be, as while it is written. NyX tries it again as often as it asks a vendor |
 | `the login of Claude Code on the Mac is over: use Claude Code there once, which renews it` | NyX renews no login |
 | `Anthropic does not take the login of Claude Code on the Mac: use Claude Code there once, which renews it`, and the same of OpenAI and Codex | |
 | `the Mac could not reach Anthropic`, or OpenAI | |
 | `Anthropic wants to be asked less often: try again later`, or OpenAI | |
 | `NyX does not understand what Anthropic answered`, or OpenAI | It said something else than the limits |
-| `Anthropic names no limit that counts now for the login of Claude Code on the Mac`, and the same of OpenAI and Codex | It answered |
+| `Anthropic names no limit that counts now for the login of Claude Code on the Mac`, and the same of OpenAI and Codex | It answered, and no status line said anything that still counts |
 | `no Claude Code on the Mac has told NyX of its limits lately: use it in a pane, with the status line of nyx setup`, or Codex | [`ask_usage`](configuration.md) is off, and no status line said anything that still counts |
 
 Where the numbers come from is in [Agents in a pane](agents.md#how-much-of-the-limits-is-used), and what leaves the Mac for it

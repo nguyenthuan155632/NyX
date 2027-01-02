@@ -1,4 +1,4 @@
-//! The lines between `---` at the start of a command's file, or of a skill's. That is
+//! The lines between `---` at the start of a command's file, or of a skill's, of Claude Code. That is
 //! YAML, of which people write little here: a word and a text, in quotes or not, on one
 //! line or on several. What is anything else is left out.
 
@@ -6,8 +6,6 @@
 /// no concern of anybody else.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Front {
-    /// Codex calls a skill by this, and Claude Code by its folder.
-    pub name: Option<String>,
     pub description: Option<String>,
     pub argument_hint: Option<String>,
     /// It is only for the agent, and not to be typed.
@@ -29,7 +27,6 @@ impl Front {
             }
             let value = value(&parts);
             match key.trim() {
-                "name" => front.name = value,
                 "description" => front.description = value,
                 "argument-hint" => front.argument_hint = value,
                 "user-invocable" => front.hidden = value.is_some_and(|value| value.eq_ignore_ascii_case("false")),

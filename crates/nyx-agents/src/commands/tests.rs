@@ -72,7 +72,6 @@ fn the_front_of_a_file_is_read_in_the_forms_that_people_write() {
     assert_eq!(about("description: Goes on\n  in the next").as_deref(), Some("Goes on in the next"));
     assert_eq!(about("metadata:\n  description: of something else"), None);
     assert!(["description:", "description: \"open", "description: '", "description: \"\"", "x"].iter().all(|lines| about(lines).is_none()));
-    assert_eq!(of("name: tidy-up\ndescription: A").name.as_deref(), Some("tidy-up"));
     let all = of("description: A\nargument-hint: [word] [other]\nuser-invocable: False\r");
     assert_eq!((all.argument_hint.as_deref(), all.hidden), (Some("[word] [other]"), true));
 }

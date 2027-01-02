@@ -26,9 +26,20 @@ pub struct Said {
     pub text: String,
 }
 
-/// `None` when it did not end within its time, or `gone` says that nobody waits for it: it is
-/// stopped then.
-pub fn run(call: Call, gone: &dyn Fn() -> bool) -> Option<Said> {
+/// Why it said nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsaid {
+    /// Nobody waited for it any more.
+    Gone,
+    /// It could not be started, or did not end within its time.
+    Failed,
+}
+
+/// It is stopped when it does not end within its time, or `gone` says that nobody waits for it.
+pub fn run(call: Call, gone: &dyn Fn() -> bool) -> Result<Said, Unsaid> {
+    if gone() {
+        return Err(Unsaid::Gone);
+    }
     let mut command = Command::new(call.program);
     // Nothing of the environment can send it elsewhere, or have it write down the keys of TLS.
     command.args(&call.args).env_clear().stdout(Stdio::piped()).stderr(Stdio::null());
@@ -36,13 +47,13 @@ pub fn run(call: Call, gone: &dyn Fn() -> bool) -> Option<Said> {
     let mut child = {
         // Not while a shell is started: neither gets what is open for the other.
         let _alone = nyx_pty::spawn_lock();
-        command.spawn().ok()?
+        command.spawn().map_err(|_| Unsaid::Failed)?
     };
     // It is less than a pipe holds.
     if let (Some(mut pipe), Some(input)) = (child.stdin.take(), call.input) {
         let _ = pipe.write_all(input.as_bytes());
     }
-    let out = child.stdout.take()?;
+    let out = child.stdout.take().ok_or(Unsaid::Failed)?;
     let (send, read) = mpsc::channel();
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
@@ -54,13 +65,13 @@ pub fn run(call: Call, gone: &dyn Fn() -> bool) -> Option<Said> {
         match child.try_wait() {
             Ok(Some(status)) => break status.code(),
             Ok(None) if Instant::now() < until && !gone() => std::thread::sleep(LOOKS),
-            _ => {
+            ended => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                return Err(if matches!(ended, Ok(None)) && Instant::now() < until { Unsaid::Gone } else { Unsaid::Failed });
             }
         }
     };
-    let bytes = read.recv_timeout(until.saturating_duration_since(Instant::now()).max(LOOKS)).ok()?;
-    Some(Said { code, text: String::from_utf8(bytes).ok()? })
+    let bytes = read.recv_timeout(until.saturating_duration_since(Instant::now()).max(LOOKS)).map_err(|_| Unsaid::Failed)?;
+    Ok(Said { code, text: String::from_utf8(bytes).map_err(|_| Unsaid::Failed)? })
 }

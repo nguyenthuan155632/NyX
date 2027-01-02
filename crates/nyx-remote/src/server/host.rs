@@ -88,11 +88,12 @@ pub trait Host: Send + Sync + 'static {
 
     /// How much of their limits the agents of the person have used. With `fresh` the person
     /// wants to see it anew: how often that asks somebody else is for the host to bound. It
-    /// may take its time, and is on a thread of its own. **Nothing in it says whose the
+    /// may take its time, and is on a thread of its own. Once `gone` says so, nobody waits for
+    /// it any more: look now and then, and return. **Nothing in it says whose the
     /// subscription is**, in an error neither.
     /// A host that does it has [`feature::USAGE`](crate::feature::USAGE).
-    fn usage(&self, fresh: bool) -> Result<Usage, String> {
-        let _ = fresh;
+    fn usage(&self, fresh: bool, gone: &(dyn Fn() -> bool + Sync)) -> Result<Usage, String> {
+        let _ = (fresh, gone);
         Err(NO_USAGE.into())
     }
 

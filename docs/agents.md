@@ -237,13 +237,17 @@ A subscription has limits for 5 hours and for a week, and may have one for a sin
 - **The status line** hands them to NyX as numbers, beside its text: that of Claude Code with `nyx agent claude StatusLine`, that of
   Codex by itself. They are checked as the hooks are, and **dropped when the pane is
   [kept on the Mac](#what-leaves-the-mac)**. Run `nyx setup claude` again after an update for the script that does it.
-- **A session says what it heard last**, and that can be hours ago. So of two that are over at the same time the one with more used is the newer, as the use
-  only grows within a window, and the same number again does not make it newer. A limit of Codex without any window says nothing.
+- **A session says what it heard last**, every minute, and that can be hours ago. So what a pane says is as old as the first time that it said so.
+  What was heard last counts, and not the window that is over last: after the person signed in to another account its window may be over sooner, and another
+  pane may still say the old one. Of two that are over at the same time the one with more used is the newer, as the use only grows within a window, and
+  the same number again does not make it newer. A limit of Codex without any window says nothing.
 - **The vendor** is asked only for a phone, and not often, as Claude Code does for its `/usage` and Codex for its `/status`.
-  What it answers replaces all that was known. The address and the headers of Codex are those in its sources for 0.180.0. Those of
+  What it answers replaces all that was known, and for 5 minutes after it no status line replaces that with a window that is over at another time: its
+  agent may still be signed in to another account. An answer without any limit replaces nothing. A time at which a window is over that is more than a
+  day later than its length allows is left out. The address and the headers of Codex are those in its sources for 0.180.0. Those of
   Claude Code are not documented by Anthropic, and may change: then the status lines are left.
 - **The keychain** is read with `security` of macOS, as by Claude Code itself, so most often macOS does not ask the person. When it does, NyX waits for
-  30 seconds. The vendor is asked with `curl` of macOS, without the settings and the variables of the person, so also without their proxy. The
+  30 seconds. Once nobody waits for the answer any more, both are stopped, and it does not count as a refusal. The vendor is asked with `curl` of macOS, without the settings and the variables of the person, so also without their proxy. The
   login is on its input, where no other program sees it.
 - Percents are rounded down, as Claude Code does in its status line. Anthropic has each number also rounded up, and NyX takes the
   exact one.
@@ -686,10 +690,14 @@ and by what its own list (`skills/list` of `codex app-server`) had for the same 
 
 - A skill is a folder with a `SKILL.md`, up to six folders deep. Its name is the `name` in the file, or else that of its
   folder, and without a `description` it is none. `user-invocable` is nothing to Codex.
+- Left out are those that Codex itself refuses ([`codex/front.rs`](../src/agents/commands/codex/front.rs), by the sources and tried with its list): with
+  a name of more than 64 characters, a file that is no UTF-8, or lines between the `---` that are no YAML or have a list or a table for the `name` or
+  the `description`. `description: Use when: x` is no YAML either, but Codex puts quotes around such a text and takes it. A description may
+  be of any length.
 - Left out are those that `skills.config` turns off, and those with a name that no `$` calls: with a space or a dot in
   it, only of digits, or that of a variable such as `HOME`.
 - The limits are those above. A skill that is a link out of its folder is told by the name of the folder it leads to,
-  which is wrong if its file has another `name`.
+  which is wrong if its file has another `name`, or if Codex refuses it.
 - Not found: the plugins and skills that come with the account of the person, of which no file says whether they
   are turned on, and apps. `products` in the `agents/openai.yaml` of a skill is not looked at.
 

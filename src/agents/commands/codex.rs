@@ -1,6 +1,8 @@
 //! The skills of Codex: where Codex 0.180.0 looks for them, which was tried with its own
 //! list of them. Each is called by the name in its file, and one without a description is none.
 
+mod front;
+
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
@@ -10,13 +12,12 @@ use toml::{Table, Value};
 
 use super::files::{DEEP, Leads, Walk, leads, root, start};
 use super::{Place, project};
+use front::Front;
 
 /// Those for everybody at this Mac.
 const FOR_ALL: &str = "/etc/codex/skills";
 /// Longest settings and manifest that are read.
 const LONGEST: u64 = 1024 * 1024;
-/// Longest name that Codex takes.
-const NAME: usize = 64;
 /// Most plugins that are looked at.
 const PLUGINS: usize = 100;
 /// It comes with Codex, which has it only while a feature is on that is being tried.
@@ -102,10 +103,10 @@ fn skill(walk: &mut Walk, folder: &Folder, settings: &Settings, elsewhere: &mut 
     if walk.is_full() {
         return elsewhere.push(named(called));
     }
-    let Some(front) = walk.front(&file) else { return };
-    let name = front.name.as_deref().unwrap_or(called);
-    if front.description.is_some() && name.chars().count() <= NAME && name != ON_TRIAL && settings.has(&named(name), &file) {
-        walk.skill(named(name), front.description);
+    let Some(Front { name, description }) = walk.text(&file).and_then(|text| Front::of(&text, called)) else { return };
+    let whole = named(&name);
+    if name != ON_TRIAL && settings.has(&whole, &file) {
+        walk.skill(whole, Some(description));
     }
 }
 

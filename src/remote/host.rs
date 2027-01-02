@@ -281,8 +281,8 @@ impl Host for Link {
     }
 
     /// Waits for the vendors of the agents, so never for the thread of the windows.
-    fn usage(&self, fresh: bool) -> Result<Used, String> {
-        let used = self.usage.told(fresh, &|| self.over.load(Ordering::Relaxed));
+    fn usage(&self, fresh: bool, gone: &(dyn Fn() -> bool + Sync)) -> Result<Used, String> {
+        let used = self.usage.told(fresh, &|| gone() || self.over.load(Ordering::Relaxed));
         if self.over.load(Ordering::Relaxed) { Err(QUITTING.into()) } else { Ok(used) }
     }
 

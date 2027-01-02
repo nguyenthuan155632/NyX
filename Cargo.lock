@@ -1763,6 +1763,7 @@ dependencies = [
  "unicode-width",
  "wgpu",
  "winit",
+ "yaml-rust",
 ]
 
 [[package]]

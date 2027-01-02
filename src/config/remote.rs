@@ -26,7 +26,8 @@ pub struct Remote {
     /// Phones send pictures and other files, for an agent or a terminal.
     pub take_pictures: bool,
     /// For a phone that wants to know how much of their limits the agents have used, NyX
-    /// asks their vendors, with the login that each agent keeps on the Mac.
+    /// asks their vendors, with the login that each agent keeps on the Mac. Whatever else than
+    /// `true` the file says is no: see `forbids_asking`.
     pub ask_usage: bool,
     /// The folders whose projects phones can begin a session in, such as `~/workspaces`.
     /// Whole paths once they were checked.
@@ -71,6 +72,19 @@ impl Remote {
             at_most(models, MODELS, &format!("remote.models.{agent}"), warnings);
         }
     }
+}
+
+/// Whether `text`, a config file with a mistake in it, says something else than `true` for
+/// `ask_usage`. Whoever wrote `"false"`, `0` or `no` there wants no login to be read, and the
+/// default would read it. It is looked for in the lines, as the file may be no TOML.
+pub(super) fn forbids_asking(text: &str) -> bool {
+    text.lines().any(|line| {
+        let code = line.split('#').next().unwrap_or_default();
+        let Some((_, rest)) = code.split_once("ask_usage") else { return false };
+        let value = rest.trim_start_matches(['"', '\'', ' ', '\t']).strip_prefix('=');
+        let word = value.map(|value| value.split([',', '}']).next().unwrap_or_default().trim());
+        word != Some("true")
+    })
 }
 
 /// `listed` as whole paths, each once. Nobody looks here whether they are there: that may
@@ -140,6 +154,30 @@ mod tests {
             assert_eq!((cfg.cols, cfg.remote), (90, Remote::default()), "{bad}");
             assert!(warnings.len() == 1 && warnings[0].contains("remote."), "{warnings:?}");
         }
+    }
+
+    /// Somebody who wrote anything else than `true` wants no login to be read.
+    #[test]
+    fn a_mistake_in_asking_for_the_usage_is_a_no() {
+        for no in ["\"false\"", "0", "\"true\"", "[true]", "no", "False", "", "true\nask_usage = false", "true false"] {
+            let (cfg, warnings) = parse(&format!("[remote]\nport = 5000\nask_usage = {no}\n"));
+            assert!(!cfg.remote.ask_usage && !warnings.is_empty(), "{no}: {warnings:?}");
+        }
+        for no in ["remote = { ask_usage = 0, port = 5000 }", "remote.ask_usage = 0", "[remote]\n\"ask_usage\" = 0", "[[remote]]\nask_usage = false", "[remote.ask_usage]\nx = 1", "[remote]\nask_usage = false\nport = ="] {
+            let (cfg, warnings) = parse(no);
+            assert!(!cfg.remote.ask_usage && !warnings.is_empty(), "{no}: {warnings:?}");
+        }
+        let (cfg, warnings) = parse("[remote]\nport = 5000\nask_usage = \"false\"\n");
+        assert_eq!((cfg.remote, warnings.len()), (Remote { port: 5000, ask_usage: false, ..Remote::default() }, 1));
+        assert!(warnings[0].starts_with("remote.ask_usage: "), "{warnings:?}");
+        // One in another place changes nothing of it.
+        for yes in ["", "ask_usage = true # false", "ask_usage=true", "# ask_usage = false"] {
+            for other in ["port = 0", "show_pages = \"no\"", "x = 1", "port = ="] {
+                let (cfg, warnings) = parse(&format!("[remote]\n{yes}\n{other}\n"));
+                assert!(cfg.remote.ask_usage && warnings.len() == 1, "{yes} {other}: {warnings:?}");
+            }
+        }
+        assert!(parse("remote = { ask_usage = true, port = 0 }").0.remote.ask_usage);
     }
 
     #[test]

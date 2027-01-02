@@ -85,7 +85,7 @@ pub(crate) fn answer(visit: &Visit, outbox: &Arc<Outbox>, device: DeviceId, requ
 
 /// Do what needs only the host, whichever phone asks. `gone` says whether it
 /// does not wait for the reply any more.
-pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -> Outcome {
+pub(crate) fn host(shared: &Shared, request: Request, gone: &(dyn Fn() -> bool + Sync)) -> Outcome {
     let host = &shared.host;
     match request {
         Request::Ping => Ok("pong".into()),
@@ -95,7 +95,7 @@ pub(crate) fn host(shared: &Shared, request: Request, gone: &dyn Fn() -> bool) -
         Request::Workspaces => workspaces::list(shared),
         Request::WorkspaceAdd { path } => workspaces::add(shared, &path),
         Request::WorkspaceRemove { workspace } => workspaces::remove(shared, &workspace),
-        Request::Usage { fresh } => usage::told(shared, fresh),
+        Request::Usage { fresh } => usage::told(shared, fresh, gone),
         Request::RenameTab { tab, name } => tabs::rename(shared, tab, &name),
         Request::CloseTab { tab, force, listed } => tabs::close(shared, tab, force, listed.as_deref()),
         Request::Answer { pane, text } => check("text", &text, MAX_REPLY).and_then(|()| host.answer(pane, &text)).map(Value::from),

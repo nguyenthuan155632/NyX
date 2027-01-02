@@ -237,7 +237,7 @@ impl Host for FakeMac {
         self.projects.remove(workspace)
     }
 
-    fn usage(&self, fresh: bool) -> Result<Usage, String> {
+    fn usage(&self, fresh: bool, _gone: &(dyn Fn() -> bool + Sync)) -> Result<Usage, String> {
         println!("request: how much is used, anew: {fresh}");
         Ok(self.meter.told(fresh))
     }

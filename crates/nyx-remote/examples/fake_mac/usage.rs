@@ -39,6 +39,6 @@ impl Meter {
         } else {
             ProgramUsage { from: Some(UsageFrom::Status), seen_at: Some(now - 15 * 60), windows: vec![window(300, 91, HOUR), window(10_080, 0, 6 * DAY)], ..codex }
         };
-        Usage { programs: vec![claude, codex] }
+        Usage { now: Some(now), programs: vec![claude, codex] }
     }
 }

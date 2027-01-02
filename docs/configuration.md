@@ -150,7 +150,8 @@ may [look at](remote.md#looking-at-the-mac) and whether it may
 `ask_usage` is for a phone that wants to know [how much of the limits](remote.md#usage) of your subscriptions is used. NyX then asks
 Anthropic and OpenAI, each with the login that Claude Code or Codex keeps on this Mac, and sends it to nobody else. With `false`
 no login is read and nobody asked, and a phone is told only what the status lines of agents in your panes say. It is
-read when NyX starts.
+read when NyX starts. Anything else than `true`, such as `"false"` or `0`, counts as `false`, with a warning. So does a config file that
+cannot be read, and one that is no valid TOML still turns it off where it says so.
 
 `workspaces` are the folders that hold your projects. Each folder directly in one of them is offered on a phone
 for a [new session](remote.md#folders-with-projects), also when it is not open. A path begins with `~/` or `/`, and

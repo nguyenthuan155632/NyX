@@ -10,6 +10,10 @@ use crate::limits::{MAX_LINE, MAX_USAGE_WINDOWS, MAX_USAGE_WORDS};
 /// known of.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Usage {
+    /// What the clock of the Mac says as it answers, in seconds since 1970: that of the phone
+    /// may be wrong, and all times here are by this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<u64>,
     pub programs: Vec<ProgramUsage>,
 }
 

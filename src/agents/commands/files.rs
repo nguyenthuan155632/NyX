@@ -88,10 +88,25 @@ impl Walk {
 
     /// What the file says of itself, of which no more than its start is read. `None` when it
     /// cannot be read.
-    pub(super) fn front(&mut self, path: &Path) -> Option<Front> {
+    fn front(&mut self, path: &Path) -> Option<Front> {
         let start = start(path, START.min(self.bytes as u64))?;
         self.bytes -= start.len();
         Some(Front::of(&String::from_utf8_lossy(&start)))
+    }
+
+    /// As much of the start of a file as is read of one. `None` when it cannot be read, or is
+    /// no text.
+    pub(super) fn text(&mut self, path: &Path) -> Option<String> {
+        let most = START.min(self.bytes as u64);
+        let start = start(path, most)?;
+        self.bytes -= start.len();
+        let is_cut = start.len() as u64 == most;
+        match std::str::from_utf8(&start) {
+            Ok(text) => Some(text.into()),
+            // It ends in the middle of a letter.
+            Err(error) if is_cut && error.error_len().is_none() => std::str::from_utf8(&start[..error.valid_up_to()]).ok().map(Into::into),
+            Err(_) => None,
+        }
     }
 
     /// Of several with one name the first is told.

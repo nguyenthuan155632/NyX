@@ -51,6 +51,55 @@ fn a_skill_has_the_name_that_its_file_gives_it() {
     assert_eq!(skills(&temp, "shop"), ["deep Tidy", "renamed By its file", "silent Also typed", "twice of the project"]);
 }
 
+/// Each of these was given to Codex 0.180.0, which has the first ones in its own list, and not
+/// the others.
+#[test]
+fn a_skill_that_codex_leaves_out_is_not_offered() {
+    let temp = Temp::new();
+    let long = "x".repeat(5000);
+    let taken = [
+        ("colon", "description: Use when: x", "Use when: x"),
+        ("apostrophe", "description: Don't: do", "Don't: do"),
+        ("flow", "description: A\nargument-hint: [word] [other]", "A"),
+        ("handle", "description: A\ntags: [next,@x/y]", "A"),
+        ("number", "description: 42", "42"),
+        ("twice-other", "description: A\nx: 1\nx: 2", "A"),
+        ("block", "description: >-\n  Use\n  when: x\nhint: a: b", "Use when: x"),
+        ("anchor", "x: &a Same\ndescription: *a", "Same"),
+        ("meta", "description: A\nmetadata:\n  short-description: a: b\n  other: [1]", "A"),
+        ("escape", "description: \"\\u00e9t\\x61t\"", "état"),
+    ];
+    let left_out = [
+        ("open-quote", "description: A\nlicense: \"open"),
+        ("after-quote", "description: \"A\" and more"),
+        ("no-key", "description: A\n\nand a line"),
+        ("list", "description: [a, b]"),
+        ("table", "description:\n  a: b"),
+        ("list-name", "name: [a]\ndescription: A"),
+        ("twice", "description: A\ndescription: B"),
+        ("indent", "name: indent\n description: A"),
+        ("open-list", "description: A\ntags:\n  - [a"),
+        ("meta-text", "description: A\nmetadata: text"),
+        ("meta-list", "description: A\nmetadata:\n  short-description: [a]"),
+        ("null", "description: null"),
+        ("unknown", "description: *a"),
+        ("control", "description: A\u{1}"),
+    ];
+    for (name, front) in taken.iter().map(|(name, front, _)| (name, front)).chain(left_out.iter().map(|(name, front)| (name, front))) {
+        temp.write(&format!("home/.codex/skills/{name}/SKILL.md"), &format!("---\n{front}\n---\n"));
+    }
+    temp.write("home/.codex/skills/long/SKILL.md", &format!("---\ndescription: {long}\n---\n"));
+    std::fs::create_dir_all(temp.0.join("home/.codex/skills/latin")).unwrap();
+    std::fs::write(temp.0.join("home/.codex/skills/latin/SKILL.md"), b"---\ndescription: A\n---\n\xe9").unwrap();
+    // A letter that is cut where NyX stops to read.
+    temp.write("home/.codex/skills/cut/SKILL.md", &format!("---\ndescription: A\n---\n{}", "é".repeat(40_000)));
+    temp.write("home/.codex/skills/cut-too/SKILL.md", &format!("---\ndescription: A\n---\n-{}", "é".repeat(40_000)));
+    let mut all: Vec<String> = taken.iter().map(|(name, _, about)| format!("{name} {about}")).chain(["cut A".into(), "cut-too A".into()]).collect();
+    all.sort();
+    let (long, told): (Vec<String>, Vec<String>) = skills(&temp, "shop").into_iter().partition(|line| line.starts_with("long "));
+    assert_eq!((told, long.len()), (all, 1));
+}
+
 #[test]
 fn of_a_skill_elsewhere_only_the_name_is_told() {
     let temp = Temp::new();

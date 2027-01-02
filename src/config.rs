@@ -377,7 +377,9 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             let at = line.map(|l| format!(" (line {l})")).unwrap_or_default();
             let message = printable(err.message().trim());
             warnings.push(format!("not valid TOML{at}: {message}; using the default settings"));
-            return (Config::default(), warnings);
+            let mut cfg = Config::default();
+            cfg.remote.ask_usage = !remote::forbids_asking(text);
+            return (cfg, warnings);
         }
     };
     let mut good = toml::Table::new();
@@ -447,6 +449,9 @@ fn parse(text: &str) -> (Config, Vec<String>) {
             Config::default()
         }
     };
+    if !warnings.is_empty() && remote::forbids_asking(text) {
+        cfg.remote.ask_usage = false;
+    }
     cfg.glass = cfg.glass.clamped();
     let size = cfg.font_size;
     if !size.is_finite() {
@@ -563,6 +568,8 @@ fn load_reporting(report: bool) -> Config {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Config::default(),
         Err(err) => {
             let mut cfg = Config::default();
+            // It may say so, and nobody knows.
+            cfg.remote.ask_usage = false;
             cfg.warnings.push(format!("cannot read it ({err}); using the default settings"));
             if report {
                 eprintln!("nyx: {}: {}", path.display(), cfg.warnings[0]);

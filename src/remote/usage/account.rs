@@ -21,7 +21,7 @@ use nyx_agents::limits::Window;
 use serde_json::Value;
 
 use super::answers;
-use super::run::{Call, Said, run};
+use super::run::{Call, Said, Unsaid, run};
 use crate::remote::codex;
 
 const ANTHROPIC: &str = "https://api.anthropic.com/api/oauth/usage";
@@ -59,6 +59,8 @@ pub enum No {
     /// The vendor wants to be asked less, and maybe not for so many seconds.
     Often(Option<u64>),
     Unclear,
+    /// Nobody waited for it any more: it was given up, and nothing is known of it.
+    Gone,
 }
 
 /// The agent and its vendor, as a person calls them.
@@ -83,6 +85,7 @@ impl No {
             (No::Unreachable, _) => format!("the Mac could not reach {vendor}"),
             (No::Often(_), _) => format!("{vendor} wants to be asked less often: try again later"),
             (No::Unclear, _) => format!("NyX does not understand what {vendor} answered"),
+            (No::Gone, _) => format!("NyX gave up asking {vendor}"),
         }
     }
 }
@@ -114,11 +117,16 @@ pub fn ask(agent: Agent, gone: &dyn Fn() -> bool) -> Result<Reading, No> {
     }
 }
 
-type Run<'a> = &'a dyn Fn(Call) -> Option<Said>;
+type Run<'a> = &'a dyn Fn(Call) -> Result<Said, Unsaid>;
+
+/// Runs `call`, and says `no` when that fails. That it was given up is no refusal.
+fn said(run: Run, call: Call, no: No) -> Result<Said, No> {
+    run(call).map_err(|unsaid| if unsaid == Unsaid::Gone { No::Gone } else { no })
+}
 
 fn claude(run: Run, now: u64) -> Result<Reading, No> {
     let call = Call { program: "/usr/bin/security", args: vec!["find-generic-password", "-s", KEPT_AS, "-w"], input: None, limit: ALLOWS };
-    let said = run(call).ok_or(No::Shut)?;
+    let said = said(run, call, No::Shut)?;
     match said.code {
         Some(0) => {}
         Some(NOT_THERE) => return Err(No::SignedOut),
@@ -168,7 +176,8 @@ fn get(run: Run, url: &'static str, token: &Secret, headers: &[&str]) -> Result<
         "--disable", "--config", "-", "--silent", "--proto", "=https", "--tlsv1.2", "--max-redirs", "0", "--max-time", "10", "--max-filesize", "262144",
         "--write-out", "\n%{http_code} %header{retry-after}", "--url", url,
     ];
-    let said = run(Call { program: "/usr/bin/curl", args, input: Some(config), limit: ANSWERS + Duration::from_secs(2) }).ok_or(No::Unreachable)?;
+    let call = Call { program: "/usr/bin/curl", args, input: Some(config), limit: ANSWERS + Duration::from_secs(2) };
+    let said = said(run, call, No::Unreachable)?;
     if said.code != Some(0) {
         return Err(No::Unreachable);
     }

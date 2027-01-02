@@ -1,5 +1,6 @@
 //! How much of their limits the agents have used, between a phone and a host that knows it.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::json;
@@ -13,6 +14,8 @@ use crate::{Host, Notice, ProgramUsage, Request, Usage, UsageFrom, UsageWindow, 
 struct Meter {
     usual: Arc<Fake>,
     usage: Mutex<Usage>,
+    /// It takes until the phone is gone.
+    slow: AtomicBool,
 }
 
 impl Host for Meter {
@@ -28,8 +31,12 @@ impl Host for Meter {
     fn features(&self) -> &'static [&'static str] {
         &[feature::USAGE]
     }
-    fn usage(&self, fresh: bool) -> Result<Usage, String> {
+    fn usage(&self, fresh: bool, gone: &(dyn Fn() -> bool + Sync)) -> Result<Usage, String> {
         self.usual.act(format!("usage {fresh}"))?;
+        if self.slow.load(Ordering::Relaxed) {
+            until("the phone is gone", gone);
+            self.usual.act("given up".into())?;
+        }
         Ok(self.usage.lock().unwrap().clone())
     }
     fn notice(&self, what: Notice) {
@@ -41,7 +48,7 @@ fn meter() -> (Mac, Arc<Meter>) {
     let clock = Arc::new(Hand::new());
     let timing = Timing { clock: clock.clone(), ..times() };
     let mut meter = None;
-    let mac = Mac::hosted(Folder::new(), timing, clock, |usual| meter.insert(Arc::new(Meter { usual, usage: Mutex::default() })).clone());
+    let mac = Mac::hosted(Folder::new(), timing, clock, |usual| meter.insert(Arc::new(Meter { usual, usage: Mutex::default(), slow: AtomicBool::default() })).clone());
     (mac, meter.unwrap())
 }
 
@@ -52,7 +59,7 @@ fn window(minutes: u32, used_pct: u8) -> UsageWindow {
 fn both_programs() -> Usage {
     let opus = UsageWindow { label: Some("Opus".into()), seen_at: Some(1_798_859_800), ..window(10_080, 66) };
     let claude = ProgramUsage { program: "claude".into(), from: Some(UsageFrom::Status), seen_at: Some(1_798_860_000), plan: Some("max".into()), windows: vec![window(300, 12), opus], error: None };
-    Usage { programs: vec![claude, ProgramUsage { program: "codex".into(), error: Some("not signed in".into()), ..ProgramUsage::default() }] }
+    Usage { now: Some(1_798_860_005), programs: vec![claude, ProgramUsage { program: "codex".into(), error: Some("not signed in".into()), ..ProgramUsage::default() }] }
 }
 
 #[test]
@@ -60,12 +67,13 @@ fn it_is_written_as_the_document_says() {
     requests(vec![(Request::Usage { fresh: false }, r#"{"id":4,"t":"usage"}"#), (Request::Usage { fresh: true }, r#"{"id":4,"t":"usage","fresh":true}"#)]);
     both(
         both_programs(),
-        r#"{"programs":[
+        r#"{"now":1798860005,"programs":[
         {"program":"claude","from":"status","seen_at":1798860000,"plan":"max","windows":[
             {"minutes":300,"used_pct":12,"resets_at":1798866000},
             {"minutes":10080,"used_pct":66,"resets_at":1798866000,"label":"Opus","seen_at":1798859800}]},
         {"program":"codex","error":"not signed in"}]}"#,
     );
+    both(Usage::default(), r#"{"programs":[]}"#);
     assert_eq!((json!(UsageFrom::Account), json!(feature::USAGE)), (json!("account"), json!("usage")));
 }
 
@@ -87,7 +95,7 @@ fn a_phone_is_not_told_more_of_it_than_it_can_show() {
     let session = mac.session(&mac.pair("Phone"));
     let long = || Some("é".repeat(MAX_LINE));
     let much = UsageWindow { label: long(), ..window(300, 255) };
-    *meter.usage.lock().unwrap() = Usage { programs: vec![ProgramUsage { program: "claude".into(), plan: long(), error: long(), windows: vec![much; MAX_USAGE_WINDOWS + 9], ..ProgramUsage::default() }] };
+    *meter.usage.lock().unwrap() = Usage { now: None, programs: vec![ProgramUsage { program: "claude".into(), plan: long(), error: long(), windows: vec![much; MAX_USAGE_WINDOWS + 9], ..ProgramUsage::default() }] };
     let told = session.usage(false, LONG).unwrap().programs.remove(0);
     assert_eq!((told.windows.len(), told.windows[0].used_pct), (MAX_USAGE_WINDOWS, 100));
     for (text, most) in [(told.plan, MAX_USAGE_WORDS), (told.windows[0].label.clone(), MAX_USAGE_WORDS), (told.error, MAX_LINE)] {
@@ -109,6 +117,21 @@ fn it_holds_up_nothing_else() {
         assert!(session.request(Request::Ping, LONG).unwrap().ok);
         assert!(refused(session.usage(false, LONG)).contains("busy with 4"));
         drop(hold);
+    });
+}
+
+/// Else a question of macOS would stay on the screen for nobody.
+#[test]
+fn a_host_is_told_that_the_phone_is_gone() {
+    let (mac, meter) = meter();
+    meter.slow.store(true, Ordering::Relaxed);
+    let session = mac.session(&mac.pair("Phone"));
+    let done = || mac.host.done.lock().unwrap().clone();
+    std::thread::scope(|scope| {
+        scope.spawn(|| session.usage(false, LONG));
+        until("it was asked for", || done() == ["usage false"]);
+        session.close();
+        until("it was given up", || done() == ["usage false", "given up"]);
     });
 }
 

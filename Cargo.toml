@@ -47,6 +47,8 @@ unicode-segmentation = "1.12"
 unicode-width = "0.2"
 wgpu = "30"
 winit = "0.30"
+# Whether Codex takes what a skill says of itself. The highlighting of files has it already.
+yaml-rust = "0.4.5"
 
 [[test]]
 name = "event_loop"
