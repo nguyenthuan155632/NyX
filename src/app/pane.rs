@@ -163,6 +163,7 @@ impl Pane {
     pub(super) fn type_in(&self, bytes: impl Into<Cow<'static, [u8]>>) {
         let bytes = bytes.into();
         self.kept.typed.borrow_mut().put(&bytes);
+        self.kept.typed_at.set(Some(Instant::now()));
         self.write(bytes);
     }
 

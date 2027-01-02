@@ -149,6 +149,13 @@ impl Usage {
         }
     }
 
+    /// Whether a limit of `agent` is used up, as far as was heard. Asks nobody.
+    pub fn is_used_up(&self, agent: Agent) -> bool {
+        let now = (self.clock)();
+        // One that is for a model only does not stop the others.
+        lock(&self.known)[place(agent)].seen.iter().any(|seen| !seen.is_over(now) && seen.window.label.is_none() && seen.window.used_pct >= 100)
+    }
+
     /// What is known of each agent. Asks their vendors first where that is allowed and it is
     /// time to, and with `fresh` sooner. Not for the thread of the windows.
     pub fn told(&self, fresh: bool, gone: &(dyn Fn() -> bool + Sync)) -> Told {

@@ -1,6 +1,7 @@
 mod agents;
 mod chrome;
 mod close;
+mod council;
 mod fields;
 mod fnkey;
 pub(crate) mod following;
@@ -48,6 +49,7 @@ mod workspace_tests;
 use super::*;
 
 pub(crate) use close::*;
+pub(crate) use council::{Council, takes as takes_councils};
 pub(crate) use links::*;
 use menus::*;
 pub(crate) use native::*;
@@ -194,7 +196,11 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.try_send(self.review_request(*message, asked));
             }
             UserEvent::Remote(event) => self.remote_event(event_loop, event),
-            UserEvent::Agent(ask, reply) => drop(reply.try_send(self.agent_request(&ask))),
+            UserEvent::Agent(ask, reply) => {
+                let answer = self.agent_request(&ask);
+                self.council_told(&ask, answer, reply);
+            }
+            UserEvent::Council(event) => self.council_request(event),
             UserEvent::PilotAnswer(wid, ticket, came) => self.pilot_answer(wid, ticket, came),
             UserEvent::PilotAgents(wid, look, places) => self.agents_came(wid, look, &places),
             UserEvent::PilotWent(wid) => self.pilot_went(wid),
@@ -298,7 +304,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         // Fn is held, and may be to talk; or the last words are to come. Or an
         // agent's pointer moves, or a page does not answer.
-        for at in [self.dictation_due(now), self.fn_due(now), self.voice_due(now), self.pilot_due(now), self.pages_due(now), self.remote_due(now)].into_iter().flatten() {
+        for at in [self.dictation_due(now), self.fn_due(now), self.voice_due(now), self.pilot_due(now), self.pages_due(now), self.remote_due(now), self.council_due(now)].into_iter().flatten() {
             next = Some(next.map_or(at, |n| n.min(at)));
         }
         // Whatever moved the keys outside a window's own events (a pane

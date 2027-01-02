@@ -5,7 +5,7 @@
 
 use toml_edit::{Array, InlineTable, Item, Table, value};
 
-use super::{Edit, codex_hooks_remove, parse_toml};
+use super::{Edit, codex_hooks_remove, council, parse_toml};
 use crate::cli::codex_bar::{COMMAND, TOOL};
 
 /// What the server is called in the file.
@@ -33,8 +33,9 @@ fn table<'a>(doc: &'a mut toml_edit::DocumentMut, name: &str, implicit: bool) ->
 }
 
 /// Makes `program` (the path of `nyx`) the status line. One of somebody else is
-/// kept, unless `force`. `old` tells the command of the hooks of before.
-pub(super) fn install(text: &str, program: &str, old: impl Fn(&str) -> bool, force: bool) -> Result<Edit, String> {
+/// kept, unless `force`. `old` tells the command of the hooks of before. `council`: its
+/// other tool, with which an agent speaks to a Council, may be called without a question.
+pub(super) fn install(text: &str, program: &str, old: impl Fn(&str) -> bool, force: bool, council: bool) -> Result<Edit, String> {
     let (rest, removed) = match codex_hooks_remove(text, old)? {
         Edit::Changed(rest, what) => (rest, Some(what)),
         _ => (text.to_string(), None),
@@ -64,6 +65,9 @@ pub(super) fn install(text: &str, program: &str, old: impl Fn(&str) -> bool, for
             what.push("add the MCP server nyx");
         }
     }
+    if council && let Some(server) = servers.get_mut(SERVER) {
+        what.extend(council::allow(server));
+    }
 
     let Some(tui) = table(&mut doc, "tui", false) else {
         return refused("`tui` is not a plain table; add the status line by hand");
@@ -71,7 +75,12 @@ pub(super) fn install(text: &str, program: &str, old: impl Fn(&str) -> bool, for
     if !tui.get("status_line_provider").is_some_and(is_chosen) {
         let builtin = tui.get("status_line_provider").is_none_or(|provider| provider.as_str() == Some("default"));
         if !builtin && !force {
-            return refused("Codex has another status line provider (use --force to replace it)");
+            const OTHER: &str = "Codex has another status line provider (use --force to replace it)";
+            if !council {
+                return refused(OTHER);
+            }
+            // The Council needs the server and not the line.
+            return Ok(if what.is_empty() { Edit::Unchanged("already set up, but for the status line".into()) } else { Edit::Changed(doc.to_string(), format!("{} (the status line was left: {OTHER})", what.join(", "))) });
         }
         let mut provider = InlineTable::new();
         provider.insert("server", SERVER.into());
@@ -147,7 +156,7 @@ command = "docs-mcp"
 "#;
 
     fn install(text: &str, force: bool) -> Edit {
-        super::install(text, NYX, |c| c == OLD, force).unwrap()
+        super::install(text, NYX, |c| c == OLD, force, false).unwrap()
     }
 
     fn remove(text: &str) -> Edit {
@@ -207,6 +216,29 @@ command = "docs-mcp"
     }
 
     #[test]
+    fn what_a_council_needs_is_added_when_asked_for_and_stays() {
+        let with = |text: &str| super::install(text, NYX, |c| c == OLD, false, true).unwrap();
+        let (text, what) = changed(with(CONFIG));
+        assert!(what.contains("without asking"), "{what}");
+        let doc: toml::Table = text.parse().unwrap();
+        let server = &doc["mcp_servers"]["nyx"];
+        assert_eq!((server["tool_timeout_sec"].as_integer(), server["tools"]["council"]["approval_mode"].as_str()), (Some(120), Some("approve")));
+        assert!(text.contains("[mcp_servers.nyx.tools.council]\napproval_mode = \"approve\"") && !text.contains("[mcp_servers.nyx.tools]\n"), "{text}");
+        assert!(matches!(with(&text), Edit::Unchanged(_)));
+        assert_eq!(install(&text, false), Edit::Unchanged("already set up".into()), "who sets the status line up again keeps it");
+        assert_eq!(changed(remove(&text)).0, CONFIG);
+        // What was there before, and a longer time, are left.
+        let (plain, _) = changed(install(CONFIG, false));
+        let longer = plain.replace("args = [\"codex-statusline\"]\n", "args = [\"codex-statusline\"]\ntool_timeout_sec = 600\n");
+        assert!(changed(with(&longer)).0.contains("tool_timeout_sec = 600"));
+        // Another status line stays, and the Council has its server.
+        let other = "[tui]\nstatus_line_provider = { server = \"mine\", tool = \"bar\" }\n";
+        let (text, what) = changed(with(other));
+        assert!(text.contains("server = \"mine\"") && text.contains("[mcp_servers.nyx.tools.council]") && what.contains("--force"), "{what}: {text}");
+        assert!(matches!(with(&text), Edit::Unchanged(_)));
+    }
+
+    #[test]
     fn what_is_of_somebody_else_stays() {
         let other = "[tui]\nstatus_line_provider = { server = \"mine\", tool = \"bar\" }\n";
         assert!(matches!(install(other, false), Edit::Refused(why) if why.contains("--force")));
@@ -216,6 +248,6 @@ command = "docs-mcp"
         assert!(matches!(install(server, true), Edit::Refused(_)));
         assert_eq!(remove(server), Edit::Unchanged("not set up".into()));
         assert!(matches!(install("mcp_servers = 1\n", true), Edit::Refused(_)));
-        assert!(super::install("[[broken", NYX, |_| false, false).is_err());
+        assert!(super::install("[[broken", NYX, |_| false, false, false).is_err());
     }
 }

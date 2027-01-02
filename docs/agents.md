@@ -552,6 +552,12 @@ and `codex_remove` take away what was added and nothing else. A file that is not
 understood (no JSON, `hooks` written as a value in TOML, marks that are no pair) is
 refused with the reason, and left as it is.
 
+With `--council` both also get what a [Council](command-line.md#councils) needs, which is shown and asked for first
+([`src/setup/council.rs`](../src/setup/council.rs)). Claude Code gets a second hook at `Stop`, `nyx council wake`, with
+`asyncRewake` and a timeout of a day, and the rule `Bash(nyx council:*)`. Codex gets `tool_timeout_sec = 120` and
+`approval_mode = "approve"` for the tool `council` of the server `nyx`, and for no other. Setting up again without
+`--council` leaves them, and `--remove` takes them away.
+
 ## The `nyx agent` command
 
 `nyx agent <claude|codex> <event>` is what the hooks run
@@ -577,7 +583,9 @@ for what is sent).
    that runs in the pane. So a command that Codex runs there can speak for any Codex that
    has its sessions in the same server, as one in a pane can for the agent of that pane.
 4. The app answers `ok` and an empty body, and the command exits. That is all
-   for every event of Codex and for every event of Claude Code but one.
+   for every event of Codex and for every event of Claude Code but one. Only where the session has a seat in a
+   [Council](command-line.md#councils) the answer to a hook of either can be a `decision`, which is printed:
+   a fixed sentence of NyX that there is news, or that a file is not to be read yet.
 5. For Claude Code's `PermissionRequest` with a question that can be answered,
    the app answers `ok` and `pending <ask id>`, when a phone could answer: the remote
    is on and the conversation is not [kept on the Mac](#what-leaves-the-mac). Else it is

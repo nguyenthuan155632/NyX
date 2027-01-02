@@ -16,9 +16,13 @@
 //! where it is written, and whether it works: this program knows that from the
 //! moment Codex is open, its hooks only from the first prompt on. The hooks go by
 //! what is found out here (`showing`), as they run in the same server.
+//!
+//! Where Councils are on it has a second tool, `council`, with which a session speaks to
+//! the Council it has a seat in (see `tool`).
 
 pub(super) mod clients;
 mod footer;
+mod tool;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
@@ -63,8 +67,11 @@ pub fn run() -> i32 {
     });
     let mut bar = Bar::default();
     let mut out = std::io::stdout();
+    let calls = tool::Calls::default();
     loop {
         match rx.recv_timeout(TICK) {
+            // One can wait for news, while the footer is drawn on.
+            Ok(line) if calls.takes(&line) => {}
             Ok(line) => {
                 let (reply, state) = answer(&line);
                 if let Some(reply) = reply
@@ -103,13 +110,7 @@ fn answer(line: &str) -> (Option<Value>, Option<Value>) {
             "serverInfo": {"name": "nyx", "version": env!("CARGO_PKG_VERSION")},
         }),
         "ping" => json!({}),
-        "tools/list" => json!({"tools": [{
-            "name": TOOL,
-            "title": "NyX",
-            "description": "Internal: draws the footer of the terminal. There is no reason to call it.",
-            "inputSchema": {"type": "object", "properties": {}},
-            "_meta": {"openai/ui": {"entrypoints": [{"type": "statusline", "resourceUri": URI}]}},
-        }]}),
+        "tools/list" => json!({"tools": tools(crate::config::council_preview())}),
         "tools/call" => json!({"content": [{"type": "text", "text": "Codex reads the status line by itself."}]}),
         "resources/list" => json!({"resources": [{"name": "footer", "uri": URI, "mimeType": "application/json"}]}),
         "resources/templates/list" => json!({"resourceTemplates": []}),
@@ -123,6 +124,18 @@ fn answer(line: &str) -> (Option<Value>, Option<Value>) {
         _ => return (error(id, -32601, "Method not found"), None),
     };
     (Some(json!({"jsonrpc": "2.0", "id": id, "result": result})), state)
+}
+
+/// The tools there are. `council`: also the one of the Councils.
+fn tools(council: bool) -> Vec<Value> {
+    let bar = json!({
+        "name": TOOL,
+        "title": "NyX",
+        "description": "Internal: draws the footer of the terminal. There is no reason to call it.",
+        "inputSchema": {"type": "object", "properties": {}},
+        "_meta": {"openai/ui": {"entrypoints": [{"type": "statusline", "resourceUri": URI}]}},
+    });
+    std::iter::once(bar).chain(council.then(tool::listed)).collect()
 }
 
 /// What the segments of the sessions say that this program was asked for.

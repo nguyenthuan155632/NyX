@@ -95,6 +95,19 @@ fn what_a_status_line_says_is_told_until_its_window_is_over() {
 }
 
 #[test]
+fn an_agent_has_nothing_left_when_a_window_of_all_is_full() {
+    let (hands, usage) = usage();
+    assert!(!usage.is_used_up(Agent::Claude));
+    let of_one = Window { label: Some("Opus".into()), ..window(10_080, 100, NOW + HOUR) };
+    usage.heard(1, Agent::Claude, &[window(300, 99, NOW + HOUR), of_one], false);
+    assert!(!usage.is_used_up(Agent::Claude), "another model still works");
+    usage.heard(1, Agent::Claude, &[window(300, 100, NOW + HOUR)], false);
+    assert!(usage.is_used_up(Agent::Claude) && !usage.is_used_up(Agent::Codex));
+    hands.later(HOUR);
+    assert!(!usage.is_used_up(Agent::Claude));
+}
+
+#[test]
 fn nothing_is_taken_from_a_pane_that_is_kept() {
     let (_, usage) = usage();
     usage.heard(1, Agent::Claude, &[window(300, 3, NOW + HOUR)], true);

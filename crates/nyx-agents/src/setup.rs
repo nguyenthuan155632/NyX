@@ -15,9 +15,11 @@ use crate::hook::Agent;
 
 mod claude;
 mod codex;
+mod council;
 
 pub use claude::{CLAUDE_ASK_TIMEOUT, CLAUDE_EVENTS, CLAUDE_TIMEOUT, claude_install, claude_remove};
 pub use codex::{CODEX_BEGIN, CODEX_END, CODEX_EVENTS, codex_install, codex_remove};
+pub use council::{COUNCIL_RULE, WAKE_TIMEOUT, council_install, council_remove, wake_command};
 
 /// What a file should say.
 #[derive(Clone, Debug, PartialEq, Eq)]

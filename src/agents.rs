@@ -83,6 +83,8 @@ pub struct Known {
     heard: bool,
     /// Its program ended.
     over: bool,
+    /// When its status line last said which session it shows.
+    shown_at: Option<u64>,
 }
 
 /// An answer for a hook to fetch.
@@ -104,7 +106,16 @@ pub enum How {
 
 impl Known {
     fn new(agent: Agent, process: Option<Process>, now: u64) -> Self {
-        Self { state: AgentState::new(agent, now), process, waits: Vec::new(), decided: None, asked: None, transcript: None, unwritten: None, heard: false, over: false }
+        Self { state: AgentState::new(agent, now), process, waits: Vec::new(), decided: None, asked: None, transcript: None, unwritten: None, heard: false, over: false, shown_at: None }
+    }
+
+    /// Which process it is, where that can be told.
+    pub fn process(&self) -> Option<Process> {
+        self.process
+    }
+
+    pub fn shown_at(&self) -> Option<u64> {
+        self.shown_at
     }
 
     /// Its process ended. When that is not known, the pane has to tell.
@@ -201,6 +212,7 @@ impl Agents {
         }
         let (known, new) = self.speaks(pane, Agent::Codex, process, now);
         let was_new = known.is_new();
+        known.shown_at = Some(now);
         known.unwritten = shown.transcript_path.is_none().then(|| shown.session_id.clone());
         let changed = known.state.shown(shown, now).any();
         known.waits.retain(|(id, _)| is_pending(&known.state, id));

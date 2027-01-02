@@ -16,6 +16,7 @@
 //! All paths come in through `Env`, so tests run against temp directories.
 
 mod codex_bar;
+pub mod council;
 mod hooks;
 
 use std::ffi::{OsStr, OsString};
@@ -49,6 +50,10 @@ Options:
   --dry-run       show what would change, change nothing
   --remove        undo: remove what setup added
   --force         replace a status line or `nyx` link that is not NyX's
+  --council       with claude or codex: also let the agent speak to a Council
+                  without a question each time, and for Claude Code have it
+                  hear of news while it rests. It is shown first, and asked for
+  --yes           do not ask, with --council
   --bin-dir DIR   where `path` puts the link (default ~/.local/bin)
   -h, --help      show this help
 ";
@@ -108,6 +113,9 @@ pub struct Args {
     pub remove: bool,
     pub force: bool,
     pub bin_dir: Option<PathBuf>,
+    /// Also what a Council needs, and it was agreed to.
+    pub council: bool,
+    pub yes: bool,
     pub help: bool,
 }
 
@@ -137,6 +145,8 @@ pub fn parse(args: &[&OsString]) -> Result<Args, String> {
             "--dry-run" | "-n" => out.dry_run = true,
             "--remove" => out.remove = true,
             "--force" | "-f" => out.force = true,
+            "--council" => out.council = true,
+            "--yes" | "-y" => out.yes = true,
             "-h" | "--help" => out.help = true,
             "--bin-dir" => {
                 let dir = iter.next().ok_or("--bin-dir needs a directory")?;
@@ -152,6 +162,9 @@ pub fn parse(args: &[&OsString]) -> Result<Args, String> {
                 }
             }
         }
+    }
+    if out.council && !out.targets.is_empty() && !out.targets.iter().any(|target| matches!(target, Target::Claude | Target::Codex)) {
+        return Err("--council is for claude and codex".into());
     }
     Ok(out)
 }
@@ -760,6 +773,7 @@ fn claude(env: &Env, args: &Args) -> Step {
         let edit = claude_remove(text.as_deref(), &nyx, replaced.as_ref());
         let restored = matches!(&edit, Ok(Edit::Changed(..))) && replaced.is_some();
         let edit = hooks::both(text.as_deref(), edit, nyx_agents::setup::claude_remove);
+        let edit = hooks::both(text.as_deref(), edit, nyx_agents::setup::council_remove);
         let mut step = step_for(Target::Claude, &path, env, text.as_deref(), edit);
         // Forget the replaced status line once it is back (or when it can
         // no longer be put back because NyX's is gone).
@@ -780,7 +794,11 @@ fn claude(env: &Env, args: &Args) -> Step {
     }
     let edit = claude_install(text.as_deref(), &nyx, args.force);
     let status = edit.as_ref().map(|(e, _)| e.clone()).map_err(Clone::clone);
-    let mut step = step_for(Target::Claude, &path, env, text.as_deref(), hooks::both(text.as_deref(), status, nyx_agents::setup::claude_install));
+    let mut all = hooks::both(text.as_deref(), status, nyx_agents::setup::claude_install);
+    if args.council {
+        all = hooks::both(text.as_deref(), all, nyx_agents::setup::council_install);
+    }
+    let mut step = step_for(Target::Claude, &path, env, text.as_deref(), all);
     if let Ok((Edit::Changed(..), Some(old))) = edit
         && !step.failed
     {
@@ -962,7 +980,7 @@ fn codex(env: &Env, args: &Args) -> Step {
         return Step::failed(Target::Codex, "cannot tell where the nyx binary is");
     };
     let current = text.as_deref().unwrap_or_default();
-    let status = |text: &str| if args.remove { codex_bar::remove(text, old) } else { codex_bar::install(text, program, old, args.force) };
+    let status = |text: &str| if args.remove { codex_bar::remove(text, old) } else { codex_bar::install(text, program, old, args.force, args.council) };
     let edit = hooks::codex(current, status, args.remove);
     let agents_new = matches!(&edit, Ok(Edit::Changed(_, what)) if what.contains("add the agent hooks") || what.contains("replace the agent hooks"));
     let mut step = step_for(Target::Codex, &path, env, text.as_deref(), edit);

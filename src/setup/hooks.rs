@@ -64,7 +64,7 @@ mod tests {
     const OWN: &str = "model = \"o\"\n\n[[hooks.Stop]]\n\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"mine\"\n";
 
     fn install(text: &str) -> Edit {
-        codex(text, |text| codex_bar::install(text, "/n/nyx", |_| false, false), false).unwrap()
+        codex(text, |text| codex_bar::install(text, "/n/nyx", |_| false, false, false), false).unwrap()
     }
 
     fn remove(text: &str) -> Edit {

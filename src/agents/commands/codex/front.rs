@@ -209,3 +209,15 @@ impl Nodes {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn codex_takes_the_skill_of_the_council() {
+        let front = Front::of(include_str!("../../../../skills/nyx-council/SKILL.md"), "nyx-council").unwrap();
+        assert_eq!(front.name, "nyx-council");
+        assert!(front.description.contains("the tool `council`") && front.description.ends_with("and why."), "{}", front.description);
+    }
+}

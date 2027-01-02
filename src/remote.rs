@@ -58,6 +58,8 @@ pub struct Kept {
     /// What a person put in since a first prompt that waits there was seen to last (see
     /// `first`).
     pub typed: std::cell::RefCell<typed::Typed>,
+    /// When a person last put something in.
+    pub typed_at: std::cell::Cell<Option<std::time::Instant>>,
 }
 
 /// `time` in seconds since 1970, as phones are told it.

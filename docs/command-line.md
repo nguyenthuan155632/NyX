@@ -11,6 +11,7 @@ nyx edit FILE[:LINE]   # edit a file in this terminal
 nyx preview FILE       # show a file as a preview in a new tab
 nyx web open URL       # open a web page beside this terminal
 nyx review start       # show the findings of a code review in the Git panel
+nyx council new "…"    # have several agents think alone, debate and sign one plan
 nyx remote pair        # pair a phone, to follow and answer agents from it
 ```
 
@@ -112,6 +113,37 @@ nyx review dismiss r_1                        # remove the review; no finding is
 
 [The command for agents](review-agents.md) has every option, what a finding looks
 like, the exit status and an example from start to end.
+
+## Councils
+
+`nyx council` has two or more coding agents work on one question: each thinks alone and seals
+what it would do, all is shown at once, they debate the points where they differ and sign one
+wording of each, and you approve. It is not finished, so it is off until you
+[turn it on](configuration.md). You begin one from a shell of NyX, and can have it ready for
+your agents with `nyx setup claude codex --council`:
+
+```sh
+nyx council panes                             # the agents that run, by pane
+nyx council new "How do we sync?" --seat 12 --seat codex --mode debate   # one that runs, and a new one
+nyx council status                            # how far it is, and what waits for you
+nyx council read d3                           # a point, with all that was said about it
+nyx council rule d3@2#9f2c41 yes --why "…"    # decide it, in exactly that wording
+nyx council read plan                         # the plan, and its hash
+nyx council approve 9f2c…                     # approve the plan with that hash
+nyx council pause                             # stop everything; `resume` goes on
+nyx council export --to docs/decisions/       # what it came to, as Markdown
+nyx council close
+```
+
+An agent that runs is given a sentence with a code for its pane; paste it there. A new one
+is started with it. No agent can run these commands: NyX looks at the processes above the
+command. What agents say (`join`, `propose`, `say`, `stand`, …) is in `nyx council help`, and
+what you can do in `nyx council help person`. Nobody is woken, which would cost tokens,
+unless you add `--wakes`.
+
+It prints JSON where the output is no terminal, or with `--json`. The exit status is 0 when it is done, 1 when a file could not be
+read or written, 2 for a wrong use, 3 when NyX did not answer (send the same again with the `--op` it names; it is
+not done twice) and 4 when it was refused.
 
 ## Web pages
 
@@ -1125,7 +1157,7 @@ nyx web shot e9 /tmp/button.png | nyx remote show -   # the picture that nyx web
 `nyx agent <claude|codex> <event>` is run by the hooks that `nyx setup` adds, not by you. It
 reads what the hook was given, tells NyX, and waits only when Claude Code asks for
 permission and a phone may answer. It always ends with 0 and prints nothing but a
-decision. `nyx agent claude StatusLine` is run by the status line of Claude Code, and tells how much of
+decision, or for an agent with a seat in a [Council](#councils) a sentence that there is news. `nyx agent claude StatusLine` is run by the status line of Claude Code, and tells how much of
 the [limits](agents.md#how-much-of-the-limits-is-used) is used. See [Agents in a pane](agents.md#the-nyx-agent-command).
 
 ## Requests over the socket
@@ -1140,6 +1172,7 @@ request, shut down the writing side, read the answer to the end.
 | `nyx 1 tab id <id>\n` | `ok\n` |
 | `nyx 1 web <pane>\n` then the words after `nyx web` as a JSON array of strings | `ok\n` then the reply, `ok\npending <ticket>`, or for a session that waits for its turn `ok\nqueued <ticket>` |
 | `nyx 1 review <pane>\n` then a JSON object, see [the messages of `nyx review`](review-agents.md#between-the-command-and-nyx) | `ok\n` then a JSON object |
+| `nyx 1 council <pane or -> <way> length=<bytes>\n` then a JSON object of that many bytes, see [`src/instance/council.rs`](../src/instance/council.rs) | `ok\n` then a JSON object. The connection can stay open until there is something to say |
 | `nyx 1 pilot <pane>\n` then the words after `nyx pilot` as a JSON array of strings | `ok\n` |
 | `nyx 1 agent <pane> <claude\|codex> sent=<ms>\n` then the JSON object of a hook, or `{"result":"<ask>"}` | `ok\n`, then nothing, `pending <ask>`, `gone`, or `decision` and a line with the JSON for the hook |
 | `nyx 1 remote sent=<ms>\n` then `["status"]`, `["pair"]`, `["wait","<ticket>"]` or `["remove","<phone>"]` | `ok\n` then what `nyx remote` prints; for `pair` and `wait` a line `asks` and ticket while Tailscale is asked, `open`, ticket, code and link, or `paired` and the name, or `over`, separated by tabs |

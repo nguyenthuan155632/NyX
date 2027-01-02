@@ -11,6 +11,7 @@ mod cli;
 mod closing;
 mod commands;
 mod config;
+mod council;
 mod confirm;
 mod discards;
 mod editors;
@@ -159,6 +160,8 @@ enum UserEvent {
     Remote(remote::Event),
     /// A hook of an agent in a pane says something, or asks for an answer.
     Agent(Box<instance::agent::Ask>, mpsc::SyncSender<instance::Answer>),
+    /// Something for a Council: a request, or word from one of its threads.
+    Council(council::Event),
     /// What was picked for question `.1` of the draft in this window.
     PilotAnswer(WindowId, u64, app::Came),
     /// The agents that look `.1` for the draft in this window found.
@@ -662,6 +665,7 @@ struct App {
     remote: app::Remote,
     /// What the agents in the panes do.
     agents: agents::Agents,
+    council: app::Council,
 }
 
 /// A preview's web view.
@@ -769,8 +773,11 @@ fn main() {
         Ok(cli::Cli::Pilot(order)) => std::process::exit(cli::pilot::run(&order, |name| std::env::var_os(name))),
         Ok(cli::Cli::Remote(command)) => std::process::exit(cli::remote::run(&command)),
         Ok(cli::Cli::Agent(agent)) => std::process::exit(cli::agent::run(agent, |name| std::env::var_os(name))),
+        Ok(cli::Cli::Council(command)) => std::process::exit(cli::council::run(&command, |name| std::env::var_os(name))),
         Ok(cli::Cli::AgentLimits) => std::process::exit(cli::agent::run_limits(|name| std::env::var_os(name))),
         Ok(cli::Cli::Setup(args)) => std::process::exit(match setup::Env::current(&args) {
+            // What a Council needs is shown, and asked for, before it is written.
+            Ok(env) if !setup::council::agrees(&args, &env, &mut std::io::stdout(), setup::council::typed) => 1,
             Ok(env) => setup::run(&args, &env, &mut std::io::stdout()),
             Err(err) => {
                 eprintln!("nyx: {err}");
@@ -908,6 +915,7 @@ fn main() {
         page_asks: Vec::new(),
         remote: Default::default(),
         agents: Default::default(),
+        council: Default::default(),
     };
     // Neither loads WebKit: the first page does.
     let proxy = event_loop.create_proxy();
@@ -922,11 +930,13 @@ fn main() {
         let proxy = event_loop.create_proxy();
         let pid = std::process::id();
         let server = listener.and_then(|listener| {
+            let (take, seated) = (app::takes_councils(event_loop.create_proxy()), app.council.seated.clone());
             listener
-                .serve(move |request| {
+                .serve_with(move |request| {
                     // `tabs`, `tab`, `web`, `review`, `pilot`, `remote` are answered by
                     // the event loop, on a channel that goes with the request;
                     // the others are only handed over.
+                    let mut limit = instance::ANSWER_WAIT;
                     let (event, answer) = match request {
                         instance::Request::Open(open) => (UserEvent::Open(open), None),
                         // For panes of an earlier app (a shell that
@@ -964,8 +974,10 @@ fn main() {
                         // What happened is only handed over: the agent goes on at once.
                         instance::Request::Agent(ask) => {
                             let (reply, answer) = mpsc::sync_channel(1);
-                            let waits = ask.waits();
-                            (UserEvent::Agent(ask, reply), waits.then_some(answer))
+                            // To one with a seat its Council may have to say something.
+                            let waits = ask.waits_for(seated.has(ask.pane));
+                            limit = waits.unwrap_or(limit);
+                            (UserEvent::Agent(ask, reply), waits.map(|_| answer))
                         }
                         instance::Request::Remote(ask) => {
                             let (reply, answer) = mpsc::sync_channel(1);
@@ -977,10 +989,10 @@ fn main() {
                         .send_event(event)
                         .map_err(|_| instance::QUITTING.to_string())?;
                     match answer {
-                        Some(answer) => instance::wait_answer(&answer, instance::ANSWER_WAIT)?,
+                        Some(answer) => instance::wait_answer(&answer, limit)?,
                         None => Ok(String::new()),
                     }
-                })
+                }, Some(take))
                 .map_err(|err| eprintln!("nyx: `nyx DIR` will not reach this app: {err}"))
                 .ok()
         });

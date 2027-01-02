@@ -83,6 +83,11 @@
 //!   which has to run in that pane. So does its status line, with
 //!   `{"shown":{"session":"<id>",…}}`: which session is on the screen there. The
 //!   status lines of both send `{"limits":[…]}`: how much of them is used.
+//! - `nyx 1 council <pane|-> <command|tool|person|wake> length=<n> sent=<ms>` and a
+//!   newline, then so many bytes of JSON: what an agent says to a Council, or the person
+//!   does to one from a shell (see `council`). It alone may be longer than the others, is
+//!   answered in a thread of its own, and may wait for news: its client does not close its
+//!   end before it has the answer.
 //!
 //! The app answers `tabs` and `tab` once the event loop has done the work,
 //! or with `error NyX is busy` when it has not within `ANSWER_WAIT`.
@@ -98,6 +103,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub mod agent;
+pub mod council;
 pub mod pilot;
 pub mod remote;
 
@@ -604,7 +610,13 @@ impl Listener {
     /// Take requests, handing each to `handle` on a background thread.
     /// `handle` refuses with `QUITTING` once the app can no longer take
     /// requests.
+    #[cfg(test)]
     pub fn serve(self, handle: impl Fn(Request) -> Answer + Send + 'static) -> io::Result<Server> {
+        self.serve_with(handle, None)
+    }
+
+    /// The same, and what is for a Council goes to `council`. Without it nothing is.
+    pub fn serve_with(self, handle: impl Fn(Request) -> Answer + Send + 'static, council: Option<council::Take>) -> io::Result<Server> {
         let Listener { listener, server } = self;
         thread::Builder::new().name("nyx-instance".into()).spawn(move || {
             // One at a time, each within IO_TIMEOUT in all (plus up to
@@ -613,7 +625,18 @@ impl Listener {
             // no memory.
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { continue };
-                let reply = match read_request(&mut stream).and_then(&handle) {
+                let request = match read_request(&mut stream) {
+                    Ok(Came::Council(first)) => match &council {
+                        Some(take) => {
+                            council::serve(stream, first, take);
+                            continue;
+                        }
+                        None => Err("there is no Council here".into()),
+                    },
+                    Ok(Came::Whole(request)) => Ok(*request),
+                    Err(why) => Err(why),
+                };
+                let reply = match request.and_then(&handle) {
                     Ok(body) => format!("ok\n{body}"),
                     Err(err) => format!("error {}\n", err.replace(['\r', '\n'], " ")),
                 };
@@ -654,9 +677,16 @@ impl Lock {
     }
 }
 
+/// What came over a connection.
+enum Came {
+    Whole(Box<Request>),
+    /// The first bytes of one for a Council, which is read elsewhere.
+    Council(Vec<u8>),
+}
+
 /// Read one request: at most `MAX_REQUEST` bytes, within `IO_TIMEOUT` in
 /// all (not per read, so a client trickling bytes cannot stretch it).
-fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
+fn read_request(stream: &mut UnixStream) -> Result<Came, String> {
     let deadline = Instant::now() + IO_TIMEOUT;
     let mut bytes = Vec::new();
     let mut buf = [0u8; 4096];
@@ -675,6 +705,9 @@ fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
             Err(err) if matches!(err.kind(), io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
             Err(err) => return Err(err.to_string()),
         }
+        if council::begins(&bytes) {
+            return Ok(Came::Council(bytes));
+        }
     }
     let mut request = decode_request(&bytes)?;
     if let Request::Pilot(ask) = &mut request {
@@ -683,7 +716,7 @@ fn read_request(stream: &mut UnixStream) -> Result<Request, String> {
     if let Request::Agent(ask) = &mut request {
         ask.from = agent::From::of(stream, ask.shows);
     }
-    Ok(request)
+    Ok(Came::Whole(Box::new(request)))
 }
 
 /// `nyx segment`: hand a segment to the app listening on `socket`, without

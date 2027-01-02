@@ -147,6 +147,24 @@ pub fn edit_command(
     environment(cmd, cfg, Some(root), reach, pane)
 }
 
+/// The command for pane `pane` of a tab that runs `program` with `args` in `root`. It is
+/// found as in the person's own shell, which reads its startup files first; nothing of
+/// `args` is read as code.
+pub fn program_command(cfg: &Config, root: PathBuf, program: &str, args: &[String], reach: &Reach, pane: u64) -> nyx_pty::Command {
+    let shell = std::env::var("SHELL").ok().filter(|s| s.starts_with('/')).unwrap_or_else(|| "/bin/zsh".into());
+    let (program, args) = script_argv(&shell, PROGRAM_SCRIPT, program, args);
+    let mut cmd = nyx_pty::Command::new(program);
+    cmd.login(nyx_pty::Login::Direct).args(args);
+    environment(cmd, cfg, Some(root), reach, pane)
+}
+
+/// Runs the program `$1` on the other arguments and, when it cannot be found, says so
+/// until Return is pressed.
+const PROGRAM_SCRIPT: &str = r#"if command -v "$1" >/dev/null 2>&1; then exec "$@"; fi
+printf '\033[1;31mnyx: cannot find %s\033[0m\n[press return to close]' "$1"
+read -r _
+exit 127"#;
+
 /// The command for pane `pane` of a tab that shows image `file` (a path
 /// relative to `root`): this binary run as `nyx view -- FILE`, which waits
 /// under the preview NyX puts over the pane.
@@ -324,17 +342,22 @@ fn editor_args(editor: &str, file: &str, at: Option<(usize, Option<usize>)>) -> 
 /// command line and the arguments travel as arguments: nothing is spliced
 /// into shell code. A shell whose syntax is unknown is skipped for /bin/sh.
 fn edit_argv(shell: &str, editor: &str, args: &[String]) -> (String, Vec<String>) {
+    script_argv(shell, EDIT_SCRIPT, editor, args)
+}
+
+/// The same for any `script`, which gets `first` and `args`.
+fn script_argv(shell: &str, script: &str, first: &str, args: &[String]) -> (String, Vec<String>) {
     let name = Path::new(shell).file_name().and_then(|n| n.to_str()).unwrap_or("");
     let outer = match name {
         "zsh" | "bash" | "sh" | "ksh" | "mksh" | "dash" | "yash" => r#"exec /bin/sh -c "$0" nyx-edit "$@""#,
         "fish" => "exec /bin/sh -c $argv[1] nyx-edit $argv[2..-1]",
         _ => {
-            let mut all = vec!["-c".into(), EDIT_SCRIPT.into(), "nyx-edit".into(), editor.into()];
+            let mut all = vec!["-c".into(), script.into(), "nyx-edit".into(), first.into()];
             all.extend_from_slice(args);
             return ("/bin/sh".into(), all);
         }
     };
-    let mut all = vec!["-i".into(), "-c".into(), outer.into(), EDIT_SCRIPT.into(), editor.into()];
+    let mut all = vec!["-i".into(), "-c".into(), outer.into(), script.into(), first.into()];
     all.extend_from_slice(args);
     (shell.to_string(), all)
 }

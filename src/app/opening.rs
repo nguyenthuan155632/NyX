@@ -326,17 +326,22 @@ impl App {
                 self.spawn_pane_at(wid, id, win.metrics, rect, cwd, edit, at)?
             }
         };
+        self.put_tab(wid, pane, before);
+        Ok(())
+    }
+
+    /// Puts `pane` into window `wid` as a tab, in front. `before` had the keys.
+    pub(super) fn put_tab(&mut self, wid: WindowId, pane: Pane, before: Option<u64>) {
         let id = pane.id;
         self.panes.insert(id, pane);
         let Some(win) = self.windows.get_mut(&wid) else {
-            return Ok(());
+            return;
         };
         win.tabs.push(Tab::new(Tree::new(id), id));
         win.active = win.tabs.len() - 1;
         // A session goes after the other sessions, a file at the end.
         self.regroup(wid);
         self.after_focus(wid, before);
-        Ok(())
     }
 
     pub(super) fn split(&mut self, wid: WindowId, split: Split) {

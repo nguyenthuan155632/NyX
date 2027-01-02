@@ -1,5 +1,6 @@
 //! Config file: ~/.config/nyx/config.toml. Every key is optional.
 
+mod council;
 mod remote;
 mod voice;
 
@@ -9,6 +10,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use crate::browsing::Engine;
+pub use council::{Council, council_preview};
 use remote::Remote;
 pub use remote::{OwnModels, PORT as REMOTE_PORT, save_remote, save_shown};
 use voice::Voice;
@@ -62,6 +64,7 @@ pub struct Config {
     pub browser: Browser,
     pub voice: Voice,
     pub remote: Remote,
+    pub council: Council,
     /// Problems found while loading the file: settings that were skipped and
     /// why. Everything else in the file still applies.
     #[serde(skip)]
@@ -232,6 +235,7 @@ impl Default for Config {
             browser: Browser::default(),
             voice: Voice::default(),
             remote: Remote::default(),
+            council: Council::default(),
             warnings: Vec::new(),
         }
     }
@@ -413,7 +417,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
                 }
                 good.insert(key, toml::Value::Table(env));
             }
-            (section @ ("colors" | "glass" | "finder" | "editor" | "preview" | "browser" | "voice" | "remote"), toml::Value::Table(inner)) => {
+            (section @ ("colors" | "glass" | "finder" | "editor" | "preview" | "browser" | "voice" | "remote" | "council"), toml::Value::Table(inner)) => {
                 let mut kept = toml::Table::new();
                 for (name, value) in inner {
                     let mut one = toml::Table::new();
@@ -480,6 +484,7 @@ fn parse(text: &str) -> (Config, Vec<String>) {
     cfg.finder.editor.take_if(|e| e.trim().is_empty());
     cfg.voice.check(&mut warnings);
     cfg.remote.check(&mut warnings);
+    cfg.council.check(&mut warnings);
     let search = &mut cfg.browser.search;
     if !search.starts_with("http://") && !search.starts_with("https://") {
         let default = Browser::default().search;

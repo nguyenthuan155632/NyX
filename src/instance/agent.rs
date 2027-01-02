@@ -10,10 +10,13 @@ use nyx_agents::limits::{self, Window};
 use nyx_agents::{Agent, HookEvent, Kind, Shown, hook};
 use serde_json::{Value, json};
 
-use super::{MAX_PANE_REF, MAX_REQUEST, parse_pane_ref};
+use super::{ANSWER_WAIT, MAX_PANE_REF, MAX_REQUEST, parse_pane_ref};
 use crate::pilot::kinds::{AgentKind, ancestors, kind_of_process};
 
 pub(super) const HEADER: &str = "nyx 1 agent ";
+/// So long the hook of an agent with a seat is held until the Council knows if there is
+/// something to tell. Less than the hook waits itself.
+const TOLD: Duration = Duration::from_millis(800);
 /// Longest id of a question.
 const MAX_ID: usize = 256;
 
@@ -41,6 +44,8 @@ pub struct Ask {
     /// started by another one: the server in the background.
     pub shows: Option<i32>,
     pub body: Body,
+    /// It goes on already because a hook said so, and would end its turn now.
+    pub goes_on: bool,
     pub from: From,
 }
 
@@ -127,6 +132,13 @@ impl Ask {
             Body::Result(_) => true,
             Body::Shown(_) | Body::Limits(_) => false,
         }
+    }
+
+    /// How long the sender waits for the event loop. `seated`: the agent has a seat in a
+    /// Council, which may have something to tell it.
+    pub fn waits_for(&self, seated: bool) -> Option<Duration> {
+        let told = || (seated && matches!(self.body, Body::Event(_))).then_some(TOLD);
+        self.waits().then_some(ANSWER_WAIT).or_else(told)
     }
 }
 
@@ -238,13 +250,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Ask, String> {
         }
     }
     let body: Value = serde_json::from_slice(&bytes[newline + 1..]).map_err(|_| "the body is not JSON")?;
+    let goes_on = body.get("stop_hook_active") == Some(&Value::Bool(true));
     let body = match body.get("result").and_then(Value::as_str) {
         Some(id) if body.get("hook_event_name").is_none() => Body::Result(Some(id).filter(|id| is_id(id)).ok_or("bad id")?.into()),
         None if body.get("shown").is_some() => Body::Shown(shown(&body).filter(|_| agent == Agent::Codex).ok_or("bad session")?),
         None if body.get("hook_event_name").is_none() && body.get("limits").is_some() => Body::Limits(Some(limits::read(&body["limits"])).filter(|windows| !windows.is_empty()).ok_or("bad limits")?),
         _ => Body::Event(Box::new(hook::of_value(agent, &body).map_err(|why| why.to_string())?)),
     };
-    Ok(Ask { pid, pane, agent, shows, body, from: From::default() })
+    Ok(Ask { pid, pane, agent, shows, body, goes_on, from: From::default() })
 }
 
 #[cfg(test)]
@@ -276,6 +289,17 @@ mod tests {
         let ask = decoded(&encode_result("12:3", Agent::Claude, "toolu_01ABC"));
         assert!(ask.waits());
         assert_eq!(ask.body, Body::Result("toolu_01ABC".into()));
+    }
+
+    #[test]
+    fn only_an_agent_with_a_seat_waits_for_what_its_council_says() {
+        let stops = |more: &str| decoded(format!("nyx 1 agent 1:2 claude\n{{\"hook_event_name\":\"Stop\"{more}}}").as_bytes());
+        assert_eq!((stops("").waits_for(false), stops("").waits_for(true)), (None, Some(TOLD)));
+        assert!(!stops("").goes_on && stops(",\"stop_hook_active\":true").goes_on && !stops(",\"stop_hook_active\":false").goes_on);
+        let asks = decoded(&encode("12:3", Agent::Claude, None, ASKS, Duration::ZERO).unwrap());
+        assert_eq!((asks.waits_for(false), asks.waits_for(true)), (Some(ANSWER_WAIT), Some(ANSWER_WAIT)));
+        let shown = decoded(&encode_shown("12:3", 7, &Shown { session_id: "s".into(), ..Shown::default() }).unwrap());
+        assert_eq!(shown.waits_for(true), None);
     }
 
     #[test]

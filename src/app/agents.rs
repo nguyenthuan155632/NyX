@@ -40,6 +40,7 @@ impl App {
         self.model_seen(id);
         self.post_agent(id);
         self.pane_worked(id);
+        self.council_changed(id);
         if state {
             self.remote_changed();
             self.findings_changed();
@@ -122,6 +123,7 @@ impl App {
 
     pub(super) fn agent_closed(&mut self, id: u64) {
         self.agents.close(id);
+        self.council_closed(id);
         self.post_agent(id);
         self.repos_changed();
         self.findings_changed();

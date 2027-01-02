@@ -29,7 +29,7 @@ fn hooks_of(group: &Value) -> &[Value] {
 
 /// The settings in `text`, and its hooks checked: `Err` with the reason not to
 /// touch a file that is shaped another way.
-fn read(text: Option<&str>) -> Result<Map<String, Value>, String> {
+pub(super) fn read(text: Option<&str>) -> Result<Map<String, Value>, String> {
     let text = text.unwrap_or_default();
     let root: Value = if text.trim().is_empty() { json!({}) } else { serde_json::from_str(text).map_err(|err| format!("the settings are not JSON ({err})"))? };
     let Value::Object(root) = root else {
@@ -44,16 +44,16 @@ fn read(text: Option<&str>) -> Result<Map<String, Value>, String> {
     Ok(root)
 }
 
-/// Every hook of NyX in the settings, with its event.
-fn present(root: &Map<String, Value>) -> Vec<(&str, &Value)> {
+/// Every hook in the settings that is one of `ours`, with its event.
+pub(super) fn present(root: &Map<String, Value>, ours: impl Fn(&Value) -> bool) -> Vec<(&str, &Value)> {
     let events = root.get("hooks").and_then(Value::as_object).into_iter().flatten();
     let groups = events.flat_map(|(event, groups)| groups.as_array().into_iter().flatten().map(move |group| (event.as_str(), group)));
     groups.flat_map(|(event, group)| hooks_of(group).iter().filter(|hook| ours(hook)).map(move |hook| (event, hook))).collect()
 }
 
-/// Takes NyX's hooks out, with the groups, the events and the `hooks` that
+/// Takes the hooks out that are `ours`, with the groups, the events and the `hooks` that
 /// only they were in. How many there were.
-fn strip(root: &mut Map<String, Value>) -> usize {
+pub(super) fn strip(root: &mut Map<String, Value>, ours: impl Fn(&Value) -> bool) -> usize {
     let Some(Value::Object(hooks)) = root.get_mut("hooks") else {
         return 0;
     };
@@ -80,7 +80,7 @@ fn strip(root: &mut Map<String, Value>) -> usize {
     gone
 }
 
-fn written(root: Map<String, Value>) -> String {
+pub(super) fn written(root: Map<String, Value>) -> String {
     serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default() + "\n"
 }
 
@@ -94,12 +94,12 @@ pub fn claude_install(text: Option<&str>) -> Edit {
         Ok(root) => root,
         Err(why) => return Edit::Refused(format!("skipped: {why}; add the hooks by hand")),
     };
-    let now = present(&root);
+    let now = present(&root, ours);
     let right = now.len() == CLAUDE_EVENTS.len() && CLAUDE_EVENTS.iter().all(|event| now.iter().any(|(at, hook)| at == event && **hook == wanted(event)));
     if right {
         return Edit::Unchanged;
     }
-    let replaced = strip(&mut root);
+    let replaced = strip(&mut root, ours);
     let hooks = root.entry("hooks").or_insert_with(|| json!({}));
     for event in CLAUDE_EVENTS {
         if let Some(groups) = hooks.as_object_mut().map(|hooks| hooks.entry(event).or_insert_with(|| json!([]))).and_then(Value::as_array_mut) {
@@ -116,7 +116,7 @@ pub fn claude_remove(text: Option<&str>) -> Edit {
         Ok(root) => root,
         Err(why) => return Edit::Refused(format!("skipped: {why}; remove the hooks by hand")),
     };
-    match strip(&mut root) {
+    match strip(&mut root, ours) {
         0 => Edit::Unchanged,
         _ => Edit::Changed(written(root), "remove the agent hooks".into()),
     }

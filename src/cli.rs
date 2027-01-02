@@ -23,6 +23,7 @@ use crate::webflowrun;
 
 pub mod agent;
 pub mod codex_bar;
+pub mod council;
 pub mod pilot;
 pub mod remote;
 
@@ -47,6 +48,7 @@ Usage:
   nyx pilot point REFERENCE LABEL | clear REFERENCE
   nyx remote [pair | remove PHONE | show ...]
   nyx agent claude|codex EVENT
+  nyx council VERB [ARGS...]
   nyx --help | --version
 
 Opening:
@@ -83,6 +85,9 @@ Commands:
            show them a picture (nyx remote help)
   agent    what the hooks of Claude Code and Codex run to say what they do
            (nyx agent help)
+  council  have two to five agents think about one objective, decide with you
+           and build it (nyx council help; for you: nyx council help person).
+           Off without preview = true under [council] in the config
 
 Options:
   --window     open a new window (the default)
@@ -359,6 +364,8 @@ pub enum Cli {
     Remote(remote::Command),
     /// A hook of an agent was run.
     Agent(nyx_agents::Agent),
+    /// Say something to a Council, or look at one.
+    Council(council::Command),
     /// The status line of Claude Code was.
     AgentLimits,
     Help(&'static str),
@@ -456,6 +463,9 @@ pub fn parse(args: &[OsString], ctx: Context) -> Result<Cli, String> {
     }
     if first.as_os_str() == "agent" {
         return agent::parse(&args[1..]);
+    }
+    if first.as_os_str() == "council" {
+        return council::parse(&args[1..]);
     }
     if first.as_os_str() == "remote" {
         return remote::parse(&args[1..]);

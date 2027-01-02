@@ -1738,6 +1738,7 @@ dependencies = [
  "libc",
  "memmap2",
  "nyx-agents",
+ "nyx-council",
  "nyx-edit",
  "nyx-git",
  "nyx-images",

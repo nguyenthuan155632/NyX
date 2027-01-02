@@ -1,7 +1,8 @@
 //! `nyx agent`: what the hooks of Claude Code and Codex run. It hands what the
 //! hook was given to the app, and for a question that the person can answer
-//! from a phone it waits for the answer. It prints nothing but that, and ends
-//! well whatever happens: to an agent, a hook that fails or says something else
+//! from a phone it waits for the answer. For an agent with a seat in a Council it may be
+//! a fixed sentence of NyX instead, that there is news (`crate::council`). It prints nothing
+//! but these, and ends well whatever happens: to an agent, a hook that fails or says something else
 //! can block what it does.
 //!
 //! The hooks of Codex run in a server that all its sessions share, and that was
@@ -66,18 +67,19 @@ pub(super) fn parse(args: &[&OsString]) -> Result<Cli, String> {
 
 /// Always gives 0.
 pub fn run(agent: Agent, env: impl Fn(&str) -> Option<OsString>) -> i32 {
+    let print = |json: String| {
+        let mut out = std::io::stdout();
+        let _ = writeln!(out, "{json}").and_then(|()| out.flush());
+    };
     if agent == Agent::Codex {
-        tell_of_codex(&input(), showing);
+        tell_of_codex(&input(), showing).map(print);
         return 0;
     }
     // Without a pane there is nobody to tell: what the hook is given is not even read.
     if let (Some(pane), Some(socket)) = (env("NYX_PANE"), env("NYX_SOCKET"))
         && let Some(pane) = pane.to_str()
     {
-        if let Some(json) = tell(agent, pane, Path::new(&socket), &input()) {
-            let mut out = std::io::stdout();
-            let _ = writeln!(out, "{json}").and_then(|()| out.flush());
-        }
+        tell(agent, pane, Path::new(&socket), &input()).map(print);
     }
     0
 }
@@ -110,19 +112,21 @@ fn input() -> String {
 }
 
 /// Hands `input` of a hook of Codex to the pane that `showing` finds for its session,
-/// and to none when it finds none.
-fn tell_of_codex(input: &str, showing: impl FnOnce(&str) -> Option<Client>) {
-    let Ok(event) = nyx_agents::hook::parse(Agent::Codex, input) else { return };
+/// and to none when it finds none. What the hook has to print, which is only ever a word of
+/// the Council that the session has a seat in.
+fn tell_of_codex(input: &str, showing: impl FnOnce(&str) -> Option<Client>) -> Option<String> {
+    let event = nyx_agents::hook::parse(Agent::Codex, input).ok()?;
     // That comes a minute after Codex is gone, or while it shows another session. NyX
     // sees by itself when it ends.
     if event.session_id.is_empty() || matches!(event.kind, nyx_agents::Kind::SessionEnded { .. }) {
-        return;
+        return None;
     }
-    let Some(client) = showing(&event.session_id) else { return };
-    if let Some((pane, socket)) = client.pane()
-        && let Some(request) = encode(pane, Agent::Codex, Some(client.pid()), input, instance::uptime())
-    {
-        exchange(socket, &request, HEARS);
+    let client = showing(&event.session_id)?;
+    let (pane, socket) = client.pane()?;
+    let request = encode(pane, Agent::Codex, Some(client.pid()), input, instance::uptime())?;
+    match Told::parse(&exchange(socket, &request, HEARS)?) {
+        Told::Decision(json) => Some(json),
+        _ => None,
     }
 }
 
@@ -255,13 +259,29 @@ mod tests {
     fn a_hook_of_codex_goes_to_the_pane_that_shows_its_session() {
         let (socket, asked) = app("codex", &["ok\n"]);
         let mut session = String::new();
-        tell_of_codex(CODEX_ASKS, |id| {
+        let prints = tell_of_codex(CODEX_ASKS, |id| {
             session = id.into();
             Some(Client::stand_in(Some(("41:7", &socket))))
         });
+        assert_eq!(prints, None, "it prints nothing, as ever");
         let event = nyx_agents::hook::parse(Agent::Codex, CODEX_ASKS).unwrap();
         assert!(!session.is_empty() && session == event.session_id);
         assert!(asked.join().unwrap()[0].starts_with("nyx 1 agent 41:7 codex shows=77 sent="));
+    }
+
+    #[test]
+    fn what_a_council_has_to_say_is_printed_by_the_hooks_of_both() {
+        const SAYS: &str = r#"{"decision":"block","reason":"NyX Council: news."}"#;
+        let (socket, asked) = app("council", &["ok\ndecision\n{\"decision\":\"block\",\"reason\":\"NyX Council: news.\"}"; 2]);
+        assert_eq!(tell(Agent::Claude, "1:2", &socket, STOPS).as_deref(), Some(SAYS));
+        let codex = STOPS.replace("\"session_id\"", "\"x\"").replacen('{', "{\"session_id\":\"s\",", 1);
+        assert_eq!(tell_of_codex(&codex, |_| Some(Client::stand_in(Some(("41:7", &socket))))).as_deref(), Some(SAYS));
+        asked.join().unwrap();
+        // Nobody with a seat: the app says what it always said, and nothing is printed.
+        let (socket, asked) = app("no-seat", &["ok\n", "ok\ngone", "ok\n"]);
+        assert_eq!((tell(Agent::Claude, "1:2", &socket, STOPS), tell(Agent::Claude, "1:2", &socket, STOPS)), (None, None));
+        assert_eq!(tell_of_codex(&codex, |_| Some(Client::stand_in(Some(("41:7", &socket))))), None);
+        asked.join().unwrap();
     }
 
     #[test]

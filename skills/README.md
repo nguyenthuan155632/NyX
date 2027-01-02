@@ -11,6 +11,7 @@ only when it comes to that. Link or copy the whole folder, not `SKILL.md` alone.
 | [nyx-web-learn](nyx-web-learn/SKILL.md) | Keeping a guide to a site in its own repo, with scripts for the slow steps, and correcting it after every run. Needs `nyx-web` |
 | [nyx-review](nyx-review/SKILL.md) | Showing the findings of a code review in the Git panel with `nyx review`, and saying what became of them |
 | [nyx-pilot](nyx-pilot/SKILL.md) | Answering a request that came through Pilot: what its references are, and pointing back at what the person showed with `nyx pilot point` |
+| [nyx-council](nyx-council/SKILL.md) | Taking a seat in a Council with `nyx council`: thinking alone, comparing, debating, signing. An agent that is invited is told all it needs, so this one is for who wants it to know more |
 
 ## Installing
 
@@ -23,6 +24,7 @@ ln -s "$PWD/skills/nyx-web" ~/.claude/skills/nyx-web
 ln -s "$PWD/skills/nyx-web-learn" ~/.claude/skills/nyx-web-learn
 ln -s "$PWD/skills/nyx-review" ~/.claude/skills/nyx-review
 ln -s "$PWD/skills/nyx-pilot" ~/.claude/skills/nyx-pilot
+ln -s "$PWD/skills/nyx-council" ~/.claude/skills/nyx-council
 ```
 
 **Codex** and **Cursor** read the same kind of folder, from `~/.codex/skills`
@@ -33,6 +35,7 @@ ln -s "$PWD/skills/nyx-web" ~/.codex/skills/nyx-web
 ln -s "$PWD/skills/nyx-web" ~/.cursor/skills/nyx-web
 ln -s "$PWD/skills/nyx-review" ~/.codex/skills/nyx-review
 ln -s "$PWD/skills/nyx-pilot" ~/.codex/skills/nyx-pilot
+ln -s "$PWD/skills/nyx-council" ~/.codex/skills/nyx-council
 ln -s "$PWD/skills/nyx-review" ~/.cursor/skills/nyx-review
 ```
 

@@ -33,6 +33,11 @@ impl Job {
         nyx_pty::Reader { group: self.group, pid: self.pid, started: self.started }
     }
 
+    /// The process of the agent, and no later one with its number.
+    pub fn process(self) -> crate::instance::agent::Process {
+        crate::instance::agent::Process { pid: self.pid, started: self.started }
+    }
+
     fn runs(self) -> bool {
         !nyx_pty::is_zombie(self.pid) && nyx_pty::process_started(self.pid) == Some(self.started)
     }

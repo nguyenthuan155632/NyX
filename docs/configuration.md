@@ -59,6 +59,13 @@ watermark = true      # the NyX mark behind the text
 # workspaces = ["~/workspaces"]   # they may start a session in each folder in these
 # models = { claude = ["claude-opus-5-6"], codex = ["gpt-6.2-sol"] }  # offered first for one
 
+# [council]
+# preview = true        # Councils of several agents, which are not finished
+# policy = "checkpoints"
+# wake_limit = 20       # offered where you let NyX wake the agents
+# [council.limits]
+# turns = 4             # of one agent about one point
+
 # [colors]
 # foreground = "#DDE3F0"
 # background = "#0A0E1C"
@@ -163,6 +170,12 @@ One that a phone added and that you write here as well is yours from the next st
 `wrap` in `[editor]` says whether NyX's editor wraps long lines: `"auto"`
 wraps Markdown, plain text and other prose but not code, `"on"` and `"off"`
 every file. `nyx edit --wrap` / `--no-wrap` and ⌥Z in the editor go over it.
+
+`[council]` is about [Councils](command-line.md#councils), in which several agents work out one plan. They are off without
+`preview = true`, and then NyX makes no folder for them and does nothing. What they keep is in `councils` in NyX's data folder.
+`policy` (`"manual"`, `"checkpoints"`, `"adaptive"`, `"autonomous"`) and `[council.limits]` (`turns`, `rounds`, `minutes`, `experiments`) are
+what a new one has when you say nothing else. `wake_limit` is how often NyX may wake its agents once you allow that,
+which is asked for each Council. All are read when NyX starts.
 
 Ligatures come from the font: Menlo has none, while fonts such as
 JetBrains Mono or Fira Code join `->`, `!=`, `>=` and the like. They are
