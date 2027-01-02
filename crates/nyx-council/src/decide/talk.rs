@@ -8,6 +8,7 @@ use crate::ids::{DecisionId, NoteId, SeatId, TurnId};
 use crate::limits::{MAX_NOTE, MAX_TURN, TALK_RESTS};
 use crate::refs::Ref;
 use crate::refusal::{Code, no};
+use crate::seat::SeatState;
 use crate::state::{Mode, Phase};
 use crate::turn::{Brings, Turn, TurnKind};
 
@@ -76,7 +77,7 @@ impl Work<'_> {
     fn speak(&mut self, words: Words, guided: bool, assigned: bool) {
         let turn = Turn {
             id: self.turn_id(words.about.as_ref()),
-            by: self.who.clone(),
+            by: self.who.as_written(),
             kind: words.kind,
             about: words.about,
             to: words.to,
@@ -93,6 +94,15 @@ impl Work<'_> {
         self.emit(Body::Said { turn });
     }
 
+    /// Who is known by its own word only has no part in this, so it is not told
+    /// of it.
+    pub fn thinks_alone<T>(&self, instead: &str) -> Result<T, crate::Refusal> {
+        if self.who.is_own_word() {
+            return no(Code::NotYourTurn, "Nothing can be said here now. Try it again later.");
+        }
+        no(Code::Sealed, format!("You think alone now. {instead}"))
+    }
+
     /// The open talk: nothing but words is asked for, and six turns after the
     /// last word of the person it rests.
     fn may_talk(&self, seat: SeatId) -> Done {
@@ -101,7 +111,7 @@ impl Work<'_> {
             return no(Code::NotAllowed, "You work alone here. Nothing is said to the other.");
         }
         if s.is_sealed() {
-            return no(Code::Sealed, "You think alone now. Use `propose` first.");
+            return self.thinks_alone("Use `propose` first.");
         }
         if s.phase == Phase::Forming {
             return no(Code::NotYourTurn, "Not all are here yet.");
@@ -133,7 +143,7 @@ impl Work<'_> {
     ) -> Result<bool, crate::Refusal> {
         let s = self.s();
         if s.is_sealed() && s.phase == Phase::Alone {
-            return no(Code::Sealed, "You think alone now. Use `propose` first.");
+            return self.thinks_alone("Use `propose` first.");
         }
         let topic = s.topic(id);
         if s.frozen || topic.frozen {
@@ -265,6 +275,11 @@ impl Work<'_> {
     pub fn whisper(&mut self, to: SeatId, text: String, about: Option<DecisionId>) -> Done {
         guard::text("note", &text, MAX_NOTE)?;
         self.must_be_known(to)?;
+        // One who comes after another gets nothing of what was said before.
+        let between = |s: &crate::seat::Seat| !s.occupants.is_empty();
+        if self.s().seat(to).is_some_and(|s| s.state == SeatState::Invited && between(s)) {
+            return no(Code::NotMember, "Nobody sits there yet. Say it when it has joined.");
+        }
         if let Some(about) = &about {
             self.decision(about)?;
         }

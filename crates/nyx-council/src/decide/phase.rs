@@ -279,7 +279,9 @@ impl Work<'_> {
                 .from
                 .iter()
                 .all(|s| e.sealed.contains_key(s) || gone(*s) && !e.earlier.contains_key(s));
+            // Words that were lost are sent again, or the person does without.
             !e.sealed.is_empty()
+                && !self.now.is_lost(e)
                 && (e.is_full() || (e.opens == crate::envelope::Opens::AllIn && all))
         });
         let Some(id) = full.map(|e| e.id.clone()) else {

@@ -161,7 +161,7 @@ impl Council {
         let gone = s.seats.iter().filter(|s| s.state == SeatState::Gone);
         out.extend(gone.map(|s| Need::Lost(s.id)));
         points(s, &mut out);
-        envelopes(s, &mut out);
+        envelopes(self, s, &mut out);
         self.approval(s, &mut out);
         building(self, s, &mut out);
         let extra = s.decisions.iter().filter(|d| !d.rivals.is_empty());
@@ -237,12 +237,12 @@ fn points(s: &State, out: &mut Vec<Need>) {
     }
 }
 
-fn envelopes(s: &State, out: &mut Vec<Need>) {
+fn envelopes(council: &Council, s: &State, out: &mut Vec<Need>) {
     for e in s.envelopes.iter().filter(|e| e.is_closed()) {
         let all = !e.sealed.is_empty() && e.from.iter().all(|f| e.sealed.contains_key(f));
         let waits = e.opens == crate::envelope::Opens::Person
             || (e.asks == Asked::Proposal && s.policy == Policy::Manual);
-        if all && waits {
+        if all && (waits || council.is_lost(e)) {
             out.push(Need::Reveal(e.id.clone()));
         }
     }

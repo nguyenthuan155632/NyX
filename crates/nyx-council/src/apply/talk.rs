@@ -83,7 +83,15 @@ impl State {
             }
             Body::Published { id, text } => {
                 if let Some(note) = self.notes.iter_mut().find(|n| n.id.as_str() == id) {
-                    note.shared = text.clone().or_else(|| note.text.clone());
+                    let new = text.clone().or_else(|| note.text.clone());
+                    // What all have read once stays theirs.
+                    note.shared = match (note.shared.take(), new) {
+                        (Some(old), Some(new)) if old.contains(&new) => Some(old),
+                        (Some(old), Some(new)) if !new.contains(&old) => {
+                            Some(format!("{old}\n{new}"))
+                        }
+                        (old, new) => new.or(old),
+                    };
                 }
                 if let Some(e) = self.evidence.iter_mut().find(|e| e.id.as_str() == id) {
                     e.private = false;

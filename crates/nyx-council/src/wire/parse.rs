@@ -260,7 +260,7 @@ impl Call {
         let claims = a.whole("claims")?;
         let claims = claims.ok_or_else(|| a.verb.wrong("`claims` is missing."))?;
         let mut p = Proposal {
-            objective: a.number("objective")?.unwrap_or(0) as u32,
+            objective: a.number("objective")?.unwrap_or(0).try_into().unwrap_or(u32::MAX),
             summary: a.or_empty("summary")?,
             claims,
             validate: a.names("validate")?,

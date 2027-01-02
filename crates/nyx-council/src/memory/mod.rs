@@ -106,7 +106,7 @@ impl Memory {
     /// The name of the next record.
     pub fn next(&self) -> u32 {
         let numbers = self.records.iter().filter_map(|r| r.id.0.strip_prefix('m')?.parse().ok());
-        numbers.max().unwrap_or(0) + 1
+        numbers.max().unwrap_or(0u32).saturating_add(1)
     }
 }
 

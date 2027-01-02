@@ -5,20 +5,38 @@ use std::collections::BTreeSet;
 use crate::branch::{Branch, BranchState, Who};
 use crate::decide::{Done, Work};
 use crate::decision::Wording;
+use crate::envelope::Envelope;
 use crate::event::Body;
 use crate::guard;
 use crate::ids::{BranchId, DecisionId, Seq};
 use crate::inbox::CancelWhy;
-use crate::limits::{MAX_AT_WORK, MAX_BRANCHES, MAX_DEPTH, MAX_LIST, MAX_SHORT};
+use crate::limits::{MAX_AT_WORK, MAX_BRANCHES, MAX_DEPTH, MAX_LIST, MAX_NOTE, MAX_SHORT};
 use crate::plan::above;
 use crate::refs::Ref;
 use crate::refusal::{Code, Refusal, no};
 use crate::state::State;
+use crate::word::Word;
 
 impl Work<'_> {
     fn branch_of(&self, id: &BranchId) -> Result<&Branch, Refusal> {
         let found = self.now.branch(id);
         found.ok_or_else(|| Refusal::new(Code::WrongBranch, "There is no such branch."))
+    }
+
+    /// Branches in which all have the same sessions as in `id`, with that one.
+    fn one_talk(&self, id: &BranchId) -> Vec<&Branch> {
+        let root = |from: &BranchId| {
+            let mut at = from.clone();
+            while let Some(b) = self.now.branch(&at)
+                && b.who == Who::SameSessions
+                && !b.id.is_main()
+            {
+                at = b.parent.clone();
+            }
+            at
+        };
+        let own = root(id);
+        self.now.branches.iter().filter(|b| root(&b.id) == own).collect()
     }
 
     fn at_work(&self) -> usize {
@@ -34,7 +52,21 @@ impl Work<'_> {
         who: Who,
     ) -> Done {
         guard::text("name", &name, MAX_SHORT)?;
-        self.branch_of(&parent)?;
+        if who != Who::NewSessions && self.branch_of(&parent)?.is_over() {
+            return no(
+                Code::WrongUse,
+                "That branch was set aside. From there it goes on with new sessions.",
+            );
+        }
+        let Some(there) = self.now.state(&parent) else {
+            return no(Code::WrongBranch, "There is no such branch.");
+        };
+        if let Some(from) = &from {
+            if !there.has(from) {
+                return no(Code::Unknown, "What it comes from is not there.");
+            }
+            guard::short("reference", &from.to_string(), MAX_NOTE)?;
+        }
         let now = self.now.seq;
         let at = at.unwrap_or(now).min(now);
         if at == 0 {
@@ -52,7 +84,7 @@ impl Work<'_> {
             );
         }
         if let Who::OneSeat(seat) = who
-            && !self.s().seat(seat).is_some_and(|s| s.is_member())
+            && !there.seat(seat).is_some_and(|s| s.is_member())
         {
             return no(Code::WrongUse, "Nobody sits there.");
         }
@@ -69,9 +101,16 @@ impl Work<'_> {
         if depth > MAX_DEPTH {
             return no(Code::Limit, "A branch of a branch of a branch is as far as it goes.");
         }
-        let rests = who == Who::SameSessions;
-        let parent_works = !parent.is_main() && self.branch_of(&parent)?.is_open();
-        if self.at_work() - usize::from(rests && parent_works) >= MAX_AT_WORK {
+        // Two talks with the same sessions are never open at once.
+        let rests: Vec<BranchId> = match who {
+            Who::SameSessions => {
+                let all = self.one_talk(&parent).into_iter().filter(|b| b.is_open());
+                all.map(|b| b.id.clone()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let freed = rests.iter().filter(|b| !b.is_main()).count();
+        if self.at_work() - freed >= MAX_AT_WORK {
             return no(Code::Limit, "Agents are at work in two branches. Let one rest first.");
         }
         let id = BranchId(format!("f{}", self.now.counts.branches + 1));
@@ -86,8 +125,8 @@ impl Work<'_> {
         };
         self.in_branch(&parent, |w| {
             w.emit(Body::Forked { fork });
-            if rests {
-                w.emit(Body::BranchRested { id: parent.clone(), rests: true });
+            for id in rests {
+                w.emit(Body::BranchRested { id, rests: true });
             }
         });
         self.in_branch(&id, |w| {
@@ -97,8 +136,35 @@ impl Work<'_> {
                 // A seat of the branch that was named a moment ago.
                 drop(w.invite(seat, Some(agent)));
             }
+            w.ask_again(who);
         });
         Ok(())
+    }
+
+    /// What was asked and not answered yet when a branch began is asked of the
+    /// new ones there. Who goes on has answered already.
+    fn ask_again(&mut self, who: Who) {
+        let closed: Vec<Envelope> =
+            self.s().envelopes.iter().filter(|e| e.is_closed()).cloned().collect();
+        for old in closed.into_iter().filter(|e| !e.from.iter().all(|s| who.shares(*s))) {
+            self.emit(Body::OpenedUp {
+                envelope: old.id,
+                missing: Vec::new(),
+                answers: Default::default(),
+                late: false,
+                dropped: true,
+            });
+            let id = self.ask_for(old.asks, old.about, old.from, old.question, old.each, old.opens);
+            for (seat, s) in old.sealed {
+                self.by_rule(Body::SealedUp {
+                    envelope: id.clone(),
+                    seat: Some(seat),
+                    hash: s.hash,
+                    knew: s.knew,
+                    answer: None,
+                });
+            }
+        }
     }
 
     /// Two talks with the same sessions are never open at once.
@@ -111,15 +177,8 @@ impl Work<'_> {
             return no(Code::WrongUse, "It is so already.");
         }
         if !rests {
-            let own = b.clone();
-            let shares = |one: &Branch, other: &Branch| {
-                one.who == Who::SameSessions && one.parent == other.id && !one.id.is_main()
-            };
-            let others = self.now.branches.iter().filter(|o| o.id != id && o.is_open());
-            let others: Vec<BranchId> = others
-                .filter(|o| shares(o, &own) || shares(&own, o))
-                .map(|o| o.id.clone())
-                .collect();
+            let others = self.one_talk(&id).into_iter().filter(|o| o.id != id && o.is_open());
+            let others: Vec<BranchId> = others.map(|o| o.id.clone()).collect();
             let freed = others.iter().filter(|o| !o.is_main()).count();
             if !id.is_main() && self.at_work() - freed >= MAX_AT_WORK {
                 return no(Code::Limit, "Agents are at work in two branches. Let one rest first.");
@@ -144,9 +203,17 @@ impl Work<'_> {
         }
         self.in_branch(&id, |w| w.cancel_all(CancelWhy::BranchArchived));
         self.emit(Body::BranchArchived { id: id.clone(), why, merged });
-        let rests = self.branch_of(&b.parent)?.state == BranchState::Resting;
-        if b.who == Who::SameSessions && rests {
-            self.emit(Body::BranchRested { id: b.parent, rests: false });
+        if b.who != Who::SameSessions || self.one_talk(&id).iter().any(|b| b.is_open()) {
+            return Ok(());
+        }
+        // The sessions go on in the nearest that is still there.
+        let mut up = self.branch_of(&b.parent)?;
+        while up.is_over() && up.who == Who::SameSessions && !up.id.is_main() {
+            up = self.branch_of(&up.parent)?;
+        }
+        if up.state == BranchState::Resting {
+            let id = up.id.clone();
+            self.emit(Body::BranchRested { id, rests: false });
         }
         Ok(())
     }
@@ -180,6 +247,12 @@ impl Work<'_> {
                 format!("It was taken over from there already, as {there}."),
             );
         }
+        if let Some((branch, here)) = self.brought(&source, &id) {
+            return no(
+                Code::WrongUse,
+                format!("It was taken over from *{branch}* already, in {here}."),
+            );
+        }
         if self.same_here(&source, &id) {
             return no(Code::WrongUse, "It is here with the same wording.");
         }
@@ -192,7 +265,10 @@ impl Work<'_> {
                 !left.iter().any(|o| o != one && under.contains(*o))
             });
             let one = left.remove(ready.unwrap_or(0)).clone();
-            if self.taken(&from, &one).is_none() && !self.same_here(&source, &one) {
+            if self.taken(&from, &one).is_none()
+                && !self.same_here(&source, &one)
+                && self.brought(&source, &one).is_none()
+            {
                 self.take_one(&from, &source, &one);
             }
         }
@@ -204,6 +280,31 @@ impl Work<'_> {
         let rows = self.s().decisions.iter();
         let mut rows = rows.filter(|d| d.origin.as_ref().is_some_and(|o| o.starts_with(&origin)));
         rows.next().map(|d| d.id.clone())
+    }
+
+    /// The branch that brought the same words for this point before, and where
+    /// they are.
+    fn brought(&self, source: &State, id: &DecisionId) -> Option<(String, DecisionId)> {
+        let hash = &source.decision(id)?.now()?.hash;
+        let named = |b: &str| match self.now.branch(&b.into()) {
+            Some(b) if !b.id.is_main() => b.name.clone(),
+            _ => "the main talk".to_owned(),
+        };
+        let rows = self.s().decisions.iter();
+        for d in rows.filter(|d| d.replaced_by.is_none() && self.s().word(d) != Word::Rejected) {
+            let beside = d.rivals.iter().find(|r| d.id == *id && r.wording.hash() == *hash);
+            if let Some(rival) = beside {
+                return Some((named(rival.branch.as_str()), d.id.clone()));
+            }
+            let origin = d.origin.as_deref().and_then(|o| o.split_once('/'));
+            if let Some((branch, what)) = origin
+                && what.split('@').next() == Some(id.as_str())
+                && d.now().is_some_and(|r| r.hash == *hash)
+            {
+                return Some((named(branch), d.id.clone()));
+            }
+        }
+        None
     }
 
     fn same_here(&self, source: &State, id: &DecisionId) -> bool {

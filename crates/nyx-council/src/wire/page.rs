@@ -7,7 +7,7 @@ use crate::actor::Actor;
 use crate::council::Council;
 use crate::decision::Decision;
 use crate::ids::{BranchId, DecisionId, TaskId};
-use crate::inbox::{Inbox, Item, MANY, Need, What};
+use crate::inbox::{Inbox, Item, MANY, Need, PAGE_CHARS, What};
 use crate::visible::Visible;
 use crate::wire::show::{self, object, who, word};
 
@@ -112,7 +112,32 @@ pub(super) fn item(seen: &Visible<'_>, i: &Item, whole: bool) -> Value {
         ),
     ]);
     merge(&mut out, more);
+    if !whole && !is_signed(&i.what, i.need) {
+        fit(&mut out, i);
+    }
     out
+}
+
+/// If a signature is asked for what is in it: then it is never cut.
+fn is_signed(what: &What, need: Need) -> bool {
+    need == Need::Sign
+        || matches!(what, What::Wording(_) | What::Confirm(_))
+        || matches!(what, What::Experiment(_)) && need.is_due()
+}
+
+/// Takes the largest fields out of an item that no page has room for, and says
+/// where the whole is.
+fn fit(all: &mut Value, i: &Item) {
+    while all.to_string().chars().count() > PAGE_CHARS {
+        let Value::Object(map) = all else { return };
+        let largest = map.iter().max_by_key(|(_, v)| v.to_string().len());
+        let Some(key) = largest.map(|(key, _)| key.clone()) else {
+            return;
+        };
+        map.remove(&key);
+        map.insert("cut".into(), true.into());
+        map.entry("full").or_insert_with(|| format!("nyx council read {}", i.id).into());
+    }
 }
 
 fn about_what(seen: &Visible<'_>, i: &Item, whole: bool) -> (&'static str, Value) {

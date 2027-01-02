@@ -19,8 +19,25 @@ use crate::wire::verbs::VERBS;
 /// after 30.
 pub const WAIT_MAX: u64 = 25;
 
-pub(super) fn recorded(seq: Seq) -> Value {
-    json!({ "ok": true, "again": true, "seq": seq, "result": "recorded" })
+/// The answer of then is gone: the log says what became of it.
+pub(super) fn recorded(council: &Council, branch: &BranchId, seq: Seq) -> Result<Value, Refusal> {
+    if let Some(Body::Unsure { id, .. }) = council.log().get(seq).map(|e| &e.body) {
+        let said = council.log().events().rev().find_map(|e| match &e.body {
+            Body::Vouched { id: i, yes } if i == id && e.branch == *branch => Some(*yes),
+            _ => None,
+        });
+        match said {
+            None => return Err(not_sure()),
+            Some(false) => {
+                return Err(Refusal::new(
+                    Code::NotAllowed,
+                    "The person said that this was not you, so it does not count.",
+                ));
+            }
+            Some(true) => {}
+        }
+    }
+    Ok(json!({ "ok": true, "again": true, "seq": seq, "result": "recorded" }))
 }
 
 /// What came of an act: the names of what it made, and never who else did what

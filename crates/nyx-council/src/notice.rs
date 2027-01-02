@@ -37,8 +37,11 @@ impl Notice {
     }
 
     /// A file that is not in the task. The caller has asked Git if it knows it.
+    /// An agent can give a file any name, so one with spaces could be a whole
+    /// sentence: of that it is only said that there is news.
     pub fn strayed(path: &str) -> Option<Self> {
-        is_path(path).then(|| Self(Kind::Strayed(path.to_owned())))
+        (is_path(path) && !path.contains(char::is_whitespace))
+            .then(|| Self(Kind::Strayed(path.to_owned())))
     }
 
     pub fn paused() -> Self {
@@ -80,7 +83,7 @@ pub fn is_typed(prompt: &str) -> bool {
 pub fn is_path(path: &str) -> bool {
     !path.is_empty()
         && path.chars().count() <= MAX_PATH
-        && !path.starts_with(['/', '~'])
+        && !path.starts_with(['/', '~', '-'])
         && !path.chars().any(|c| c.is_control() || is_hidden(c))
         && path.split('/').all(|part| !part.is_empty() && part != "." && part != "..")
 }
@@ -88,7 +91,10 @@ pub fn is_path(path: &str) -> bool {
 /// Characters that turn the direction of a text or have no width.
 pub(crate) fn is_hidden(c: char) -> bool {
     matches!(c,
-        '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        '\u{ad}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}' | '\u{3164}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}'
+        | '\u{e0000}'..='\u{e007f}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
 #[cfg(test)]

@@ -117,7 +117,10 @@ impl Lab {
         if let Some(answer) = sealed {
             self.c.hold(answer);
         }
-        events.iter().for_each(|e| self.c.apply(e));
+        for event in &events {
+            assert_eq!(log::read(&log::line(event)).as_ref(), Ok(event), "it reads back as it was");
+            self.c.apply(event);
+        }
         assert_eq!(self.c.broken, None);
         Ok(events)
     }

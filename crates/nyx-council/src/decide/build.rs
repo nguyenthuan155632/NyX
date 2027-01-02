@@ -202,7 +202,9 @@ impl Work<'_> {
             && landing.target == joined.target;
         let moved = s.ground.tip != joined.tip || s.ground.target != joined.target;
         let plan = s.approval().is_none_or(|a| a.plan != joined.plan);
-        if !now || moved || plan {
+        // What was repaired since is not in the joined commit.
+        let newer = crate::joinable::joined(s).iter().any(|t| t.state != TaskState::Joined);
+        if !now || moved || plan || newer {
             return Err(Refusal::new(
                 Code::Stale,
                 "Something has changed since it was joined. It is joined and checked again first.",

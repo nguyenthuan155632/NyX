@@ -77,7 +77,8 @@ pub(crate) fn event(council: &mut Council, event: &Event) {
         | Body::Returned { seat, .. }
         | Body::Left { seat } => touched = head.sharing(&event.branch, *seat),
         Body::Forked { fork } => {
-            let state = fork::state(council, fork);
+            let wanted = council.only.as_ref().is_none_or(|o| o.contains(&fork.id));
+            let state = if wanted { fork::state(council, fork) } else { State::default() };
             council.head.states.insert(fork.id.clone(), Arc::new(state));
             council.head.branches.push(fork.clone());
         }
@@ -105,8 +106,11 @@ fn set_branch(council: &mut Council, id: &BranchId, state: BranchState) {
     }
 }
 
+/// The number in a name. One that no name can have counts as none, or there
+/// would be no number behind it.
 fn number(id: &str) -> u32 {
-    id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse().unwrap_or(0)
+    let n = id.trim_start_matches(|c: char| !c.is_ascii_digit());
+    if n.len() > 6 { 0 } else { n.parse().unwrap_or(0) }
 }
 
 fn count(counts: &mut Counts, body: &Body) {
@@ -137,7 +141,8 @@ fn count(counts: &mut Counts, body: &Body) {
 
 /// The topic and the number of `d3.7` or `m12`.
 fn topic_of(id: &TurnId) -> (&str, &str) {
-    id.0.split_once('.').unwrap_or_else(|| id.0.split_at(1.min(id.0.len())))
+    let first = id.0.chars().next().map_or(0, char::len_utf8);
+    id.0.split_once('.').unwrap_or_else(|| id.0.split_at(first))
 }
 
 impl State {

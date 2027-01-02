@@ -101,17 +101,7 @@ impl State {
             Body::Replaced { seat, agent, .. } => {
                 // Its successor did not sign: what was open needs a new word,
                 // what was settled stays.
-                let open: Vec<_> = self
-                    .decisions
-                    .iter()
-                    .filter(|d| !self.word(d).is_settled())
-                    .map(|d| d.id.clone())
-                    .collect();
-                for d in self.decisions.iter_mut().filter(|d| open.contains(&d.id)) {
-                    for s in d.stances.iter_mut().filter(|s| s.seat == *seat) {
-                        s.void = true;
-                    }
-                }
+                self.take_back_open(*seat);
                 self.seat_mut(*seat, |s| {
                     s.agent = *agent;
                     s.state = SeatState::Invited;
@@ -134,7 +124,7 @@ impl State {
                         c.seats.is_empty() && !c.person
                     });
                     // Nobody is left who could say that it holds.
-                    if empty && d.circle.len() != 1 {
+                    if empty {
                         d.confirm = Some(crate::decision::Confirm {
                             why: "who signed it has left".to_owned(),
                             seats: Vec::new(),
@@ -146,6 +136,17 @@ impl State {
                 (inbox.open, inbox.typed) = (None, None);
             }
             _ => {}
+        }
+    }
+
+    /// What `seat` signed counts no more where nothing is settled yet.
+    pub(super) fn take_back_open(&mut self, seat: SeatId) {
+        let open = self.decisions.iter().filter(|d| !self.word(d).is_settled());
+        let open: Vec<_> = open.map(|d| d.id.clone()).collect();
+        for d in self.decisions.iter_mut().filter(|d| open.contains(&d.id)) {
+            for s in d.stances.iter_mut().filter(|s| s.seat == seat) {
+                s.void = true;
+            }
         }
     }
 

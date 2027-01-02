@@ -166,7 +166,7 @@ fn answer(
     if events.is_empty()
         && let Some(seq) = call.op.as_ref().and_then(|op| reply.after.done(op))
     {
-        return Ok(done::recorded(seq));
+        return done::recorded(&reply.after, &branch, seq);
     }
     if let Some((hash, answer)) = sealed {
         reply.after.hold(answer.clone());

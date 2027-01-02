@@ -107,7 +107,7 @@ impl Log {
                     log.before = event.seq.saturating_sub(1);
                     log.push(event);
                 }
-                Ok(event) if event.seq == log.last() + 1 => log.push(event),
+                Ok(event) if Some(event.seq) == log.last().checked_add(1) => log.push(event),
                 Ok(event) => {
                     let why = format!("event {} does not follow {}", event.seq, log.last());
                     return (log, Some(Unread::Broken(why)));
@@ -137,13 +137,13 @@ impl Log {
     }
 
     pub fn get(&self, seq: Seq) -> Option<&Event> {
-        let i = seq.checked_sub(self.before + 1)?;
+        let i = seq.checked_sub(self.before)?.checked_sub(1)?;
         self.events.get(usize::try_from(i).ok()?).map(AsRef::as_ref)
     }
 
     /// The number of the last event, 0 if there is none.
     pub fn last(&self) -> Seq {
-        self.before + self.events.len() as Seq
+        self.before.saturating_add(self.events.len() as Seq)
     }
 
     /// If it begins with the first event there was.

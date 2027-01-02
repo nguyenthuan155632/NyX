@@ -34,11 +34,13 @@ use crate::ops::conflict;
 use crate::refs::Ref;
 use crate::refusal::{Code, Refusal, no};
 use crate::seat::SeatState;
-use crate::state::State;
+use crate::state::{Mode, State};
 use crate::task::Task;
 
 pub(crate) type Done = Result<(), Refusal>;
 
+/// Characters of a reference, which can be an address of a page.
+const MAX_REF: usize = 2000;
 /// Acts of one seat that may wait for the person at the same time.
 const MAX_UNSURE: usize = 20;
 
@@ -167,12 +169,22 @@ impl Work<'_> {
     /// put forward as an opinion. What is private to another is not there.
     pub fn cited(&self, refs: &[Ref]) -> Done {
         let by = self.who.as_seat();
+        let known = by.filter(|_| !self.who.is_own_word());
         if refs.len() > crate::limits::MAX_LIST {
             return no(Code::TooLarge, "These are too many references.");
         }
         for one in refs {
-            let hidden = matches!(one, Ref::Evidence(e)
-                if self.s().evidence(e).is_some_and(|e| e.private && e.by != by));
+            let hidden = match one {
+                Ref::Evidence(e) => {
+                    let private = self.s().evidence(e).filter(|e| e.private);
+                    private.is_some_and(|e| known.is_none() && by.is_some() || e.by != by)
+                }
+                Ref::Claim(c) => {
+                    let held = self.s().held_back(c);
+                    held.is_some_and(|s| by.is_some() && known != Some(s))
+                }
+                _ => false,
+            };
             if hidden || !self.s().has(one) {
                 return no(Code::Unknown, "One of the references is to nothing that is here.");
             }
@@ -187,6 +199,7 @@ impl Work<'_> {
             if let Some(file) = one.file() {
                 guard::path(file)?;
             }
+            guard::short("reference", &one.to_string(), MAX_REF)?;
         }
         Ok(())
     }
@@ -220,9 +233,9 @@ impl Work<'_> {
     pub fn emit_by(&mut self, by: Actor, body: Body) {
         let event = Event {
             v: VERSION,
-            seq: self.now.seq + 1,
+            seq: self.now.seq.saturating_add(1),
             at: self.at,
-            by,
+            by: by.as_written(),
             op: self.op.clone(),
             branch: self.branch.clone(),
             body,
@@ -275,7 +288,8 @@ impl Work<'_> {
             return no(Code::WrongBranch, "There is no such branch. Look at `branches`.");
         };
         // What was seen is taken in also afterwards, or it would be lost.
-        let only_seen = what.whose() == Whose::Nyx && !matches!(what, Do::Ring { .. });
+        let only_seen =
+            what.whose() == Whose::Nyx && !matches!(what, Do::Ring { .. } | Do::CommitBegin { .. });
         if self.now.closed && !only_seen {
             return no(Code::Closed, "This Council is closed.");
         }
@@ -315,11 +329,18 @@ impl Work<'_> {
         if matches!(what, Do::Recall { .. }) && (speaker.helper || !speaker.sure.is_sure()) {
             return no(Code::NotAllowed, "The memory of this project is not open to you.");
         }
-        if guard::quotes(state, speaker.seat, what) && !matches!(what, Do::Ask { .. }) {
+        // One session talks in all of these, and was told something in each.
+        let all = self.now.sharing(&self.branch, speaker.seat);
+        let all = all.iter().filter_map(|b| self.now.state(b));
+        if !matches!(what, Do::Ask { .. }) && guard::quotes(all, speaker.seat, what) {
             return no(
                 Code::QuotesPrivate,
                 "That has words that are not for everyone. Say it in your own words.",
             );
+        }
+        let apart = state.mode == Mode::Blind && state.blind.as_ref().is_none_or(|b| !b.is_open());
+        if apart && tells_others(what) {
+            return no(Code::NotAllowed, "You work alone here. Nothing is said to the other.");
         }
         Ok(())
     }
@@ -477,9 +498,33 @@ impl Work<'_> {
     }
 }
 
+/// If others read words of the one who does it. A bare signature has none.
+fn tells_others(what: &Do) -> bool {
+    match what {
+        Do::Attach(e) => !e.private,
+        Do::Stand { signature: s, .. } => {
+            !s.why.is_empty() || !s.because.is_empty() || s.say.concern().is_some()
+        }
+        Do::Say(_)
+        | Do::Reword { .. }
+        | Do::Add(_)
+        | Do::Split { .. }
+        | Do::ReplaceBy { .. }
+        | Do::Link { .. }
+        | Do::Reopen { .. }
+        | Do::ChangeContract { .. }
+        | Do::AddTask(_)
+        | Do::Area { .. }
+        | Do::SetChecks { .. }
+        | Do::Draft(_)
+        | Do::SignExperiment { .. } => true,
+        _ => false,
+    }
+}
+
 /// What may be done while the Council is paused: what the person sets, and what
 /// an agent needs to end its step.
-fn goes_on_in_a_pause(what: &Do) -> bool {
+pub(crate) fn goes_on_in_a_pause(what: &Do) -> bool {
     match what.whose() {
         Whose::Person => !matches!(
             what,

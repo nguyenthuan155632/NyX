@@ -67,7 +67,8 @@ impl Council {
         let mut out = Vec::new();
         let mut branches: Vec<&BranchId> = events.iter().map(|e| &e.branch).collect();
         // Who sits in several branches may have items in all of them.
-        if events.iter().any(|e| touches_all(&e.body)) {
+        let stops = events.iter().any(|e| matches!(e.body, Body::Paused { .. }));
+        if stops || events.iter().any(|e| touches_all(&e.body)) {
             branches = self.branches.iter().map(|b| &b.id).collect();
         }
         branches.sort();
@@ -82,7 +83,13 @@ impl Council {
             for event in here.iter().filter(|e| e.branch == *branch) {
                 self.effects(state, event, &mut add);
             }
-            if !self.paused && !self.closed {
+            let rests = self.branch(branch).is_none_or(|b| !b.is_open());
+            if stops && !rests {
+                for seat in state.seats.iter().filter(|s| s.is_present()) {
+                    add(Effect::Tell { seat: seat.id, notice: Notice::paused(), wake: None });
+                }
+            }
+            if !self.paused && !self.closed && !rests {
                 self.bells(branch, state, &here, &mut add);
             }
             for need in self.needs(branch) {
@@ -96,14 +103,7 @@ impl Council {
 
     fn effects(&self, state: &State, event: &Event, add: &mut impl FnMut(Effect)) {
         match &event.body {
-            Body::Paused { .. } => {
-                for seat in state.seats.iter().filter(|s| s.is_present()) {
-                    let notice = Notice::paused();
-                    add(Effect::Tell { seat: seat.id, notice, wake: None });
-                }
-                add(Effect::StopWaking);
-            }
-            Body::Closed {} => add(Effect::StopWaking),
+            Body::Paused { .. } | Body::Closed {} => add(Effect::StopWaking),
             Body::WakesSet { .. } if !self.wakes.allowed || self.wakes.left() == 0 => {
                 add(Effect::StopWaking);
             }

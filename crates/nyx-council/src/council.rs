@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::act::Start;
 use crate::branch::Branch;
-use crate::envelope::Answer;
+use crate::envelope::{Answer, Envelope};
 use crate::event::{Body, Event};
 use crate::ids::{BranchId, CouncilId, Hash, OpId, SeatId, Seq, none};
 use crate::limits::{Wakes, Worked};
@@ -73,6 +73,20 @@ impl Head {
         self.states.get(branch).map(AsRef::as_ref)
     }
 
+    /// If each branch has its state, and came from one before it.
+    fn is_whole(&self) -> bool {
+        let mut known: Vec<&BranchId> = Vec::new();
+        let each = self.branches.iter().all(|b| {
+            let fits = match known.is_empty() {
+                true => b.id.is_main(),
+                false => !known.contains(&&b.id) && known.contains(&&b.parent),
+            };
+            known.push(&b.id);
+            fits && self.states.contains_key(&b.id)
+        });
+        each && !known.is_empty() && known.len() == self.states.len()
+    }
+
     /// Branches in which `seat` has the same session as in `branch`. What
     /// happens to a session happens in all of them.
     pub(crate) fn sharing(&self, branch: &BranchId, seat: SeatId) -> Vec<BranchId> {
@@ -96,6 +110,10 @@ pub struct Council {
     /// The words of closed envelopes, by their hash. In no event, no state and
     /// no comparison of states.
     pub(crate) kept_apart: Arc<BTreeMap<Hash, Answer>>,
+    /// Where only the state of some branches is wanted: which. Each branch from
+    /// the past is read again from the start, and so would be all those before
+    /// it, each time.
+    pub(crate) only: Option<Vec<BranchId>>,
 }
 
 impl Deref for Council {
@@ -126,6 +144,7 @@ impl Default for Council {
             },
             log: Arc::default(),
             kept_apart: Arc::default(),
+            only: None,
         }
     }
 }
@@ -150,6 +169,11 @@ impl Council {
         &self.head.states[&BranchId::main()]
     }
 
+    /// If the words of an answer in a closed envelope are not there any more.
+    pub fn is_lost(&self, e: &Envelope) -> bool {
+        e.is_closed() && e.sealed.values().any(|s| !self.kept_apart.contains_key(&s.hash))
+    }
+
     pub fn log(&self) -> &Log {
         &self.log
     }
@@ -167,7 +191,7 @@ impl Council {
             return;
         }
         let begins = matches!(event.body, Body::Created { .. });
-        if event.seq != self.seq + 1 || begins != (event.seq == 1) {
+        if Some(event.seq) != self.seq.checked_add(1) || begins != (event.seq == 1) {
             self.head.broken = Some(format!("event {} does not follow {}", event.seq, self.seq));
             return;
         }
@@ -175,13 +199,17 @@ impl Council {
             self.head.broken = Some(format!("event {} is in no branch", event.seq));
             return;
         }
-        if let Body::Forked { fork } = &event.body
-            && fork.at + 1 < event.seq
-            && !self.log.is_whole()
-        {
-            // Not guessed at: whoever reads gives it the events, or begins anew.
-            self.head.broken = Some(format!("branch {} needs the events before", fork.id));
-            return;
+        if let Body::Forked { fork } = &event.body {
+            let new = !fork.id.as_str().is_empty() && self.branch(&fork.id).is_none();
+            if !new || self.branch(&fork.parent).is_none() || fork.at >= event.seq {
+                self.head.broken = Some(format!("branch {} came from nowhere", fork.id));
+                return;
+            }
+            if fork.at + 1 < event.seq && !self.log.is_whole() {
+                // Not guessed at: whoever reads gives it the events, or begins anew.
+                self.head.broken = Some(format!("branch {} needs the events before", fork.id));
+                return;
+            }
         }
         crate::apply::event(self, event);
         Arc::make_mut(&mut self.log).push(event.clone());
@@ -204,8 +232,11 @@ impl Council {
     pub fn restore(snapshot: &str) -> Result<Self, Unread> {
         let head: Head =
             serde_json::from_str(snapshot).map_err(|e| Unread::Broken(e.to_string()))?;
+        if !head.is_whole() {
+            return Err(Unread::Broken("a branch is missing".to_owned()));
+        }
         let log = Arc::new(Log::after(head.seq));
-        Ok(Self { head, log, kept_apart: Arc::default() })
+        Ok(Self { head, log, ..Self::default() })
     }
 
     /// The events before a snapshot, which may be read later and elsewhere.

@@ -98,6 +98,11 @@ names! {
 }
 
 impl Hash {
+    /// 64 hex digits in small letters, and nothing else.
+    pub fn is_form(&self) -> bool {
+        self.0.len() == 64 && self.0.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    }
+
     /// The first characters, as people see them.
     pub fn short(&self, n: usize) -> &str {
         self.0.get(..n).unwrap_or(&self.0)

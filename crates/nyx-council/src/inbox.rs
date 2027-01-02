@@ -270,25 +270,36 @@ impl Inbox {
 
     /// What the next page has: what is due first, oldest first, and a quarter
     /// of the places for what only has to be read, so that neither keeps the
-    /// other away. `size` is how many characters an item takes.
+    /// other away. `size` is how many characters an item takes. The oldest of
+    /// all is always there: else large ones of one kind could keep one of the
+    /// other away for ever.
     pub fn pick(&self, typed: bool, size: impl Fn(&Item) -> usize) -> Vec<ItemId> {
         let new = |i: &&Item| i.state(typed).is_new() && !(typed && i.private);
         let (due, read): (Vec<&Item>, Vec<&Item>) =
             self.items.iter().filter(new).partition(|i| i.asks().is_due());
         let keep = read.len().min(PAGE.div_ceil(4));
         let first = due.len().min(PAGE - keep);
-        let order =
-            due[..first].iter().chain(&read[..keep]).chain(&due[first..]).chain(&read[keep..]);
-        let mut left = PAGE_CHARS;
+        let (due, read) = (&due[..first], &read[..(PAGE - first).min(read.len())]);
+        // One that is larger than a page comes alone, and is never skipped.
+        let Some(oldest) = self.items.iter().find(new) else {
+            return Vec::new();
+        };
+        let mut left = PAGE_CHARS.saturating_sub(size(oldest));
         let mut out = Vec::new();
-        for item in order.take(PAGE) {
-            let takes = size(item);
-            // One that is larger than a page comes alone, and is never skipped.
-            if takes > left && !out.is_empty() {
-                break;
+        for kind in [due, read] {
+            // In their order: what has no room waits, and those behind it too.
+            let mut full = false;
+            for item in kind {
+                if item.id != oldest.id {
+                    let takes = if full { usize::MAX } else { size(item) };
+                    full |= takes > left;
+                    if full {
+                        continue;
+                    }
+                    left -= takes;
+                }
+                out.push(item.id.clone());
             }
-            left = left.saturating_sub(takes);
-            out.push(item.id.clone());
         }
         out
     }

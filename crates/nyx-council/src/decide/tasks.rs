@@ -12,7 +12,7 @@ use crate::refusal::{Code, Refusal, no};
 use crate::task::{Task, TaskState, covers, touches};
 
 /// Files that one task can change.
-const MAX_FILES: usize = 2000;
+pub(super) const MAX_FILES: usize = 2000;
 
 impl Work<'_> {
     fn is_member(&self, seat: SeatId) -> Done {
@@ -31,7 +31,7 @@ impl Work<'_> {
 
     pub fn add_task(&mut self, mut task: Task) -> Done {
         if !self.is_person() && self.s().is_sealed() {
-            return no(Code::Sealed, "You think alone now. Put it into your proposal.");
+            return self.thinks_alone("Put it into your proposal.");
         }
         guard::title(&task.title)?;
         Self::check_area(&task.area)?;

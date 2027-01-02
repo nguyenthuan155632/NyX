@@ -321,6 +321,12 @@ impl<'a> Visible<'a> {
         self.council.kept_apart.get(&sealed.hash)
     }
 
+    /// If what the reader sealed is not there any more, and is wanted again.
+    pub fn lost_its_draft(&self, e: &Envelope) -> bool {
+        let sealed = self.known().is_some_and(|s| e.sealed.contains_key(&s));
+        e.is_closed() && sealed && self.draft(e).is_none()
+    }
+
     /// If the reader has to say again that its sealed answer holds.
     pub fn is_for_the_old_objective(&self, e: &Envelope) -> bool {
         self.known().is_some_and(|s| e.earlier.contains_key(&s))

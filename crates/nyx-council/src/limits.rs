@@ -173,7 +173,11 @@ impl Wakes {
             return Err(NoWake::Limit);
         }
         for seat in seats {
-            let now = self.used.iter().filter(|r| r.seat == *seat && r.time + HOUR > at).count();
+            let now = self
+                .used
+                .iter()
+                .filter(|r| r.seat == *seat && r.time.saturating_add(HOUR) > at)
+                .count();
             let asked = seats.iter().filter(|s| *s == seat).count();
             if now + asked > WAKES_AN_HOUR {
                 return Err(NoWake::AnHour(*seat));
@@ -195,7 +199,7 @@ pub struct Worked {
 
 impl Worked {
     pub fn until(&self, at: Millis) -> Millis {
-        self.before + self.since.map_or(0, |since| at.saturating_sub(since))
+        self.before.saturating_add(self.since.map_or(0, |since| at.saturating_sub(since)))
     }
 
     pub(crate) fn stop(&mut self, at: Millis) {

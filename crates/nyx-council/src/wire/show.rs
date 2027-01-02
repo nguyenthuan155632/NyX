@@ -381,6 +381,10 @@ pub(super) fn envelope(seen: &Visible<'_>, e: &Envelope) -> Value {
         ("round", json!(e.round + 1)),
         ("sealed", json!(done)),
         ("your_draft", json!(draft)),
+        (
+            "say",
+            json!(seen.lost_its_draft(e).then_some("Your answer was lost. Send it once more.")),
+        ),
         ("is_for_the_old_objective", json!(seen.is_for_the_old_objective(e))),
         ("answers", answers.into()),
         (

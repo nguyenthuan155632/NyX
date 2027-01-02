@@ -42,8 +42,9 @@ impl Council {
                 && !s.kept.iter().any(|(k, _)| *k == d.id)
                 && !is_from_memory(d)
         });
-        rows.zip(first..)
-            .map(|(d, n)| {
+        rows.enumerate()
+            .map(|(i, d)| {
+                let n = first.saturating_add(i as u32);
                 let words = words.get(&d.id).into_iter().flatten();
                 let now = d.now();
                 Remembered {
@@ -106,6 +107,9 @@ fn rejected(s: &State, d: &Decision) -> Vec<(String, String)> {
     for (_, p) in s.envelopes.iter().flat_map(|e| e.proposals()) {
         let mut mine = false;
         for c in &p.claims {
+            if s.held_back(&c.id).is_some() {
+                continue;
+            }
             if c.kind.is_point() {
                 mine = d.claims.values().flatten().any(|id| *id == c.id);
             } else if c.kind == ClaimKind::Alternative {
@@ -137,12 +141,17 @@ fn stances(s: &State, d: &Decision) -> Vec<(String, Say, Option<String>)> {
     let each = s.seats.iter().filter_map(|seat| Some((seat, d.stance(seat.id)?)));
     each.map(|(seat, x)| {
         let kept = match &x.say {
-            Say::AgreeBut { concern } => Some(concern.text.clone()),
             // What was written after private advice may have some of it.
-            Say::Object { .. } if !x.guided => Some(x.why.clone()).filter(|w| !w.is_empty()),
+            _ if x.guided => None,
+            Say::AgreeBut { concern } => Some(concern.text.clone()),
+            Say::Object { .. } => Some(x.why.clone()).filter(|w| !w.is_empty()),
             _ => None,
         };
-        (seat.agent.name().to_owned(), x.say.clone(), kept)
+        let say = match &x.say {
+            Say::AgreeBut { .. } if x.guided => Say::Agree,
+            say => say.clone(),
+        };
+        (seat.agent.name().to_owned(), say, kept)
     })
     .collect()
 }

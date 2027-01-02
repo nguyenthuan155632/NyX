@@ -3,7 +3,7 @@
 use crate::act::{Act, Do, Start};
 use crate::actor::Actor;
 use crate::blind;
-use crate::decide::{Done, Work};
+use crate::decide::{Done, Work, goes_on_in_a_pause};
 use crate::event::{Body, Wants};
 use crate::guard;
 use crate::ids::{CouncilId, SeatId, WaitId, code};
@@ -43,7 +43,7 @@ impl Work<'_> {
 
     fn send_invitation(&mut self, seat: SeatId, agent: AgentKind) {
         let code = code(self.ids);
-        self.emit(Body::Invited { seat, agent, code, until: self.at + INVITATION });
+        self.emit(Body::Invited { seat, agent, code, until: self.at.saturating_add(INVITATION) });
     }
 
     pub fn invite(&mut self, seat: SeatId, agent: Option<AgentKind>) -> Done {
@@ -100,6 +100,13 @@ impl Work<'_> {
         let Some(unsure) = found else {
             return no(Code::Unknown, "Nothing waits under this name any more.");
         };
+        let kept = match &unsure.wants {
+            Wants::Act(act) => goes_on_in_a_pause(&act.what),
+            Wants::Seal { .. } => false,
+        };
+        if yes && self.now.paused && !kept {
+            return no(Code::Paused, "It is paused. Let it go on, then say who that was.");
+        }
         self.emit(Body::Vouched { id: id.clone(), yes });
         if !yes {
             return Ok(());
@@ -322,7 +329,10 @@ impl Work<'_> {
         if self.used() >= 100 || over || used_up {
             return no(Code::Limit, "Another budget is used up, so nobody is woken.");
         }
-        for seat in seats {
+        for (i, seat) in seats.iter().enumerate() {
+            if seats[..i].contains(seat) {
+                continue;
+            }
             self.emit(Body::Rung { seat: *seat, why });
         }
         Ok(())

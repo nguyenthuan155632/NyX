@@ -381,7 +381,10 @@ impl Work<'_> {
         };
         if !self.is_person() {
             let fair = matches!(envelope.asks, Asked::Fair | Asked::Position);
-            if !fair || self.at < envelope.time + FAIR * 60_000 {
+            if !fair
+                || self.now.is_lost(envelope)
+                || self.at.saturating_sub(envelope.time) < FAIR * 60_000
+            {
                 return no(Code::NeedsPerson, "Only the person opens this.");
             }
         } else if envelope.sealed.is_empty() {

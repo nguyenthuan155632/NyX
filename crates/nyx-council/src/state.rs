@@ -260,6 +260,12 @@ impl State {
             .find_map(|(seat, p)| p.claims.iter().find(|c| c.id.0 == id).map(|c| (seat, c)))
     }
 
+    /// Whose claim it is, if the person kept it back from the others.
+    pub fn held_back(&self, id: &crate::ids::ClaimId) -> Option<SeatId> {
+        let all = self.envelopes.iter().flat_map(|e| &e.held_back);
+        all.filter(|(_, claims)| claims.contains(id)).map(|(seat, _)| *seat).next()
+    }
+
     /// Seats that are asked when nothing else is said.
     pub fn members(&self) -> Vec<SeatId> {
         self.seats.iter().filter(|s| s.is_member()).map(|s| s.id).collect()

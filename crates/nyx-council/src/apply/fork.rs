@@ -11,10 +11,10 @@ use crate::task::TaskState;
 pub(super) fn state(council: &Council, fork: &Branch) -> State {
     let parent = council.head.branch(&fork.parent).map(|b| b.id.clone()).unwrap_or_default();
     // The moment is now if nothing was written since. Else the log has it.
-    let now = council.head.seq <= fork.at + 1;
+    let now = council.head.seq <= fork.at.saturating_add(1);
     let mut state = match council.head.state(&parent) {
         Some(state) if now => state.clone(),
-        _ => Past::at(council.log(), parent, fork.at).state().clone(),
+        _ => Past::state_of(council.log(), &parent, fork.at),
     };
     let new: Vec<_> = state.seats.iter().map(|s| s.id).filter(|s| !fork.who.shares(*s)).collect();
     for seat in state.seats.iter_mut().filter(|s| new.contains(&s.id)) {
@@ -32,9 +32,17 @@ pub(super) fn state(council: &Council, fork: &Branch) -> State {
             envelope.earlier.remove(seat);
         }
     }
+    // Who is new did not sign: what is open needs a word of its own, and what
+    // was settled stays.
+    for seat in &new {
+        state.take_back_open(*seat);
+    }
     state.notes.retain(|n| !new.contains(&n.seat));
     state.evidence.retain(|e| !e.private || e.by.is_some_and(|s| !new.contains(&s)));
-    state.unsure.retain(|u| !new.contains(&u.seat));
+    // The person is asked about it where it was said.
+    state.unsure.clear();
+    // What runs ends in the branch in which it began.
+    state.experiments.iter_mut().for_each(|x| x.running = None);
     for topic in state.topics.values_mut() {
         topic.next = None;
     }

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::decide::tasks::MAX_FILES;
 use crate::decide::{Done, Work};
 use crate::envelope::{Asked, Opens};
 use crate::event::Body;
@@ -108,11 +109,18 @@ impl Work<'_> {
         if e.body.as_ref().is_some_and(|b| b.bytes > MAX_EVIDENCE as u64) {
             return no(Code::TooLarge, format!("Evidence has at most {MAX_EVIDENCE} bytes."));
         }
+        // It is the name of a file.
+        if e.body.as_ref().is_some_and(|b| !b.hash.is_form()) {
+            return no(Code::WrongUse, "What is attached is named by its SHA-256.");
+        }
         if e.about.len() > MAX_LIST {
             return no(Code::TooLarge, "It is about too many points.");
         }
         for d in &e.about {
             self.decision(d)?;
+        }
+        if e.from == Source::Person && !self.is_person() {
+            return no(Code::NotAllowed, "What the person says comes from the person.");
         }
         if e.from == Source::File {
             guard::path(e.title.rsplit_once(':').map_or(e.title.as_str(), |t| t.0))?;
@@ -132,6 +140,10 @@ impl Work<'_> {
             if !joined || e.private || self.who.is_own_word() {
                 return no(Code::Unknown, "That is not the commit that was joined last.");
             }
+            if run.files.len() > MAX_FILES {
+                return no(Code::TooLarge, format!("Checks name at most {MAX_FILES} files."));
+            }
+            run.files.iter().try_for_each(|f| guard::path(f))?;
             if e.partial && run.passed {
                 return no(Code::WrongUse, "Checks that were stopped half way did not pass.");
             }
@@ -177,7 +189,13 @@ impl Work<'_> {
     }
 
     fn going_on(&self) -> impl Iterator<Item = &Experiment> {
-        self.s().experiments.iter().filter(|x| !x.is_over())
+        // What it is about can be decided without it: then it will not run.
+        let s = self.s();
+        let open = |x: &Experiment| {
+            let d = s.decision(&x.about);
+            d.is_some_and(|d| !d.later && s.is_in_plan(d) && !s.word(d).is_settled() || d.suggested)
+        };
+        s.experiments.iter().filter(move |x| x.running.is_some() || !x.is_over() && open(x))
     }
 
     fn experiment(&self, id: &ExperimentId) -> Result<&Experiment, Refusal> {

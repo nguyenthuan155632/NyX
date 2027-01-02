@@ -18,6 +18,8 @@ use crate::wire::show::{self, object, word};
 /// Most bytes of an entry of the list, and of a whole Council.
 pub const MAX_ENTRY: usize = 300;
 pub const MAX_WHOLE: usize = 40_000;
+/// Most bytes of a card. One that has more says what of it was cut.
+const MAX_CARD: usize = 12_000;
 /// Of one piece of a long text.
 pub const MAX_PIECE: usize = 64 * 1024;
 const TURNS: usize = 20;
@@ -92,12 +94,40 @@ pub fn entry(council: &Council, told: bool) -> Option<Value> {
 pub fn whole(council: &Council, branch: &BranchId, told: bool, at: Millis) -> Option<Value> {
     let seen = council.visible_to(branch, Reader::Phone { told })?;
     for (text, all) in [(160, true), (60, true), (0, true), (0, false)] {
-        let value = draw(council, branch, &seen, at, text, all);
-        if value.to_string().len() < MAX_WHOLE || !all {
+        let mut value = draw(council, branch, &seen, at, text, all);
+        if !all {
+            fit(&mut value, MAX_WHOLE);
+        }
+        if value.to_string().len() < MAX_WHOLE {
             return Some(value);
         }
     }
     None
+}
+
+/// Shortens the longest list in `all`, or takes out the longest text, until it
+/// has less than `max` bytes. What is first in a list is what matters most, and
+/// `cut` names what is not whole.
+fn fit(all: &mut Value, max: usize) {
+    while all.to_string().len() >= max {
+        let Value::Object(map) = all else { return };
+        let long = |v: &Value| matches!(v, Value::Array(_) | Value::String(_) | Value::Object(_));
+        let largest = map.iter().filter(|(key, v)| *key != "cut" && long(v));
+        let Some(key) = largest.max_by_key(|(_, v)| v.to_string().len()).map(|(k, _)| k.clone())
+        else {
+            return;
+        };
+        match map.get_mut(&key) {
+            Some(Value::Array(list)) if list.len() > 1 => list.truncate(list.len() / 2),
+            _ => drop(map.remove(&key)),
+        }
+        let cut = map.entry("cut").or_insert_with(|| json!([]));
+        if let Value::Array(cut) = cut
+            && !cut.contains(&json!(key))
+        {
+            cut.push(key.into());
+        }
+    }
 }
 
 fn draw(
@@ -230,6 +260,7 @@ pub(crate) fn card(state: Option<&State>, seen: &Visible<'_>, need: &Need) -> Va
     if let (Value::Object(all), Value::Object(more)) = (&mut all, more) {
         all.extend(more);
     }
+    fit(&mut all, MAX_CARD);
     all
 }
 
@@ -390,7 +421,7 @@ pub fn phone_act(body: &Value) -> Result<Act, Refusal> {
     if body.to_string().len() > crate::limits::MAX_MESSAGE {
         return no(Code::TooLarge, "That is too long.");
     }
-    let Ok(act) = serde_json::from_value::<Act>(body) else {
+    let Ok(mut act) = serde_json::from_value::<Act>(body) else {
         return no(
             Code::WrongUse,
             "This phone and this Mac do not understand each other. Update them.",
@@ -401,6 +432,13 @@ pub fn phone_act(body: &Value) -> Result<Act, Refusal> {
             Code::WrongUse,
             "An act of a phone has an `op` and the time at which it was made.",
         );
+    }
+    if let Do::Attach(e) = &mut act.what {
+        if e.checks.is_some() {
+            return no(Code::NotAllowed, "Checks are run on the Mac.");
+        }
+        // NyX saw nothing of what was done on a phone.
+        e.seen = crate::evidence::Seen::OnlyTold;
     }
     let of_person = match act.what.whose() {
         Whose::Person | Whose::Mac | Whose::SeatOrPerson | Whose::PersonOrNyx => {

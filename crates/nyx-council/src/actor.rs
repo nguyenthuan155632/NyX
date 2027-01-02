@@ -56,6 +56,15 @@ impl Actor {
         }
     }
 
+    /// As it is in the log, so that the state is the same when it is read again.
+    pub(crate) fn as_written(&self) -> Self {
+        match self {
+            Self::Seat(s) if s.sure.is_sure() => Self::seat(s.seat),
+            Self::Seat(s) => Self::known(s.seat, s.sure),
+            other => other.clone(),
+        }
+    }
+
     /// If it was said by someone known by its own word only.
     pub fn is_own_word(&self) -> bool {
         matches!(self, Self::Seat(s) if !s.sure.is_sure())

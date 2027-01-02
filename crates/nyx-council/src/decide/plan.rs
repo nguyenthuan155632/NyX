@@ -84,10 +84,11 @@ impl Work<'_> {
         }
         if !self.is_person() {
             if self.s().is_sealed() {
-                return no(Code::Sealed, "You think alone now. Put it into your proposal.");
+                return self.thinks_alone("Put it into your proposal.");
             }
             self.may_begin()?;
         }
+        guard::parents(&point.parents)?;
         let suggested = !self.is_person() && !self.s().policy.is_free();
         let mut parents = point.parents;
         parents.extend(point.turns.iter().skip(1).map(|t| t.0.clone()));
@@ -191,6 +192,7 @@ impl Work<'_> {
             );
         }
         self.check_wording(&wording)?;
+        guard::parents(&parents)?;
         if let Some(title) = &title {
             guard::title(title)?;
         }
@@ -316,6 +318,7 @@ impl Work<'_> {
         if links.wires.as_ref().is_some_and(|w| w.len() > MAX_LIST) {
             return no(Code::TooLarge, "These are too many wires.");
         }
+        links.wires.iter().flatten().try_for_each(guard::watch)?;
         if links.take_up {
             self.take_up(&id)?;
         }

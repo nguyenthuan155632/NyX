@@ -5,8 +5,9 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::evidence::Watch;
 use crate::ids::SeatId;
-use crate::limits::{MAX_PATH, MAX_TITLE, QUOTE};
+use crate::limits::{MAX_LIST, MAX_PATH, MAX_SHORT, MAX_TITLE, QUOTE};
 use crate::notice::{is_hidden, is_path};
 use crate::refusal::{Code, Refusal, no};
 use crate::state::State;
@@ -61,6 +62,26 @@ pub(crate) fn check(check: &Check) -> Result<(), Refusal> {
     if check.folder.is_empty() { Ok(()) } else { path(&check.folder) }
 }
 
+/// What trips a wire: words of a command, a finding, or files.
+pub(crate) fn watch(watch: &Watch) -> Result<(), Refusal> {
+    match watch {
+        Watch::Command { contains } => text("command of a wire", contains, MAX_SHORT),
+        Watch::Finding(id) => text("finding of a wire", id, MAX_TITLE),
+        Watch::Files(files) if files.is_empty() || files.len() > MAX_LIST => {
+            no(Code::WrongUse, format!("A wire watches 1 to {MAX_LIST} files."))
+        }
+        Watch::Files(files) => files.iter().try_for_each(|f| path(f)),
+    }
+}
+
+/// Names of what something was made of.
+pub(crate) fn parents(names: &[String]) -> Result<(), Refusal> {
+    if names.len() > MAX_LIST {
+        return no(Code::TooLarge, "That is made of too many things.");
+    }
+    names.iter().try_for_each(|n| title(n))
+}
+
 /// Takes out what a text has no use for: control characters and those that turn
 /// its direction. In every text of a message, wherever it stands.
 pub fn clean(value: &mut Value) {
@@ -86,10 +107,14 @@ fn words(text: &str) -> Vec<String> {
 
 /// If anything in `thing` has eight words in a row of what the person said to
 /// `seat` alone. What the person gave to all since is free.
-pub(crate) fn quotes(state: &State, seat: SeatId, thing: &impl Serialize) -> bool {
+pub(crate) fn quotes<'a>(
+    states: impl Iterator<Item = &'a State>,
+    seat: SeatId,
+    thing: &impl Serialize,
+) -> bool {
     let mut private = BTreeSet::new();
     let mut free = BTreeSet::new();
-    for note in state.notes.iter().filter(|n| n.seat == seat && !n.asks) {
+    for note in states.flat_map(|s| &s.notes).filter(|n| n.seat == seat && !n.asks) {
         let text = words(note.text.as_deref().unwrap_or(""));
         private.extend(text.windows(QUOTE).map(<[String]>::to_vec));
         let shared = words(note.shared.as_deref().unwrap_or(""));
