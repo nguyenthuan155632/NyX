@@ -47,7 +47,8 @@ password, and take the page over with one key.
 typed at the prompt, in a shell or in Claude Code and Codex.
 
 **It has a remote for your phone.** With NyX for Android you answer an agent,
-type in a terminal or commit while you are away from the Mac. See
+start a new one, type in a terminal or commit while you are away from the Mac,
+and see how much of your limits is left. See
 [NyX on your phone](#nyx-on-your-phone).
 
 **It looks like one thing.** A single translucent window whose tab bar,
@@ -344,13 +345,20 @@ what you see and type on the phone is in the panes that are open on the Mac.
 **What you can do from it**
 - **Terminals.** See your windows, tabs and panes with what runs in each. Open
   one to type, paste, read back, split or close it. Pictures that a program
-  draws there show too.
+  draws there show too. Rename a tab or close it.
+- **New sessions.** Start a terminal, Claude Code or Codex in a new tab: in a
+  folder that is open or one of your projects, with the model, the effort and
+  the first prompt you choose.
 - **Agents, as a chat.** Claude Code and Codex answer in Markdown, with their
-  steps folded. Allow, deny or choose in the app or from the notification. What
-  you send while the agent works shows as queued. Send it pictures and files, and
-  complete its commands after a `/`. You see its model, effort, context and cost,
-  as far as it tells them, and each subagent of Claude Code has a conversation of
-  its own to read.
+  steps folded and what the terminal shows between them: how long the agent
+  thought and worked, a conversation that was compacted, an error of the API.
+  Allow, deny or choose in the app or from the notification. What you send while
+  the agent works shows as queued. Send it pictures and files, and complete its
+  commands after a `/` and the skills of Codex after a `$`. You see its model,
+  effort, context and cost, as far as it tells them, and each subagent of Claude
+  Code has a conversation of its own to read.
+- **Usage.** How much of the 5-hour and weekly limits of Claude Code and Codex
+  is used, for each model where they count apart, and when they begin anew.
 - **Changes and findings.** Read a diff, stage, commit, and discard with Undo. Go
   through what a review found, and have an agent repair it.
 - **Look.** See a web page, a window of NyX or, once you allow it, a whole
@@ -359,13 +367,19 @@ what you see and type on the phone is in the panes that are open on the Mac.
 - **Voice and notifications.** Speak instead of typing, with the speech
   recognition of the phone. Notifications come over the same connection, without
   a push service.
+- **Themes.** Light, dark, or one of twelve others, each with terminal colours
+  of its own.
 
 <p align="center">
-  <img src="docs/screenshots/phone-agent.png" width="820" alt="Four conversations with Claude Code on the phone. A finished answer with a list and a block of code, and its steps folded into single lines. A question whether it may run a database migration, with the command, Approve once, Deny and a field for another reply. Three subagents in one card: one done, one working and one failed. A screenshot sent from the phone with a few words under it, while the agent looks at it">
+  <img src="docs/screenshots/phone-agent.png" width="820" alt="Four conversations with Claude Code on the phone. A finished answer with a list and a block of code, its steps folded into single lines, and under it how long the agent worked and a recap. A question whether it may run a database migration, with the command, Approve once, Deny and a field for another reply. Three subagents in one card: one working, one done and one failed. What the terminal shows between answers: a conversation that was compacted, a scheduled task, a command that ended in the background, an error of the API and an interruption">
 </p>
 
 <p align="center">
   <img src="docs/screenshots/phone-changes.png" width="820" alt="Four more screens of the phone. The changed files of a repository under a question whether to discard the changes to one, which are kept on the Mac for 14 days. A finding of a review under the lines it is about, with buttons to ask an agent to repair it, acknowledge it or dismiss it. A checkout page of the Mac with keys and a field to type into it. Notes that the Mac sent, two of them with a picture">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/phone-more.png" width="820" alt="Four more screens of the phone. A new session: Shell, Claude Code or Codex, with the folder, the model, the effort, the mode and a first prompt. Usage: bars for the 5-hour and the weekly limit of Claude Code, one for a model of its own, and those of Codex, each with the time it begins anew. A conversation with Codex where a dollar sign was typed and two skills are offered. The list of themes, in the theme Radar">
 </p>
 
 **The Mac decides**
@@ -374,6 +388,13 @@ what you see and type on the phone is in the panes that are open on the Mac.
   off, and **Let phones see the whole screen** is off until you turn it on.
 - **Keep on the Mac** hides the pane of an agent: its terminal, what it says and
   what it asks. Private web pages are never shown.
+- A new session starts only in a folder the Mac offers: those that are open,
+  and the projects in the folders you name as `workspaces` under `[remote]` in
+  the config file or add from the phone.
+- For the limits, NyX asks Anthropic and OpenAI with the login that Claude Code
+  and Codex keep on the Mac, and for nothing else. The phone gets percentages
+  and times only. `ask_usage = false` under `[remote]` turns the asking off; the
+  status lines of the agents still tell what they know.
 - **Remove** cuts a phone off at once, and **Turn off** does it for all. A paired
   phone can type in your terminals as if you sat at the Mac, so pair only your own.
 
