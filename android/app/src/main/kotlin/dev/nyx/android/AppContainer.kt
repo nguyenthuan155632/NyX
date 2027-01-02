@@ -18,6 +18,7 @@ import dev.nyx.android.link.SwitchLink
 import dev.nyx.android.link.TabsLink
 import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.UploadLink
+import dev.nyx.android.link.UsageLink
 import dev.nyx.android.link.WaitingAsks
 import dev.nyx.android.link.fake.FakeAgentLink
 import dev.nyx.android.link.fake.FakeAlbum
@@ -28,6 +29,7 @@ import dev.nyx.android.link.fake.FakeLookLink
 import dev.nyx.android.link.fake.FakeTabsLink
 import dev.nyx.android.link.fake.FakeTerminalLink
 import dev.nyx.android.link.fake.FakeUploadLink
+import dev.nyx.android.link.fake.FakeUsageLink
 import dev.nyx.android.link.real.realMac
 import dev.nyx.android.notify.LinkServiceControl
 import dev.nyx.android.notify.NoticeBoard
@@ -67,6 +69,7 @@ class AppContainer(app: Application) {
         val look: LookLink,
         val tabs: FakeTabsLink,
         val uploads: UploadLink,
+        val usage: UsageLink,
         val outbox: Outbox,
     )
 
@@ -86,6 +89,7 @@ class AppContainer(app: Application) {
             FakeLookLink(scope, link),
             FakeTabsLink(scope, link, agents, edit = { link.sample.value?.change(it) }),
             uploads,
+            FakeUsageLink(link),
             Outbox(scope, words, link, { uploads }, preparer, pictureFiles),
         )
     }
@@ -99,6 +103,7 @@ class AppContainer(app: Application) {
     val tabs: TabsLink get() = if (sampling) samples.tabs else mac.tabs
     val look: LookLink get() = if (sampling) samples.look else mac.look
     val uploads: UploadLink get() = if (sampling) samples.uploads else mac.uploads
+    val usage: UsageLink get() = if (sampling) samples.usage else mac.usage
 
     val settings = SettingsStore.of(app, scope)
 

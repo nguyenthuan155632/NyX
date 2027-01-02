@@ -97,6 +97,7 @@ class EndToEndTest {
             val git = RustGitLink(link.wire)
             val findings = RustFindingsLink(link.wire)
             val look = RustLookLink(link.wire)
+            val usage = RustUsageLink(link.wire)
 
             link.pairAt("127.0.0.1:$PORT", mac.code)
             link.state.until { it is LinkState.JustPaired }
@@ -221,6 +222,12 @@ class EndToEndTest {
             }
             findings.lines(finding.id).getOrThrow()
             assertEquals(2, findings.agents.value.size)
+
+            // How much the agents have used.
+            val (first, second) = usage.usage(fresh = false).getOrThrow().programs
+            assertEquals(listOf(12, 41, 66) to "Opus", first.windows.map { it.usedPct } to first.windows.last().label)
+            assertEquals(listOf(false, true), listOf(first, second).map { it.isFromStatusLine })
+            assertTrue(usage.usage(fresh = true).getOrThrow().programs.first().seenAt!! > first.seenAt!!)
 
             // The page and the notes.
             val page = look.targets().getOrThrow().first { it.isWeb }

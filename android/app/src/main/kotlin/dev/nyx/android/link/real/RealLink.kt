@@ -10,6 +10,7 @@ import dev.nyx.android.link.NyxLink
 import dev.nyx.android.link.TabsLink
 import dev.nyx.android.link.TerminalLink
 import dev.nyx.android.link.UploadLink
+import dev.nyx.android.link.UsageLink
 import dev.nyx.android.words.ResourceWords
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ class RealMac internal constructor(rust: RustLink) {
     val findings: FindingsLink = RustFindingsLink(rust.wire)
     val look: LookLink = RustLookLink(rust.wire)
     val uploads: UploadLink = RustUploadLink(rust.wire)
+    val usage: UsageLink = RustUsageLink(rust.wire)
 }
 
 /** [phoneName] is what the Mac lists this phone as. */

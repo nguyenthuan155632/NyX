@@ -159,6 +159,9 @@ object Glyphs {
         circle(12f, 12f, 8f)
         line("M12 7.5 V12 l3 2")
     }
+
+    /** A dial with its needle: how much is used. */
+    val Gauge = Glyph(24f, 1.7f) { line("M4.5 17.5 a8.5 8.5 0 1 1 15 0 M12 13.5 l3.8 -4.2") }
     val Calendar = Glyph(24f, 1.7f) {
         box(4f, 5.5f, 16f, 14f, 2.5f)
         line("M4 10 h16 M8.5 3.5 v3.5 M15.5 3.5 v3.5")

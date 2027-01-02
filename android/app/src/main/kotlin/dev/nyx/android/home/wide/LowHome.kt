@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -18,6 +19,7 @@ import dev.nyx.android.home.HomeHeadline
 import dev.nyx.android.home.HomeView
 import dev.nyx.android.home.MacStatus
 import dev.nyx.android.home.OfflineBanner
+import dev.nyx.android.home.UsageButton
 import dev.nyx.android.home.fadedUnless
 import dev.nyx.android.home.skeletons
 import dev.nyx.android.home.waitingCards
@@ -49,7 +51,12 @@ internal fun LowHome(home: HomeView) = Row(Modifier.fillMaxSize()) {
         }
         waitingCards(home, Modifier.fadedUnless(home.online))
         if (home.workspace != null) lookCard(home.look, home.now, home.online, Modifier.fadedUnless(home.online))
-        item(key = "mac") { MacStatus(home.macName, home.online, home.actions.openSettings, connecting = home.connecting) }
+        item(key = "mac") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                UsageButton(home.actions.openUsage)
+                MacStatus(home.macName, home.online, home.actions.openSettings, connecting = home.connecting)
+            }
+        }
     }
     LazyColumn(
         Modifier.weight(1 - LEFT).fadedUnless(home.online),

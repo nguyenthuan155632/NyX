@@ -1094,6 +1094,37 @@
     <string name="projects_about">%1$s: %2$s</string>
     <string name="projects_remove">Take out %1$s</string>
 
+    <!-- How much of their limits the agents have used -->
+    <string name="usage_title">Usage</string>
+    <string name="usage_open">Usage of the agents</string>
+    <string name="usage_refresh">Refresh</string>
+    <!-- "Max plan" -->
+    <string name="usage_plan">%1$s plan</string>
+    <!-- How long a window of time is, as short as it gets: "5h", "7d" -->
+    <string name="usage_days">%1$dd</string>
+    <string name="usage_hours">%1$dh</string>
+    <string name="usage_minutes">%1$dm</string>
+    <!-- "1d 11h" -->
+    <string name="usage_two_parts">%1$s %2$s</string>
+    <string name="usage_percent">%1$d%%</string>
+    <!-- In the place of the percentage -->
+    <string name="usage_unknown">?</string>
+    <string name="usage_resets">Resets in %1$s</string>
+    <string name="usage_resets_soon">Resets in less than a minute</string>
+    <string name="usage_over">Begun anew, not known yet</string>
+    <string name="usage_as_of">As it was %1$s ago</string>
+    <!-- Read aloud: "5 h: 12% used" and "Opus, 7 days: 66% used" -->
+    <string name="usage_read_aloud">%1$s: %2$d%% used</string>
+    <string name="usage_read_aloud_unknown">%1$s: not known</string>
+    <string name="usage_from_status">From the status line on your Mac: as new as the agent’s last turn.</string>
+    <string name="usage_nothing_known">Nothing is known of its limits.</string>
+    <string name="usage_reading">Reading the usage</string>
+    <string name="usage_unreadable">Can’t read the usage</string>
+    <string name="usage_none">Nothing to show</string>
+    <string name="usage_none_text">Your Mac told of no agent that has limits.</string>
+    <string name="usage_unread">Not read yet</string>
+    <string name="usage_unread_text">How much is used appears here once the Mac is back.</string>
+
     <!-- The menu of a tab -->
     <string name="tab_menu">More for %1$s</string>
     <string name="tab_new_session">New session</string>
@@ -1253,6 +1284,7 @@
     <string name="do_read_the_repositories">read the repositories</string>
     <string name="do_read_the_request">read the request</string>
     <string name="do_read_the_reviews">read the reviews</string>
+    <string name="do_read_the_usage">read the usage</string>
     <string name="do_read_this_step">read this step</string>
     <string name="do_send_it">send it</string>
     <string name="do_send_the_answer">send the answer</string>

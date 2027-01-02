@@ -1,8 +1,5 @@
 package dev.nyx.android.look
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,14 +25,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -63,6 +58,7 @@ import dev.nyx.android.design.LowBelow
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxButton
 import dev.nyx.android.design.NyxType
+import dev.nyx.android.design.RefreshButton
 import dev.nyx.android.design.Space
 import dev.nyx.android.design.Tag
 import dev.nyx.android.design.Tone
@@ -151,7 +147,7 @@ private fun LookBar(view: LookView, actions: LookActions) = Row(
 ) {
     if (actions.back != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), actions.back) else Spacer(Modifier.width(12.dp))
     Title(view, actions.pick, Modifier.weight(1f))
-    RefreshButton(view.state.check == Check.Asking, actions.refresh)
+    RefreshButton(view.state.check == Check.Asking, stringResource(R.string.look_refresh), actions.refresh)
     GlyphButton(Glyphs.More, stringResource(R.string.look_more), actions.more)
 }
 
@@ -187,25 +183,6 @@ private fun Age(view: LookView) = Row(
     if (view.state.loading && view.online || view.state.check == Check.Asking) WorkingDots(14.dp)
 }
 
-/** It turns while a picture is on its way. */
-@Composable
-private fun RefreshButton(turns: Boolean, onRefresh: () -> Unit) {
-    val turn = remember { Animatable(0f) }
-    LaunchedEffect(turns) {
-        // The turn that has begun is finished.
-        if (!turns && turn.value > 0f) turn.animateTo(FULL_TURN, tween(TURN_MS / 2))
-        turn.snapTo(0f)
-        while (turns) {
-            turn.animateTo(FULL_TURN, tween(TURN_MS, easing = LinearEasing))
-            turn.snapTo(0f)
-        }
-    }
-    GlyphButton(Glyphs.Refresh, stringResource(R.string.look_refresh), onRefresh, Modifier.graphicsLayer { rotationZ = turn.value })
-}
-
-private const val FULL_TURN = 360f
-private const val TURN_MS = 700
-
 @Composable
 private fun SideBar(view: LookView, canAct: Boolean, typing: Boolean, onTyping: (Boolean) -> Unit, actions: LookActions) = Column(
     Modifier.width(60.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(vertical = Space.s4),
@@ -213,7 +190,7 @@ private fun SideBar(view: LookView, canAct: Boolean, typing: Boolean, onTyping: 
 ) {
     if (actions.back != null) GlyphButton(Glyphs.Back, stringResource(R.string.back), actions.back)
     GlyphButton(Glyphs.Read, stringResource(R.string.look_pick), actions.pick)
-    RefreshButton(view.state.check == Check.Asking, actions.refresh)
+    RefreshButton(view.state.check == Check.Asking, stringResource(R.string.look_refresh), actions.refresh)
     GlyphButton(Glyphs.More, stringResource(R.string.look_more), actions.more)
     if (view.isPage) {
         GlyphButton(Glyphs.Pencil, stringResource(R.string.look_type_label), { onTyping(!typing) })

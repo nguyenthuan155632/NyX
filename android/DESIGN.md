@@ -94,6 +94,9 @@ is set to. Each is a `NyxPalette` in a file of its own in `design/themes/`, and 
 | New session | `NewSessionSheet` (package `home.tabs`) | `card`, `sunken` | Where, what and with which first prompt. A choice from a list takes the place of the sheet's content and leads back to it. |
 | List to choose from | `PickList` under a `SheetStep` (package `home.tabs`) | `card`, `line`, `muted` | One of few or of hundreds. The last part of a path or the name of a model is the row, the rest is its note. From 8 on there is a field above it, and the sheet keeps its height while the list gets shorter. What adds to the list stays below it, and gives its room away while a search finds something. |
 | Workspaces | `ProjectsContent` (package `projects`) | `card`, `bad` | The same on its page and in the sheet: the field, what the Mac says against it, and the folders. What is wrong with one is in its row. A cross only where the phone may take it out. |
+| Meter | `Meter` | `sunken`, `accent` | How much of something is used. The number always stands beside it or over it. In **Usage** the bar is `good`, `busy` from 70 % and `bad` from 90 %. |
+| Refresh | `RefreshButton` | `ink` | Turns while what was asked for is on its way. |
+| Usage | `ProgramSection` (package `usage`) | `card`, `muted`, `bad` | The limits of one agent. The bars of a card begin and end at the same places; a name that is too long for that stands above its bar. |
 | Split picture | `SplitPicture` with a `SplitSize`, `LayoutMiniature` for the panes of a tab | `sunken`, `accent` | How a tab is split, in small. |
 | Split | `SplitPanes` | | Real content in the places of a `Layout`. |
 | Pane strip | `PaneStrip` (package `terminal`) | `tint` | Switches between the panes of a tab. It scrolls when the names do not fit. |

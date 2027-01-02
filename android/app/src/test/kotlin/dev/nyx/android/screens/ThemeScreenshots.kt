@@ -13,6 +13,7 @@ import dev.nyx.android.main.Destination
 import dev.nyx.android.main.MainFrame
 import dev.nyx.android.settings.ThemeChoice
 import dev.nyx.android.settings.ThemeSheet
+import dev.nyx.android.usage.UsagePage
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -44,6 +45,9 @@ class ThemeScreenshots(private val theme: String) {
     fun question() = picture("question") {
         Page(view(AgentStatus.Waiting, SampleConversation.tested, SampleConversation.permission(SINCE)))
     }
+
+    @Test
+    fun usage() = picture("usage") { UsagePage() }
 
     @Test
     fun chooser() = chooser("chooser")

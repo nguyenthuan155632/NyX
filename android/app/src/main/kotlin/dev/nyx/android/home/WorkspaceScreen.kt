@@ -64,11 +64,11 @@ fun WorkspaceScreen(
     val shape = windowShape()
     when {
         notKnown -> Column(Modifier.fillMaxSize()) {
-            HomeHeader(macName, online = false, actions.openSettings)
+            HomeHeader(macName, online = false, actions.openSettings, onUsage = actions.openUsage)
             NotKnown(home)
         }
         workspace == null && home.away -> Column(Modifier.fillMaxSize()) {
-            HomeHeader(macName, online = false, actions.openSettings)
+            HomeHeader(macName, online = false, actions.openSettings, onUsage = actions.openUsage)
             Unreached(home)
         }
         mismatch != null -> WholeScreen(home) { UpdateNeeded(home, mismatch) }
@@ -83,7 +83,7 @@ fun WorkspaceScreen(
 /** A state in the place of all tabs, under the header. */
 @Composable
 private fun WholeScreen(home: HomeView, content: @Composable () -> Unit) = Column(Modifier.fillMaxSize()) {
-    HomeHeader(home.macName, home.linked, home.actions.openSettings)
+    HomeHeader(home.macName, home.linked, home.actions.openSettings, onUsage = home.actions.openUsage)
     if (home.away) OfflineBanner(home, UnderBar)
     content()
 }
@@ -109,7 +109,7 @@ internal fun OfflineBanner(
 @Composable
 internal fun HomeColumn(home: HomeView, modifier: Modifier = Modifier, columns: Int = 1) = Column(modifier) {
     val loading = home.workspace == null
-    HomeHeader(home.macName, home.online, home.actions.openSettings, home.connecting)
+    HomeHeader(home.macName, home.online, home.actions.openSettings, home.connecting, home.actions.openUsage)
     if (home.away) OfflineBanner(home, UnderBar)
     LazyColumn(
         Modifier.fillMaxSize().fadedUnless(home.online),

@@ -246,7 +246,7 @@ internal fun Home(workspace: Workspace?, online: Boolean, mismatch: LinkState.Ve
             workspace = workspace,
             now = NOW,
             bottom = bottom,
-            actions = HomeActions({ _, _, _ -> }, {}, {}, {}, { _, _, _ -> }, split = {}, answers = { NoAnswers }),
+            actions = HomeActions({ _, _, _ -> }, {}, {}, {}, { _, _, _ -> }, split = {}, answers = { NoAnswers }, openUsage = {}),
             lastSeen = NOW - 60,
             mismatch = mismatch,
             look = look,

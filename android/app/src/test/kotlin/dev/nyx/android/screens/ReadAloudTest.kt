@@ -112,6 +112,7 @@ import dev.nyx.android.terminal.ClosePaneSheet
 import dev.nyx.android.terminal.PaneActions
 import dev.nyx.android.terminal.PanesSheet
 import dev.nyx.android.terminal.place
+import dev.nyx.android.usage.UsagePage
 import dev.nyx.android.voice.MicrophoneDenied
 import dev.nyx.android.voice.SpeechState
 import dev.nyx.android.voice.VoiceActions
@@ -173,7 +174,7 @@ class ReadAloudTest {
     private fun Home() = MainFrame(Destination.Workspace, 40, {}) { bottom ->
         WorkspaceScreen(
             macName = "Studio", online = true, workspace = busy(), now = SINCE, bottom = bottom,
-            actions = HomeActions({ _, _, _ -> }, {}, {}, {}, { _, _, _ -> }, split = {}, answers = { NoAnswers }), lastSeen = SINCE,
+            actions = HomeActions({ _, _, _ -> }, {}, {}, {}, { _, _, _ -> }, split = {}, answers = { NoAnswers }, openUsage = {}), lastSeen = SINCE,
         )
     }
 
@@ -364,6 +365,12 @@ class ReadAloudTest {
     fun `the folders with projects`() {
         val model = projectsModelOf(ProjectsMac(Projects(SOME_PROJECTS)))
         settings { ProjectsScreen(model, online = true, it) {} }
+    }
+
+    @Test
+    fun `how much the agents have used`() {
+        show { UsagePage() }
+        reads(8, compose.readAloud())
     }
 
     @Test

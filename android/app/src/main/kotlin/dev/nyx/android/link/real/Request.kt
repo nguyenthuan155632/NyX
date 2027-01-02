@@ -61,6 +61,10 @@ internal sealed interface Request {
     data class WorkspaceRemove(val workspace: String) : Request
 
     @Serializable
+    @SerialName("usage")
+    data class Usage(val fresh: Boolean = false) : Request
+
+    @Serializable
     @SerialName("rename_tab")
     data class RenameTab(val tab: Long, val name: String) : Request
 

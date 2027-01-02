@@ -1,28 +1,23 @@
 package dev.nyx.android.agent
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.design.ListCard
+import dev.nyx.android.design.Meter
 import dev.nyx.android.design.Nyx
 import dev.nyx.android.design.NyxSheet
 import dev.nyx.android.design.NyxType
@@ -63,10 +58,4 @@ private fun Fact(label: String, value: String, style: TextStyle, below: @Composa
         SelectionContainer(Modifier.weight(1f)) { Text(value, style = style) }
     }
     below()
-}
-
-/** How much of something is used, from 0 to 1. The number stands over it. */
-@Composable
-private fun Meter(share: Float) = Box(Modifier.fillMaxWidth().height(6.dp).clip(CircleShape).background(Nyx.colors.sunken)) {
-    Box(Modifier.fillMaxWidth(share.coerceIn(0f, 1f)).fillMaxHeight().background(Nyx.colors.accent, CircleShape))
 }

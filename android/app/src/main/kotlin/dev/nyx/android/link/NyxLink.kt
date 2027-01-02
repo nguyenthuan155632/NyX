@@ -106,6 +106,9 @@ enum class Feature(val id: String) {
 
     /** The name of a tab, and its end. */
     TabMenu("tab_menu"),
+
+    /** How much of their limits the agents have used. */
+    Usage("usage"),
 }
 
 /** The app's only way to the NyX on the Mac. Every call returns at once; the flows tell what came of it. */

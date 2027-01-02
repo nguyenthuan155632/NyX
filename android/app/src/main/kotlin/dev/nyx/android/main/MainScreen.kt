@@ -94,6 +94,8 @@ import dev.nyx.android.terminal.Around
 import dev.nyx.android.terminal.TerminalAt
 import dev.nyx.android.terminal.TerminalScreen
 import dev.nyx.android.terminal.Terminals
+import dev.nyx.android.usage.UsageRoute
+import dev.nyx.android.usage.usagePage
 import dev.nyx.android.words.waitingPanes
 
 /** Everything after pairing. [online] is false while the link is down and the last workspace is still shown. */
@@ -180,6 +182,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                         openPage = { nav.toLook(LookTarget(LookTarget.Kind.Pane, it)) },
                         newSession = tabs.newSession,
                         tabMenu = tabs.menu,
+                        openUsage = { go { nav.navigate(UsageRoute) } }.takeIf { features?.contains(Feature.Usage) == true },
                     ),
                     lastSeen = (state as? LinkState.Reconnecting)?.lastSeen,
                     mismatch = state as? LinkState.VersionMismatch,
@@ -339,6 +342,7 @@ fun MainScreen(container: AppContainer, macName: String, online: Boolean) {
                 }
             }
             settingsPages(nav, container, macName, bottom)
+            usagePage(nav, container, macName, bottom, openSettings = { nav.select(Destination.Settings) })
             lookPages(nav, container, looks, notePictures, bottom, has = { has(Feature.Look) }) { window, tab, pane ->
                 if (pane.kind == Pane.Kind.Agent) nav.toAgent(window, tab, pane.id, ::has) else nav.navigate(TerminalRoute(window, tab, pane.id))
             }

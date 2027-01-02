@@ -4,6 +4,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import dev.nyx.android.settings.TerminalColours
 import dev.nyx.android.settings.ThemeChoice
+import dev.nyx.android.usage.MUCH
+import dev.nyx.android.usage.NEARLY_ALL
+import dev.nyx.android.usage.ofUsage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -83,6 +86,16 @@ class NamedThemesTest {
                 "bad on badSoft" to (bad to badSoft),
             )
         }
+    }
+
+    /** A bar is no text, for which WCAG asks 3 to 1. Light and dark have bars too. */
+    @Test
+    fun `the bar of what is used stands out from its ground`() {
+        val all = themes.map { (choice, palette) -> "$choice" to palette.colors } + ("light" to LightColors) + ("dark" to DarkColors)
+        val poor = all.flatMap { (name, colors) ->
+            listOf(0, MUCH, NEARLY_ALL).map { Triple(name, it, contrast(colors.ofUsage(it), colors.sunken)) }.filter { it.third < 3f }
+        }
+        assertEquals(emptyList<Any>(), poor)
     }
 
     /** The first is black, which programs use as a ground. */

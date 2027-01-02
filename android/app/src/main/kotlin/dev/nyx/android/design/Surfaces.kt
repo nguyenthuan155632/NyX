@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -50,7 +51,7 @@ fun Divider(modifier: Modifier = Modifier) {
 
 /** The bar with the back arrow at the top of a screen that was opened from another. */
 @Composable
-fun BackBar(onBack: () -> Unit, modifier: Modifier = Modifier, title: @Composable () -> Unit = {}) {
+fun BackBar(onBack: () -> Unit, modifier: Modifier = Modifier, title: @Composable RowScope.() -> Unit = {}) {
     Row(
         modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,

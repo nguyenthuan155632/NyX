@@ -24,6 +24,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.debug.debugMenuGesture
+import dev.nyx.android.design.GlyphButton
+import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.KeyShape
 import dev.nyx.android.design.Logo
 import dev.nyx.android.design.Nyx
@@ -31,7 +33,7 @@ import dev.nyx.android.design.NyxType
 
 /** The name of the app, and the Mac it is connected to. */
 @Composable
-fun HomeHeader(macName: String, online: Boolean, onMac: () -> Unit, connecting: Boolean = false) {
+fun HomeHeader(macName: String, online: Boolean, onMac: () -> Unit, connecting: Boolean = false, onUsage: (() -> Unit)? = null) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -39,8 +41,17 @@ fun HomeHeader(macName: String, online: Boolean, onMac: () -> Unit, connecting: 
     ) {
         Logo(26.dp, Modifier.debugMenuGesture())
         Text(stringResource(R.string.app_name), style = NyxType.wordmark)
-        MacStatus(macName, online, onMac, Modifier.weight(1f), Alignment.End, connecting)
+        Row(Modifier.weight(1f), Arrangement.End, Alignment.CenterVertically) {
+            UsageButton(onUsage)
+            MacStatus(macName, online, onMac, Modifier.weight(1f, fill = onUsage == null), Alignment.End, connecting)
+        }
     }
+}
+
+/** Beside the Mac, in every arrangement. It is not there for a Mac that does not tell how much is used. */
+@Composable
+fun UsageButton(onUsage: (() -> Unit)?) {
+    if (onUsage != null) GlyphButton(Glyphs.Gauge, stringResource(R.string.usage_open), onUsage)
 }
 
 /** The Mac and whether it can be reached. A tap leads to the settings. */

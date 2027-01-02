@@ -37,6 +37,8 @@ class HomeActions(
     val newSession: ((window: Long) -> Unit)? = null,
     /** What can be done with a tab. Null while the Mac has no way to do it. */
     val tabMenu: TabMenuActions? = null,
+    /** To how much of their limits the agents have used. Null while the Mac does not tell. */
+    val openUsage: (() -> Unit)? = null,
 ) {
     /** In a new tab: what the person chooses, or a shell where the Mac has no more to offer. */
     fun openNew(window: Long) = if (newSession != null) newSession.invoke(window) else newTab(window)

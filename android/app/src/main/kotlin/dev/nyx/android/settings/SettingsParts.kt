@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -52,7 +53,7 @@ internal fun SettingsPage(
 }
 
 @Composable
-internal fun PageBar(title: String, onBack: () -> Unit) = BackBar(onBack, Modifier.padding(vertical = 2.dp)) {
+internal fun PageBar(title: String, onBack: () -> Unit, end: @Composable RowScope.() -> Unit = {}) = BackBar(onBack, Modifier.padding(vertical = 2.dp)) {
     Text(
         title,
         Modifier.padding(start = 4.dp).semantics { heading() },
@@ -60,6 +61,7 @@ internal fun PageBar(title: String, onBack: () -> Unit) = BackBar(onBack, Modifi
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
+    end()
 }
 
 @Composable

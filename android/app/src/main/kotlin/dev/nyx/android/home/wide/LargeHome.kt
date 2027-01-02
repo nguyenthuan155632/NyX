@@ -38,6 +38,7 @@ import dev.nyx.android.home.HomeView
 import dev.nyx.android.home.LoadingHeadline
 import dev.nyx.android.home.MacStatus
 import dev.nyx.android.home.OfflineBanner
+import dev.nyx.android.home.UsageButton
 import dev.nyx.android.home.fadedUnless
 import dev.nyx.android.home.skeletons
 import dev.nyx.android.home.waitingCards
@@ -94,6 +95,7 @@ private fun TabColumn(home: HomeView) = LazyColumn(
                 Modifier.weight(1f).semantics { heading() },
                 style = NyxType.title,
             )
+            UsageButton(home.actions.openUsage)
             MacStatus(home.macName, home.online, home.actions.openSettings, connecting = home.connecting)
         }
     }

@@ -91,7 +91,10 @@ fun SessionChoice.with(form: SessionForm, pick: Pick, value: String?): SessionCh
     return copy(program = program, options = options + (program to picks))
 }
 
-fun SessionProgram.name(words: Words): String = when (program) {
+fun SessionProgram.name(words: Words): String = programName(program, words)
+
+/** One that is new has no other name than its own. */
+fun programName(program: String, words: Words): String = when (program) {
     SessionProgram.SHELL -> words.text(R.string.session_shell)
     SessionProgram.CLAUDE -> words.text(R.string.session_claude)
     SessionProgram.CODEX -> words.text(R.string.session_codex)
