@@ -35,7 +35,7 @@ fun NyxApp(container: AppContainer) {
     val sample by link.sample.collectAsStateWithLifecycle()
     var hadMac by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(state) { if (state.macName != null) hadMac = true }
-    DebugMenuHost(sample, container.findings, container.uploads, container::useSample) {
+    DebugMenuHost(sample, container.findings, container.uploads, container.council, container::useSample) {
         AnimatedContent(
             targetState = state,
             modifier = Modifier.fillMaxSize().background(Nyx.colors.background),

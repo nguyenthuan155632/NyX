@@ -5,6 +5,7 @@
 //! events, replies and errors) can be written as JSON.
 
 mod agent;
+mod council;
 mod dial;
 mod error;
 mod events;

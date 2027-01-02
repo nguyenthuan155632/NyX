@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.council.councilCards
 import dev.nyx.android.design.NyxType
 import dev.nyx.android.home.HomeHeadline
 import dev.nyx.android.home.HomeView
@@ -50,6 +51,7 @@ internal fun LowHome(home: HomeView) = Row(Modifier.fillMaxSize()) {
             home.online -> item(key = "headline") { HomeHeadline(home, style = NyxType.headlineLow) }
         }
         waitingCards(home, Modifier.fadedUnless(home.online))
+        if (home.workspace != null) councilCards(home.councils, Modifier.fadedUnless(home.online))
         if (home.workspace != null) lookCard(home.look, home.now, home.online, Modifier.fadedUnless(home.online))
         item(key = "mac") {
             Row(verticalAlignment = Alignment.CenterVertically) {

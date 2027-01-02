@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.council.councilCards
 import dev.nyx.android.design.ButtonLook
 import dev.nyx.android.design.ButtonSize
 import dev.nyx.android.design.Glyphs
@@ -106,6 +107,7 @@ private fun TabColumn(home: HomeView) = LazyColumn(
     } else {
         val faded = Modifier.fadedUnless(home.online)
         waitingCards(home, faded)
+        councilCards(home.councils, faded)
         lookCard(home.look, home.now, home.online, faded)
         windows(home, modifier = faded)
     }

@@ -33,7 +33,7 @@ pub(crate) fn connect(addr: &str, credentials: &str, app_version: &str, timeout_
         // What serde says of them could have a part of the key in it.
         let credentials: Credentials = serde_json::from_str(credentials).map_err(|_| Failure::new("other", "the stored pairing cannot be read"))?;
         // The app shows these. A Mac that does not have them sends none.
-        let session = Session::connect_knowing(addr, &credentials, app_version, &[feature::AGENT_NOTES], millis(timeout_ms)).map_err(|e| Failure::of(&e))?;
+        let session = Session::connect_knowing(addr, &credentials, app_version, &[feature::AGENT_NOTES, feature::COUNCIL], millis(timeout_ms)).map_err(|e| Failure::of(&e))?;
         let mut fields = json!(session.welcome());
         fields["handle"] = json!(sessions::keep(session));
         Ok(fields)

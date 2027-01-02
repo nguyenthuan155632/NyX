@@ -1,6 +1,9 @@
 //! What the server needs of the app.
 
+use serde_json::Value;
+
 use super::agent::{AgentAnswer, AgentGone, NO_AGENTS, NO_LIKE};
+use super::council::NO_COUNCIL;
 use super::findings::{FindingMark, NO_FINDINGS};
 use super::git::NO_GIT;
 use super::look::NO_LOOK;
@@ -15,8 +18,10 @@ use crate::measure;
 use super::Server;
 use crate::agent::{AgentPage, AgentView, StepDetail};
 use crate::agent_command::AgentCommands;
+use crate::council::CouncilAnswer;
 use crate::findings::{AgentTarget, FindingLines, Review};
 use crate::git::{CommitAnswer, FileDiff, GitDiscarded, GitRefusal, GitStatus, Repo};
+use crate::id::DeviceId;
 use crate::look::{LookAct, LookOffer, LookTarget, Shot};
 use crate::model::Workspace;
 use crate::picture::{self, Mime, Picture};
@@ -391,6 +396,42 @@ pub trait Host: Send + Sync + 'static {
     fn look_act(&self, target: LookTarget, act: LookAct) -> Result<(), String> {
         let _ = (target, act);
         Err(NO_LOOK.into())
+    }
+
+    /// The Councils that a phone may see, each as `nyx_council::wire::entry` writes it.
+    /// **One with a pane that is kept on the Mac is not among them**, and is not there
+    /// for any of the next four either: half a discussion tells more than it hides.
+    /// For what is watched this and the next are on a thread that is only there for
+    /// Councils.
+    ///
+    /// A host that does all five has [`feature::COUNCIL`](crate::feature::COUNCIL).
+    fn councils(&self) -> Result<Vec<Value>, String> {
+        Err(NO_COUNCIL.into())
+    }
+    /// One of them, as `nyx_council::wire::whole` writes it. Without a `branch` it is the
+    /// first one. The ids here and below are from the phone: there may be none with them.
+    fn council(&self, council: &str, branch: Option<&str>) -> Result<Value, String> {
+        let _ = (council, branch);
+        Err(NO_COUNCIL.into())
+    }
+    /// What `nyx_council::wire::phone_turns` gives. An empty `decision` is the open talk.
+    fn council_turns(&self, council: &str, branch: Option<&str>, decision: &str, before: Option<u64>, count: u32) -> Result<Value, String> {
+        let _ = (council, branch, decision, before, count);
+        Err(NO_COUNCIL.into())
+    }
+    /// What `nyx_council::wire::phone_thing` gives.
+    fn council_thing(&self, council: &str, branch: Option<&str>, id: &str, from: u64, max: u32) -> Result<Value, String> {
+        let _ = (council, branch, id, from, max);
+        Err(NO_COUNCIL.into())
+    }
+    /// Do what the person tapped on the phone `device`. `body` is for
+    /// `nyx_council::wire::phone_act`. What the rules refuse is an answer too, one of
+    /// [`CouncilAnswer::refused`]; an error is only for what never came to them, as the
+    /// phone may then not ask about it again. It may return before what follows from the
+    /// act is done, and has [`Server::council_changed`] called then.
+    fn council_act(&self, device: DeviceId, council: &str, body: &Value) -> Result<CouncilAnswer, String> {
+        let _ = (device, council, body);
+        Err(NO_COUNCIL.into())
     }
 
     /// The picture of a note, which is the file `bytes`, scaled down as in

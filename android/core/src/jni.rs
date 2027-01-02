@@ -6,7 +6,7 @@ use jni::objects::{JObject, JString};
 use jni::sys::jlong;
 use jni::{Env, EnvUnowned, JValue, jni_sig, jni_str};
 
-use crate::calls;
+use crate::{calls, taps};
 
 /// Run `work` and give Java the string that it gives, or null for `None`. Null
 /// too when Java could not give or take a string.
@@ -109,4 +109,9 @@ pub extern "system" fn Java_dev_nyx_android_link_real_Native_close<'a>(_env: Env
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_nyx_android_link_real_Native_parsePairingLink<'a>(env: EnvUnowned<'a>, _this: JObject<'a>, text: JString<'a>) -> JString<'a> {
     string(env, |env| Ok(Some(calls::parse_pairing_link(&text.try_to_string(env)?))))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_nyx_android_link_real_Native_councilTaps<'a>(env: EnvUnowned<'a>, _this: JObject<'a>, kept: JString<'a>, step: JString<'a>) -> JString<'a> {
+    string(env, |env| Ok(Some(taps::council_taps(&kept.try_to_string(env)?, &step.try_to_string(env)?))))
 }

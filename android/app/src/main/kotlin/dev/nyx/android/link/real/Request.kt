@@ -9,6 +9,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
+import kotlinx.serialization.json.JsonElement
 
 /** What the app asks of the Mac, as the protocol writes it. `docs/remote.md` says what each of them does. */
 @OptIn(ExperimentalSerializationApi::class)
@@ -331,4 +332,27 @@ internal sealed interface Request {
     @Serializable
     @SerialName("notes_clear")
     data object NotesClear : Request
+
+    /** All Councils, or one of them, in the branch [branch] when it is not the main one. */
+    @Serializable
+    @SerialName("council_watch")
+    data class CouncilWatch(val council: String? = null, val branch: String? = null) : Request
+
+    @Serializable
+    @SerialName("council_unwatch")
+    data class CouncilUnwatch(val council: String? = null, val branch: String? = null) : Request
+
+    @Serializable
+    @SerialName("council_turns")
+    data class CouncilTurns(val council: String, val branch: String? = null, val decision: String, val before: Long? = null, val count: Int) : Request
+
+    /** [max] bytes of one thing, as JSON, from byte [from] on. */
+    @Serializable
+    @SerialName("council_thing")
+    data class CouncilThing(val council: String, val branch: String? = null, val thing: String, val from: Long, val max: Int) : Request
+
+    /** The library makes these. [op] is the same when it is sent again. */
+    @Serializable
+    @SerialName("council_act")
+    data class CouncilAct(val council: String, val op: String, val made: Long, val branch: String? = null, @SerialName("do") val what: JsonElement) : Request
 }

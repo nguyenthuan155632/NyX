@@ -32,6 +32,9 @@ internal interface Core {
     suspend fun close(handle: Long)
 
     suspend fun parsePairingLink(text: String): Answer<PairingLink>
+
+    /** What becomes of what was done to Councils here, [kept] as the last [CouncilStepped.taps] or empty, by a [step]. Nothing is sent by it. */
+    suspend fun councilTaps(kept: String, step: CouncilStep): Answer<CouncilStepped>
 }
 
 internal sealed interface Answer<out T> {

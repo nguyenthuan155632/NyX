@@ -15,6 +15,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
+import dev.nyx.android.council.CouncilEntries
+import dev.nyx.android.council.councilCards
 import dev.nyx.android.design.Banner
 import dev.nyx.android.design.Glyphs
 import dev.nyx.android.design.NyxType
@@ -53,6 +55,7 @@ fun WorkspaceScreen(
     notKnown: Boolean = false,
     look: LookEntry? = null,
     connecting: Boolean = false,
+    councils: CouncilEntries? = null,
 ) {
     val home = HomeView(
         macName, online, lastSeen, tailscaleOff, mismatch, workspace, now, bottom, actions,
@@ -60,6 +63,7 @@ fun WorkspaceScreen(
         onTerminal = actions.openTerminal,
         look = look,
         connecting = connecting,
+        councils = councils,
     )
     val shape = windowShape()
     when {
@@ -122,6 +126,7 @@ internal fun HomeColumn(home: HomeView, modifier: Modifier = Modifier, columns: 
         } else {
             if (home.online) item(key = "headline") { HomeHeadline(home, Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) }
             waitingCards(home)
+            councilCards(home.councils)
             lookCard(home.look, home.now, home.online)
             windows(home, columns)
         }

@@ -30,7 +30,7 @@ use crate::timed::Timed;
 use crate::timing::Timing;
 use crate::topic::Topic;
 use crate::request::Request;
-use crate::wire::{self, Call, FromMac, Reply, Welcome};
+use crate::wire::{self, Call, FromMac, Reply, Welcome, feature};
 
 /// How a paired phone proves which one it is. `key` is a secret.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +132,9 @@ impl Session {
     /// in the order in which this is called, so several can be on their way at
     /// once: that takes one round trip, not one for each.
     pub fn send(&self, request: Request) -> Result<Pending<'_>, RequestError> {
+        if request.is_of_council() && !self.welcome.has(feature::COUNCIL) {
+            return Err(RequestError::NotSent("the NyX on the Mac has no Council".into()));
+        }
         let id = self.inner.fresh();
         let message = wire::bytes(&Call { id, request: &request });
         if message.len() > MAX_MESSAGE {

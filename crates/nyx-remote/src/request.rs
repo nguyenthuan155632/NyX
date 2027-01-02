@@ -1,6 +1,7 @@
 //! Everything a phone can ask.
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::git::GitRefusal;
 use crate::key::TermKey;
@@ -235,6 +236,57 @@ pub enum Request {
     FindingsWatch,
     /// Send them no more.
     FindingsUnwatch,
+    /// Send the list of Councils now and whenever it changes, or with `council`
+    /// that one, as its `branch` has it: without one as the first, `main`.
+    CouncilWatch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        council: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// Send it no more.
+    CouncilUnwatch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        council: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    /// The up to `count` turns about the point `decision` just before the one
+    /// with the `seq` `before`, or the newest. An empty `decision` is the open
+    /// talk. The reply has `{"decision":…,"turns":[…],"more":…}`.
+    CouncilTurns {
+        council: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        decision: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+        count: u32,
+    },
+    /// A piece of one thing in full, such as `d3`, `e1` or `plan`: the reply has
+    /// `{"id":…,"from":…,"bytes":…,"part":"…"}`, and all parts together are JSON.
+    CouncilThing {
+        council: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        /// Its name. Not `id`, which is that of the request.
+        thing: String,
+        from: u64,
+        max: u32,
+    },
+    /// Do something for the person. `op` names this one intent: what comes again
+    /// under the same is done once. `made` is when it was tapped, in
+    /// milliseconds since 1970. The reply has a
+    /// [`CouncilAnswer`](crate::CouncilAnswer), also when it was refused.
+    CouncilAct {
+        council: String,
+        op: String,
+        made: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        #[serde(rename = "do")]
+        act: Value,
+    },
     /// What can be looked at now. The reply has a list of
     /// [`LookOffer`](crate::LookOffer).
     LookTargets,

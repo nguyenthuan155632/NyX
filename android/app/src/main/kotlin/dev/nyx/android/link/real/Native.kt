@@ -38,4 +38,6 @@ internal object Native {
     external fun close(handle: Long)
 
     external fun parsePairingLink(text: String): String?
+
+    external fun councilTaps(kept: String, step: String): String?
 }

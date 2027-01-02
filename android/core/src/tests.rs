@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use crate::calls;
 
 mod look;
+mod taps;
 mod upload;
 
 /// Longer than anything here takes.

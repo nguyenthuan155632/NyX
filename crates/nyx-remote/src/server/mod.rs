@@ -5,6 +5,7 @@ mod agent;
 mod agents;
 mod book;
 mod connection;
+mod council;
 mod desk;
 mod devices;
 mod dispatch;
@@ -148,6 +149,7 @@ impl Server {
         shared.spawn("remote terminals", |shared| pump::run(&shared))?;
         shared.spawn("remote git", |shared| shared.git.run(&shared))?;
         shared.spawn("remote findings", |shared| shared.findings.run(&shared))?;
+        shared.spawn("remote councils", |shared| shared.councils.run(&shared))?;
         shared.spawn("remote looks", |shared| shared.gaze.run(&shared))?;
         shared.spawn("remote listener", move |shared| listen::run(&shared, &listener))?;
         Ok(server)
@@ -230,6 +232,20 @@ impl Server {
         self.shared.findings.changed(&Topic::Findings);
     }
 
+    /// Something in the Council with this id may have changed, in any branch of it.
+    /// As cheap as [`git_changed`](Self::git_changed). Whether the list has to say
+    /// something else is for [`councils_changed`](Self::councils_changed), which
+    /// is right to call each time as well.
+    pub fn council_changed(&self, council: &str) {
+        self.shared.councils.changed_where(|topic| matches!(topic, Topic::Council { council: other, .. } if other == council));
+    }
+
+    /// Another Council may be there, one less, or one needs the person for
+    /// something else. Also when a pane was kept on the Mac, or is no more.
+    pub fn councils_changed(&self) {
+        self.shared.councils.changed(&Topic::Councils);
+    }
+
     /// `target` looks different now, so a phone that looks at it need not wait
     /// for the next time that it is looked at anyway. After what a phone did to
     /// a page, for one. Right to call too often: the host is asked for a shot at
@@ -309,6 +325,7 @@ impl Server {
             self.shared.terms.stop();
             self.shared.git.stop();
             self.shared.findings.stop();
+            self.shared.councils.stop();
             self.shared.gaze.stop();
             // Only once: later the port may be somebody else's.
             listen::wake(self.port);

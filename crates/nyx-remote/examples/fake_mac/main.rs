@@ -16,13 +16,14 @@
 //! It says what happens on its output, and takes commands on its input:
 //! `open` and `close` for pairing, `devices`, `note` for one more, `takeback` for the last
 //! of what waits while the agent works, as if it was edited at the Mac, `usage` to sign Codex out or in again, for what is said
-//! of its limits, and `quit`. The paired phones are kept in the folder for temporary files,
+//! of its limits, `council` to have its two agents word anew what they do not agree on, and `quit`. The paired phones are kept in the folder for temporary files,
 //! so they stay paired when it is started again.
 
 mod album;
 mod asides;
 mod changes;
 mod commands;
+mod council;
 mod gallery;
 mod helper;
 mod projects;
@@ -43,7 +44,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::Value;
 
 use nyx_remote::{
-    AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, Closing, CommitAnswer, FileDiff, FindingLines,
+    AgentAnswer, AgentAsk, AgentChange, AgentCommands, AgentGone, AgentPage, AgentStatus, AgentTarget, AgentView, CloseAnswer, Closing, CommitAnswer, CouncilAnswer, DeviceId, FileDiff, FindingLines,
     FindingMark, GitDiscarded, GitRefusal, GitStatus, Host, Kind, Layout, LookAct, LookOffer, LookTarget, NewSession, Note, Notice, Options, Pane, Picture, Repo, Review, Server, SessionOptions, Shot, State, StepDetail, Tab, TabCloseAnswer, TermColor, TermGone,
     TermHistory, TermInput, TermScreen, TermStatus, Upload, Usage, Window, Workspace, Workspaces, feature, pairing_link,
 };
@@ -77,6 +78,7 @@ enum Wake {
     Git(String),
     Findings,
     Look,
+    Council,
     Notice(Notice),
     Command(String),
 }
@@ -89,6 +91,7 @@ struct FakeMac {
     started: sessions::Started,
     projects: projects::Projects,
     meter: usage::Meter,
+    council: council::Council,
     /// To the agent.
     said: Mutex<Sender<Said>>,
     changes: Mutex<Changes>,
@@ -240,6 +243,31 @@ impl Host for FakeMac {
     fn usage(&self, fresh: bool, _gone: &(dyn Fn() -> bool + Sync)) -> Result<Usage, String> {
         println!("request: how much is used, anew: {fresh}");
         Ok(self.meter.told(fresh))
+    }
+
+    fn councils(&self) -> Result<Vec<Value>, String> {
+        Ok(self.council.entries())
+    }
+
+    fn council(&self, council: &str, branch: Option<&str>) -> Result<Value, String> {
+        self.council.whole(council, branch)
+    }
+
+    fn council_turns(&self, council: &str, branch: Option<&str>, decision: &str, before: Option<u64>, count: u32) -> Result<Value, String> {
+        println!("request: {count} turns about {decision:?} before {before:?}");
+        self.council.turns(council, branch, decision, before, count)
+    }
+
+    fn council_thing(&self, council: &str, branch: Option<&str>, id: &str, from: u64, max: u32) -> Result<Value, String> {
+        println!("request: {id} of the Council from byte {from}");
+        self.council.thing(council, branch, id, from, max)
+    }
+
+    fn council_act(&self, _device: DeviceId, council: &str, body: &Value) -> Result<CouncilAnswer, String> {
+        let answer = self.council.act(council, body);
+        println!("request: {body} in the Council: {answer:?}");
+        self.wake(Wake::Council);
+        answer
     }
 
     fn new_session(&self, new: &NewSession) -> Result<u64, String> {
@@ -570,8 +598,8 @@ fn main() -> io::Result<()> {
     let host = Arc::new(FakeMac {
         features: match () {
             () if has("--bare") => &[],
-            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::USAGE, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
-            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::USAGE, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
+            () if has("--pictures-only") => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::USAGE, feature::COUNCIL, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD],
+            () => &[feature::TERM, feature::TERM_PICTURES, feature::AGENT, feature::AGENT_LIKE, feature::AGENT_NOTES, feature::NEW_SESSION, feature::WORKSPACES, feature::USAGE, feature::COUNCIL, feature::TAB_MENU, feature::GIT, feature::GIT_DISCARD, feature::FINDINGS, feature::LOOK, feature::UPLOAD, feature::UPLOAD_FILES],
         },
         workspace: Mutex::new(workspace()),
         shells: Mutex::new(shells()),
@@ -579,6 +607,7 @@ fn main() -> io::Result<()> {
         started: sessions::Started::default(),
         projects: projects::Projects::default(),
         meter: usage::Meter::default(),
+        council: council::Council::default(),
         said: Mutex::new(said),
         changes: Mutex::new(Changes::new()),
         reviews: Arc::new(Mutex::new(Reviews::new())),
@@ -624,6 +653,10 @@ fn main() -> io::Result<()> {
             Wake::Sub(item, change) => server.agent_sub_changed(AGENT, &item, change),
             Wake::Git(repo) => server.git_changed(&repo),
             Wake::Findings => server.findings_changed(),
+            Wake::Council => {
+                server.council_changed(council::ID);
+                server.councils_changed();
+            }
             Wake::Look => {
                 server.look_changed(LookTarget::pane(PAGE));
                 server.look_changed(LookTarget::window(1));
@@ -644,9 +677,13 @@ fn main() -> io::Result<()> {
                 "note" => send_note(&server, &mut notes),
                 "takeback" => drop(mac.say(Said::TakeBack)),
                 "usage" => println!("Codex is signed {}", if mac.meter.turn() { "out" } else { "in" }),
+                "council" => {
+                    println!("the point is {} now", mac.council.go_on());
+                    mac.wake(Wake::Council);
+                }
                 "quit" => break,
                 "" => {}
-                other => println!("no command {other:?}: open, close, devices, note, takeback, usage or quit"),
+                other => println!("no command {other:?}: open, close, devices, note, takeback, usage, council or quit"),
             },
         }
     }

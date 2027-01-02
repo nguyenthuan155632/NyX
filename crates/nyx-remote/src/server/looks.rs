@@ -10,6 +10,7 @@ use super::dispatch::Then;
 use super::shared::Shared;
 use super::terminal::Outcome;
 use super::watches::Watches;
+use crate::council;
 use crate::findings::{tidy_reviews, tidy_targets};
 use crate::git::tidy_repos;
 use crate::limits::MAX_WATCHED;
@@ -28,6 +29,7 @@ impl Shared {
         match topic {
             Topic::GitRepos | Topic::GitStatus(_) => Some(&self.git),
             Topic::Findings => Some(&self.findings),
+            Topic::Councils | Topic::Council { .. } => Some(&self.councils),
             Topic::Look(_) => None,
         }
     }
@@ -52,6 +54,11 @@ pub(crate) fn look(shared: &Shared, topic: &Topic) -> Result<FromMac, String> {
             let agents = shared.host.findings_agents().map(tidy_targets).unwrap_or_default();
             Ok(FromMac::Findings { reviews: Loaded::new(Ok(reviews), at), agents })
         }
+        Topic::Councils => shared.host.councils().map(|all| FromMac::Councils { councils: Loaded::new(Ok(council::tidy_list(all)), at) }),
+        Topic::Council { council, branch } => {
+            let view = council::tidy(shared.host.council(council, branch.as_deref())?)?;
+            Ok(FromMac::Council { council: council.clone(), branch: branch.clone(), view: Loaded::new(Ok(view), at) })
+        }
         Topic::Look(_) => Err(BY_THE_CLOCK.into()),
     }
 }
@@ -63,6 +70,8 @@ pub(crate) fn failed(topic: &Topic, error: String) -> Option<FromMac> {
         Topic::GitRepos => None,
         Topic::GitStatus(repo) => Some(FromMac::GitStatus { repo: repo.clone(), status: Loaded::new(Err(error), 0) }),
         Topic::Findings => Some(FromMac::Findings { reviews: Loaded::new(Err(error), 0), agents: Vec::new() }),
+        Topic::Councils => Some(FromMac::Councils { councils: Loaded::new(Err(error), 0) }),
+        Topic::Council { council, branch } => Some(FromMac::Council { council: council.clone(), branch: branch.clone(), view: Loaded::new(Err(error), 0) }),
         Topic::Look(target) => Some(FromMac::LookFailed { target: *target, error }),
     }
 }

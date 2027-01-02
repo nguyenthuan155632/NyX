@@ -30,7 +30,7 @@ internal class ScriptedMac : Core {
 
     /** What it calls its run. */
     var run: String? = null
-    var features = listOf("term", "term_pictures", "agent", "git", "findings", "look", "upload", "upload_files", "git_discard", "agent_like", "new_session", "workspaces", "tab_menu", "usage")
+    var features = listOf("term", "term_pictures", "agent", "git", "findings", "look", "upload", "upload_files", "git_discard", "agent_like", "new_session", "workspaces", "tab_menu", "usage", "council")
 
     /** What it says to a request. */
     var replies: (Request) -> Answer<JsonElement> = { Answer.Ok(JsonNull) }
@@ -149,6 +149,14 @@ internal class ScriptedMac : Core {
         LAN_LINK -> Answer.Ok(PairingLink(listOf("192.168.1.20:47600"), "K7MPQ2", "Studio"))
         else -> failed(CoreError.OTHER)
     }
+
+    /** What the library makes of an act is tested there; this knows as much of it as the link needs. */
+    override suspend fun councilTaps(kept: String, step: CouncilStep): Answer<CouncilStepped> {
+        steps += step
+        return tapRules(kept, step)
+    }
+
+    val steps = mutableListOf<CouncilStep>()
 
     private fun failed(kind: String) = Answer.Failed(CoreError(kind))
 

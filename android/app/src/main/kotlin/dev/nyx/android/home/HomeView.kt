@@ -5,6 +5,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import dev.nyx.android.R
+import dev.nyx.android.council.CouncilEntries
 import dev.nyx.android.home.tabs.TabMenuActions
 import dev.nyx.android.link.AskAnswers
 import dev.nyx.android.link.LinkState
@@ -77,6 +78,8 @@ internal class HomeView(
     val look: LookEntry? = null,
     /** The first try since the app was started is under way. */
     val connecting: Boolean = false,
+    /** The Councils, when the Mac has any. */
+    val councils: CouncilEntries? = null,
 ) {
     val waiting: List<WaitingPane> = workspace?.waitingPanes().orEmpty()
 
@@ -93,5 +96,6 @@ internal class HomeView(
         onTerminal = { _, tab, pane -> choose(tab, pane) },
         look = look,
         connecting = connecting,
+        councils = councils,
     )
 }

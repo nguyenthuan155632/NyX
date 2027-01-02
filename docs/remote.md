@@ -430,6 +430,7 @@ for the wait for a commit message, and counts among the 16 that all phones have 
 | `git` | [The repositories](#the-repositories) |
 | `git_discard` | [Discarding changes](#discarding-changes) there |
 | `findings` | [The reviews](#the-reviews) |
+| `council` | [The Councils](#the-councils): every request that begins with `council_`. Only for a phone that `knows` it |
 | `look` | [Looking at the Mac](#looking-at-the-mac) |
 | `upload` | [Pictures and files from a phone](#pictures-and-files-from-a-phone): the pictures |
 | `upload_files` | The same for any other file |
@@ -448,7 +449,7 @@ cannot read, such as a new type of item.
   always saw.
 - Left out it is empty. A Mac from before there was `knows` passes over it, and has no such feature.
 - A name that the Mac does not know is passed over, so a phone names all that it knows each time.
-- So far there is one: `agent_notes`.
+- So far there are two: `agent_notes` and `council`.
 
 #### The run of NyX
 
@@ -1392,6 +1393,61 @@ are empty when they could not be read.
 When the reviews are more than may be sent, the oldest are left out, and the last findings of
 the oldest one that is there. The app has no place to say so, and nothing does.
 
+## The Councils
+
+A Mac with the feature `council` has its Councils, in which agents settle something together
+and the person decides what they cannot. Both ends have to name it: a phone without `council`
+in its [`knows`](#what-a-phone-knows) is refused each of these and is sent nothing, and an app
+asks nothing of a Mac that does not have the name.
+
+| Request | What it does | `result` |
+| --- | --- | --- |
+| `{"t":"council_watch","id":2}` | Sends the list of Councils now and whenever it changes | |
+| `{"t":"council_watch","id":3,"council":"cn_7k2m9p4x","branch":"f1"}` | Sends that one in the same way, as the branch has it. Left out it is `main` | |
+| `{"t":"council_unwatch","id":4,"council":"cn_7k2m9p4x"}` | Sends it no more, or the list when `council` is left out | |
+| `{"t":"council_turns","id":5,"council":"cn_7k2m9p4x","decision":"d3","before":88,"count":20}` | Reads the turns about a point just before the one with that `seq`, or the newest without `before`. An empty `decision` is the open talk | `{"decision":"d3","turns":[…],"more":true}` |
+| `{"t":"council_thing","id":6,"council":"cn_7k2m9p4x","thing":"e1","from":0,"max":65536}` | Reads one thing in full, such as `d3`, `e1`, `t1` or `plan`, piece by piece | `{"id":"e1","from":0,"bytes":1204,"part":"…"}`. All parts together are JSON |
+| `{"t":"council_act","id":7,"council":"cn_7k2m9p4x","op":"op_…","made":1790000000123,"do":"pause"}` | Does something for the person. `op` names this one intent, and `made` is when it was tapped, in milliseconds since 1970. `branch` is as above | [An answer](#an-act), also when it is refused |
+
+```
+{"t":"councils","councils":{"type":"ready","value":[{"id":"cn_7k2m9p4x","seq":88,"title":"…","phase":"discussion","need":{"is":"decide","on":"d3","waits":6,"of":1}}],"readAt":1800000000}}
+{"t":"council","council":"cn_7k2m9p4x","view":{"type":"ready","value":{…},"readAt":1800000000}}
+```
+
+Both have a `Loaded`, as the status of a repository is, and only the newest of each is sent. What is in it is made by
+`nyx-council`, in [`src/wire/phone.rs`](../crates/nyx-council/src/wire/phone.rs): the crate of the
+remote knows none of the rules and passes it on. It puts the Council for which most waits first. In
+the list what is usual is left out: `need` when nothing is asked, and `paused` and `closed` when they are not so.
+
+A Council with a pane that is kept on the Mac is in no list, and every request for it is refused as
+if there was none.
+
+### An act
+
+`do` is what the rules call it, such as `"pause"` or
+`{"rule":{"decision":"d3","revision":{"n":2,"hash":"9f2c41…"},"yes":true}}`. What binds names the wording or the
+plan that the person had in front of them, by its whole hash.
+
+```
+{"ok":true,"seq":89}
+{"ok":false,"error":"stale","say":"The plan is another one now, so nothing was approved. Look at what changed.","now":{"plan":"7be2…","n":3,"changed":["d3"]}}
+```
+
+`again` is there when it was done before under the same `op`, `revision` when the act made a wording, and
+`retry` when the same may be sent once more. A reply that is not `ok` means that the act never came to the rules.
+
+### When no answer comes
+
+A tap just before the link goes may have arrived or not. `CouncilTaps` keeps each until there is an
+answer, and the app keeps that over its own end:
+
+1. Before it is sent, it is kept with its `op`.
+2. Without an answer it is *lost*. Nothing sends it again by itself.
+3. The link is back, and the state of the Council comes first. What was done after all goes now. What names
+   something that is in force no more is *stale*, and cannot be sent again.
+4. For the rest the person is asked. Sent again it has the same `op`, so it is done once.
+5. After a day the Mac takes it no more: `old`. If the person still wants it, it is a new act with an `op` of its own.
+
 ## Looking at the Mac
 
 A Mac with the feature `look` sends pictures of a pane, of a window of NyX or of a whole
@@ -1569,6 +1625,12 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | Reviews | 50, and 2 MiB together |
 | Findings of a review, or named at once | 500 |
 | Agents that can be asked, reviewers of a review | 100 |
+| Councils in the list | 50, those for which most waits |
+| A whole Council | 64 KiB, or it is not shown; those of NyX have less than 40,000 bytes |
+| Turns of a discussion in one reply | 20, and 1 MiB together |
+| A piece of a long text of a Council | 64 KiB |
+| An act in one | 64 KiB, and 80 bytes for a name in it |
+| Acts that a phone keeps without an answer | 32 |
 | Text of a request to repair | 512 KiB, then it is cut |
 | Requests that take long, under way for one connection | 4, and 4 that start a session |
 | of them for all together, with those whose connection is gone | 16, and 16 that start a session |
@@ -1601,7 +1663,7 @@ out. [`nyx remote show`](command-line.md#show-something-on-the-phones) hands it 
 | From pairing to the first connection of a phone | 10 minutes, then it is not paired |
 | `ping` of an idle phone | every 15 seconds |
 | Looks at the workspace | at most 5 a second for all phones together, and none while no phone watches. A phone that begins to watch does not wait for its first |
-| Looks at a repository, or at the reviews | at most 5 a second for each, for all phones together, and none while no phone watches it |
+| Looks at a repository, at the reviews, or at a Council | at most 5 a second for each, for all phones together, and none while no phone watches it |
 | Pictures of what a phone watches | one in 500 milliseconds at most, in 2 seconds when it does not say. None while no phone watches |
 | Looks at the screen of a pane | at most 30 a second for all phones together, and always one after the last change. None while no phone has it open |
 
@@ -1776,6 +1838,8 @@ In the crate:
 | Change what a phone has of git | [`src/git.rs`](../crates/nyx-remote/src/git.rs), and [`src/server/git.rs`](../crates/nyx-remote/src/server/git.rs) for what is checked first | As for the workspace, and `Git.kt` has to have it too. What the app gives no default is written also when it is null | `tests/git_wire.rs`, `tests/git.rs` |
 | Change what a phone has of the reviews | [`src/findings.rs`](../crates/nyx-remote/src/findings.rs), and [`src/server/findings.rs`](../crates/nyx-remote/src/server/findings.rs) for what is checked first | As for git, with `Findings.kt` | `tests/findings_wire.rs`, `tests/findings.rs` |
 | Let a phone watch something else as a whole | A `Topic` in [`src/topic.rs`](../crates/nyx-remote/src/topic.rs), and how it is read in [`src/server/looks.rs`](../crates/nyx-remote/src/server/looks.rs). When it is, and for whom, is in [`src/server/watches.rs`](../crates/nyx-remote/src/server/watches.rs) | What was asked for earlier never takes the place of what was asked for later | `a_status_that_is_watched_comes_now_and_when_it_changes` |
+| Change what a phone has of a Council, or does there | [`src/server/council.rs`](../crates/nyx-remote/src/server/council.rs) for what is checked first, and `nyx-council` for all that is in it | This crate has none of the rules. Nothing for a phone that does not know the feature | `cargo test -p nyx-remote council` |
+| Change what becomes of a tap without an answer | [`src/council_taps.rs`](../crates/nyx-remote/src/council_taps.rs) | Nothing is sent again by itself, and never before the Council was seen | `tests/council_taps.rs` |
 | Change what can be looked at, or what is done to a page | [`src/look.rs`](../crates/nyx-remote/src/look.rs), and [`src/server/look.rs`](../crates/nyx-remote/src/server/look.rs) for what is checked first | The words of the host reach the phone as they are. What is private is for the host to keep | `tests/look_wire.rs`, `tests/look.rs` |
 | Change when a picture is taken, and for whom | [`src/server/plan.rs`](../crates/nyx-remote/src/server/plan.rs), which has no clock, and its thread in [`src/server/gaze.rs`](../crates/nyx-remote/src/server/gaze.rs) | Nobody asks the host while nobody watches | `tests/look_plan.rs`, `tests/look_flow.rs` |
 | Change what a note has, or how many are kept | [`src/note.rs`](../crates/nyx-remote/src/note.rs) and [`src/server/notes.rs`](../crates/nyx-remote/src/server/notes.rs) | Whoever sends one waits for no phone. Only what is a picture is taken for one | `tests/notes.rs` |

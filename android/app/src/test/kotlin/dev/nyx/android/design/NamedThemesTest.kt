@@ -98,6 +98,17 @@ class NamedThemesTest {
         assertEquals(emptyList<Any>(), poor)
     }
 
+    /** The seats of a Council are told apart by more than colour, but their names are written in it. */
+    @Test
+    fun `the colours of both seats can be read on a card and on the page`() {
+        val all = themes.map { (choice, palette) -> "$choice" to palette.colors } + ("light" to LightColors) + ("dark" to DarkColors)
+        val poor = all.flatMap { (name, colors) ->
+            listOf(colors.seatA, colors.seatB).flatMap { listOf(contrast(it, colors.card), contrast(it, colors.background)) }.filter { it < 4.5f }.map { name to it }
+        }
+        assertEquals(emptyList<Any>(), poor)
+        assertEquals(emptyList<String>(), all.filter { (_, colors) -> colors.seatA == colors.seatB }.map { it.first })
+    }
+
     /** The first is black, which programs use as a ground. */
     @Test
     fun `the colours of a terminal can be read in it`() = check(4.5f) { palette ->
