@@ -87,7 +87,10 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
     }
 
     override suspend fun picture(pane: Long, item: String, picture: String, maxSide: Int, sub: String?): Loaded<PictureData> =
-        wire.picture(Request.AgentPicture(pane, item, picture, maxSide, sub))
+        when (val answer = wire.picture(Request.AgentPicture(pane, item, picture, maxSide, sub))) {
+            is Loaded.Failed -> answer.copy(gone = NO_PICTURE in answer.message)
+            else -> answer
+        }
 
     override suspend fun startLike(pane: Long): Long? = wire.scope.async {
         wire.read<Started>(wire.words.text(R.string.do_start_a_new_session), Request.AgentLike(pane))
@@ -374,6 +377,9 @@ internal class RustAgentLink(private val wire: Wire) : AgentLink {
     private companion object {
         const val AGENT = "agent"
         const val OLDER = 50
+
+        /** What the Mac says of a picture that it does not have any more. */
+        const val NO_PICTURE = "picture is not there any more"
 
         /** Between two looks at subagents that are far above. */
         const val LOOKS_EVERY_MS = 300L

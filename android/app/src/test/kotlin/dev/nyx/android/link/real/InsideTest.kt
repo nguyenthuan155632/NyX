@@ -833,19 +833,21 @@ class InsideTest {
             when {
                 it is Request.AgentPicture && it.picture == "i9:0" -> ok("""{"mime":"image/png","data":"AQID","width":2,"height":1}""")
                 it is Request.AgentPicture && it.picture == "torn" -> ok("""{"mime":"image/png","data":"?"}""")
-                else -> no("the picture is gone")
+                it is Request.AgentPicture && it.picture == "slow" -> Answer.Failed(CoreError(CoreError.TIMED_OUT))
+                else -> no("this picture is not there any more")
             }
         }
         pass()
         val agents = RustAgentLink(link.wire)
-        val read = async { listOf("i9:0", "torn", "gone").map { agents.picture(7, "i9", it, 512) } }
+        val read = async { listOf("i9:0", "torn", "slow", "gone").map { agents.picture(7, "i9", it, 512) } }
         pass()
-        val (picture, torn, gone) = read.await()
+        val (picture, torn, slow, gone) = read.await()
         assertEquals(Request.AgentPicture(7, "i9", "i9:0", 512), asked<Request.AgentPicture>().first())
         assertEquals(listOf<Byte>(1, 2, 3), (picture as Loaded.Ready).value.bytes.toList())
         assertEquals("image/png", picture.value.mime)
-        assertTrue(torn is Loaded.Failed)
-        assertEquals("Couldn’t read the picture: the picture is gone.", (gone as Loaded.Failed).message)
+        assertFalse((torn as Loaded.Failed).gone)
+        assertFalse((slow as Loaded.Failed).gone)
+        assertEquals(Loaded.Failed("Couldn’t read the picture: this picture is not there any more.", gone = true), gone)
     }
 
     @Test

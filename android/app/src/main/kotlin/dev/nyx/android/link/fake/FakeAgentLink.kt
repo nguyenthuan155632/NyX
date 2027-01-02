@@ -63,7 +63,7 @@ class FakeAgentLink(
         delay(PICTURE_MS)
         album[picture]?.let { kept -> kept.bytes?.let { return Loaded.Ready(PictureData(it, kept.mime)) } }
         val ref = playing[pane]?.items?.value?.find { it.id == item }?.pictures?.find { it.id == picture }
-        return if (ref == null) Loaded.Failed("This picture is gone.") else Loaded.Ready(FakePictures.read(ref, maxSide))
+        return if (ref == null) Loaded.Failed("This picture is gone.", gone = true) else Loaded.Ready(FakePictures.read(ref, maxSide))
     }
 
     /** The tab is there at once, and the agent in it after [START_MS]. */

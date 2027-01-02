@@ -440,8 +440,8 @@ name of its file for a `title` if it has one, a `media_type` and its `place`.
   they are told to read. Then there is no picture, and its step stays pending. So
   whoever wants pictures has to let them read more than the largest one takes: 16 MiB
   is enough for a picture of 5 MiB.
-- **Codex** names the file it looked at (`ImageView`), and that is all that is read
-  of it. No rollout with a picture in a prompt or from a tool was at hand, so those
+- **Codex** names the file it looked at (`ImageView`), as a path or, since 0.180, as a
+  `file://` URL, and that is all that is read of it. No rollout with a picture in a prompt or from a tool was at hand, so those
   are left out.
 
 A hook says where the transcript is. Where none spoke, `claude_transcript` gives

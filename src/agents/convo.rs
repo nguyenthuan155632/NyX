@@ -274,12 +274,16 @@ impl Convo {
         self.items.detail(&self.path, id).map_err(|error| cannot(&error))?.ok_or_else(|| "nothing more is known of this step".into())
     }
 
-    /// The bytes of a picture of the item with the id `item`.
+    /// The bytes of a picture of the item with the id `item`. The app on the phone knows by
+    /// these words that one is gone, and does not offer to try again.
     pub fn picture(&self, item: &str, picture: &str) -> Result<Vec<u8>, String> {
         let gone = "this picture is not there any more";
         let at = self.place(item).ok_or(gone)?;
         let picture = self.items.items()[at].pictures().iter().find(|is| is.id == picture).ok_or(gone)?;
-        read_picture(&self.path, picture).map(|read| read.bytes).map_err(|error| format!("the picture cannot be read: {error}"))
+        read_picture(&self.path, picture).map(|read| read.bytes).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => gone.into(),
+            _ => format!("the picture cannot be read: {error}"),
+        })
     }
 
     pub fn agent(&self) -> Agent {

@@ -151,7 +151,7 @@ switch to the terminal are theirs. The rest reads as a chat:
   arrived says so below, and only a tap puts it back. An answer to a question is not shown before the agent has it.
 - What the agent says has no frame: a document in `AgentType.reading`, with headings, lists, quotes, tables and code. A
   table and code scroll sideways in their own box and never widen the page.
-- Steps between two messages are one line in words. Those that were denied, and those that are not done yet, are counted apart. Pictures stand below that line, never inside it. What the agent does
+- Steps between two messages are one line in words. Those that were denied, and those that are not done yet, are counted apart. Pictures stand below that line, never inside it. One that could not be read has the sign to try again, and one that the Mac does not have any more says so instead. What the agent does
   now is the last line, with `WorkingDots`.
 - All quiet lines stand as close as those of a log: the folded line of steps, each step and thought in it, and a notice are
   `Space.quietRow` high, 30 dp, and grow with their words. Two of them have nothing between them. All of the width can be

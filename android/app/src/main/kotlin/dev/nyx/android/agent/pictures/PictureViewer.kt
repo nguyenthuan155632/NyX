@@ -120,7 +120,7 @@ private fun Enlargeable(shot: Shot, pictures: Pictures, online: Boolean, here: B
                     style = NyxType.stateText,
                     color = PictureColors.muted,
                 )
-                QuietButton(stringResource(R.string.retry), reading.again, color = PictureColors.accent)
+                if (!now.gone) QuietButton(stringResource(R.string.retry), reading.again, color = PictureColors.accent)
             }
             Loaded.Loading -> Canvas(
                 Modifier.fillMaxSize().padding(Space.s16).described(stringResource(R.string.agent_picture_reading)),

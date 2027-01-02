@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
@@ -28,6 +29,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.nyx.android.R
 import dev.nyx.android.design.FieldShape
@@ -71,10 +73,12 @@ private fun Thumb(shot: Shot, pictures: Pictures, online: Boolean, more: Int, on
     val side = with(LocalDensity.current) { AloneWidth.roundToPx() }
     val reading = rememberPicture(shot, side, pictures, online)
     val now = reading.now
-    val failed = now is Loaded.Failed
+    val gone = now is Loaded.Failed && now.gone
+    val failed = now is Loaded.Failed && !now.gone
     val name = pictureName(shot)
     val said = when {
         failed -> stringResource(R.string.agent_picture_retry, name)
+        gone -> stringResource(R.string.agent_picture_gone_named, name)
         more > 0 -> pluralStringResource(R.plurals.agent_picture_more, more, name, more)
         else -> name
     }
@@ -89,7 +93,17 @@ private fun Thumb(shot: Shot, pictures: Pictures, online: Boolean, more: Int, on
     ) {
         when (now) {
             is Loaded.Ready -> Image(now.value, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-            is Loaded.Failed -> GlyphIcon(Glyphs.Refresh, 22.dp, colors.muted)
+            is Loaded.Failed -> if (gone) {
+                Text(
+                    stringResource(R.string.agent_picture_gone),
+                    Modifier.padding(Space.s8),
+                    style = NyxType.small,
+                    color = colors.muted,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                GlyphIcon(Glyphs.Refresh, 22.dp, colors.muted)
+            }
             Loaded.Loading -> GlyphIcon(Glyphs.Picture, 22.dp, colors.muted.copy(alpha = 0.5f))
         }
         if (more > 0) {
