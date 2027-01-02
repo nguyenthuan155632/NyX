@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NyX Council states</title><style>:root{--ui:-apple-system,BlinkMacSystemFont,"SF Pro Text",Figtree,"Segoe UI",sans-serif;--mono:"JetBrains Mono",Menlo,ui-monospace,monospace;--serif:Newsreader,"New York",Georgia,serif}
+body{--win:#0B0F1C;--bar:#161922;--tray:#1B1D24;--on:#2C303B;--line:#343845;--hair:rgba(255,255,255,.10);--surf:#121726;--lift:#1A2033;--sealed:#05070D;--text:#DDE3F0;--dim:#9AA3B8;--a:#F2A184;--b:#4FD1B0;--mint:#6FE3B6;--mintfill:#21392F;--need:#FF9E64;--needfill:#33241B;--bad:#FF7A85;--blue:#7FB2FF;--violet:#B79CFF;--add:#16302A;--del:#3A2029;--ink:#0D1712;--page:#08090C;--pagetext:#C9CDD8;--desk:#0F1116;
+margin:0;background:var(--page);color:var(--pagetext);font:13px/1.5 var(--ui);color-scheme:dark;height:100vh;display:grid;grid-template-columns:236px minmax(0,1fr);overflow:hidden}
+body.light{--win:#FBFAF7;--bar:#EDEBE5;--tray:#E3E0D8;--on:#FFFFFF;--line:#C9C5BB;--hair:rgba(0,0,0,.13);--surf:#F3F1EB;--lift:#FFFFFF;--sealed:#E8E5DD;--text:#1D2129;--dim:#565D6C;--a:#A8472A;--b:#0B6B58;--mint:#1F7A5C;--mintfill:#E9F4EE;--need:#9A4B00;--needfill:#F7E7D6;--bad:#B3261E;--blue:#2A5DB0;--violet:#6A48B8;--add:#DDEFE5;--del:#F6DEDC;--ink:#FFFFFF;--page:#E4E2DC;--pagetext:#2A2E37;--desk:#D8D5CD;color-scheme:light}
+*{box-sizing:border-box}
+button{font:inherit;color:inherit;background:transparent;border:0;padding:0;text-align:left;cursor:pointer}
+:focus-visible{outline:2px solid var(--mint);outline-offset:1px}
+/* page around the window */
+#rail{overflow:auto;padding:16px 10px 24px;border-right:1px solid var(--hair)}
+#rail h1{font:600 14px var(--ui);margin:0 8px 2px}#rail p{margin:0 8px 12px;color:var(--dim);font-size:12px}
+#rail h2{font:500 11.5px var(--ui);color:var(--dim);margin:14px 8px 4px}
+#rail .s{display:flex;gap:8px;width:100%;padding:4px 8px;border-radius:6px;font-size:12.5px;line-height:1.35}
+#rail .s i{font:normal 11px/1.55 var(--mono);color:var(--dim);width:16px;flex:none;text-align:right}
+#rail .s:hover{background:var(--tray)}#rail .s[aria-current=true]{background:var(--on);color:var(--text)}
+.sw{display:flex;flex-wrap:wrap;gap:4px;margin:0 6px}.sw button{padding:4px 9px;border-radius:6px;background:var(--tray);font-size:12px}.sw button[aria-pressed=true]{background:var(--mintfill);color:var(--mint)}
+#main{overflow:auto;padding:18px 20px 40px}
+#fit{position:relative;margin:0 auto}
+#stage{width:1440px;height:860px;transform-origin:0 0;position:absolute;left:0;top:0}
+#notes{max-width:980px;margin:18px auto 0;display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:28px}
+#notes h2{font:600 17px/1.3 var(--ui);margin:0 0 4px;color:var(--text)}#notes ol{margin:10px 0 0;padding:0;list-style:none}
+#notes li{display:grid;grid-template-columns:24px 1fr;margin:0 0 7px}#notes li b{font:600 11px/18px var(--mono);color:var(--ink);background:var(--blue);width:18px;height:18px;border-radius:9px;text-align:center}
+#notes table{border-collapse:collapse;width:100%;font-size:12.5px}#notes td{padding:4px 0;border-top:1px solid var(--hair);vertical-align:top}#notes td:first-child{width:92px}
+kbd{font:500 11px var(--mono);padding:1px 5px;border-radius:4px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.pin{position:absolute;z-index:40;font:600 11px/18px var(--mono);color:var(--ink);background:var(--blue);width:18px;height:18px;border-radius:9px;text-align:center;pointer-events:none}
+body.nopins .pin{display:none}
+/* the window */
+.win{position:absolute;inset:0;background:var(--win);color:var(--text);border-radius:14px;border:1px solid var(--line);overflow:hidden;display:grid;grid-template-rows:46px minmax(0,1fr) 52px}
+.title{background:var(--bar);border-bottom:1px solid var(--hair);display:flex;align-items:center;gap:8px;padding:0 12px 0 16px}
+.dots{display:flex;gap:8px;margin-right:14px}.dots i{width:12px;height:12px;border-radius:6px;background:#FF5F57}.dots i:nth-child(2){background:#FEBC2E}.dots i:nth-child(3){background:#28C840}
+.tab{height:30px;display:flex;align-items:center;gap:8px;padding:0 12px;border-radius:9px;font:500 12.5px var(--mono);color:var(--dim)}.tab.on{background:var(--on);color:var(--text)}
+.tray{display:flex;border:1px solid var(--line);border-radius:12px;padding:2px;background:var(--tray)}
+.grow{flex:1}.chip{height:28px;padding:0 10px;border-radius:8px;background:var(--tray);color:var(--dim);font-size:12px;display:inline-flex;align-items:center;gap:7px}.chip kbd{border:0;padding:0}
+.chip.on{background:var(--mintfill);color:var(--mint)}.chip.need{background:var(--needfill);color:var(--need)}.chip svg{display:block}
+.area{display:flex;min-height:0;min-width:0;position:relative}
+.pane{flex:1 1 0;min-width:0;display:flex;flex-direction:column;font:12.5px/20px var(--mono);padding:10px 12px;overflow:hidden;position:relative}
+.pane.quiet{opacity:.9}.pane pre{margin:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.pane .in{margin-top:auto;border-top:1px solid var(--line);padding-top:7px;min-height:30px}
+.pane .in span{display:inline-block;width:8px;height:16px;background:var(--mint);vertical-align:-3px}.pane .in.off span{background:transparent;border:1px solid var(--dim)}
+.pane .who{display:flex;gap:8px;color:var(--dim);margin-bottom:8px}.pane .who b{font-weight:600}
+.status{margin:6px 12px 10px;border-radius:10px;background:var(--bar);border:1px solid var(--line);display:flex;align-items:center;gap:16px;padding:0 12px;font:12.5px var(--mono);color:var(--dim)}
+.status b{font-weight:500;color:var(--ink);background:var(--mint);padding:3px 9px;border-radius:6px}
+.A{color:var(--a)}.B{color:var(--b)}.D{color:var(--dim)}.M{color:var(--mint)}.N{color:var(--need)}.R{color:var(--bad)}.K{color:var(--blue)}.W{color:var(--text)}.V{color:var(--violet)}
+/* the seam */
+.seam{flex:none;position:relative;background:var(--surf);border-inline:1px solid var(--hair);display:flex;flex-direction:column;min-height:0;font:13px/1.45 var(--ui);transition:width .16s ease-out}
+.seam.rest{width:14px;cursor:pointer}.seam.compact{width:176px}.seam.open{width:440px}.seam.focus{flex:1}.seam.sealed.rest{background:var(--sealed)}
+body.calm .seam{transition:none}
+.rows{position:relative;min-height:0}.rest .rows{flex:1;display:flex;flex-direction:column}.rest .rows>div{flex:1}
+svg.thr{position:absolute;left:0;top:0;pointer-events:none;overflow:visible;z-index:1}
+.compact .r{height:58px;padding:10px 10px 0 44px;width:100%;display:block}.compact .r b,.open .r b{font-weight:500}.r small{display:block;color:var(--dim);font-size:11.5px;line-height:1.3}
+.open .r{display:flex;align-items:baseline;gap:8px;width:100%;min-height:29px;padding:5px 14px 4px 54px}.open .r small{margin-left:auto;text-align:right;white-space:nowrap}.open .r b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r.sel{background:var(--lift)}.r:hover{background:var(--lift)}.r small.n{color:var(--need)}.r small.x{color:var(--text)}
+.bound{padding:9px 14px;border-bottom:1px solid var(--hair);color:var(--dim);font-size:12px;display:flex;gap:10px;align-items:center}.bound b{color:var(--text);font-weight:600}.bound span.g{flex:1}
+.compact .bound{display:block;padding:9px 10px}
+.topic{flex:1;min-height:0;display:flex;flex-direction:column;border-top:1px solid var(--hair);background:var(--win)}
+.topic>h3{margin:0;padding:11px 16px 2px;font:600 14.5px/1.35 var(--ui)}.topic>h3 small{font:400 12px var(--ui);color:var(--dim);margin-left:6px}
+.scroll{flex:1;min-height:0;overflow:auto;padding:6px 16px 10px}
+.turn{margin:9px 0;padding-left:11px;border-left:2px solid var(--line)}.turn.a{border-color:var(--a)}.turn.b{border-color:var(--b)}.turn.p{border-color:var(--mint)}.turn.as{border-left-style:dotted}
+.turn>div{font-size:12px;color:var(--dim)}.turn>div b{font-weight:600}.turn p{margin:1px 0 2px}.cite{color:var(--blue);font-size:12px}
+.field{margin:8px 12px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surf);padding:7px 10px;display:flex;gap:9px;align-items:baseline}.field.me{border-color:var(--mint)}.field.priv{border-style:dashed;border-color:var(--a)}
+.field .to{color:var(--dim);white-space:nowrap;font-size:12px}.field .t{flex:1}.caret{display:inline-block;width:1.5px;height:15px;background:var(--mint);vertical-align:-3px}
+.btn{display:inline-flex;gap:8px;align-items:center;height:30px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--lift);font-size:12.5px;white-space:nowrap}.btn.go{background:var(--mint);border-color:var(--mint);color:var(--ink);font-weight:600}.btn.go kbd{color:var(--ink);border-color:currentColor;opacity:.75}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.card{margin:10px 12px;padding:12px 14px;border-radius:10px;background:var(--needfill)}.card h4{margin:0 0 6px;font:600 14px/1.35 var(--ui)}.card p{margin:0 0 7px}
+.pad{padding:16px 20px;overflow:auto;min-height:0}.pad h3{margin:0 0 4px;font:600 18px/1.3 var(--ui)}.pad h4{margin:16px 0 5px;font:600 13px var(--ui)}.pad p{margin:0 0 8px;max-width:70ch}
+table.t{border-collapse:collapse;width:100%;font-size:12.5px}table.t td,table.t th{text-align:left;padding:6px 10px 6px 0;border-top:1px solid var(--hair);vertical-align:top;font-weight:400}table.t th{color:var(--dim);border-top:0}table.t .num{font-family:var(--mono);text-align:right;padding-right:18px}
+.opt{display:grid;grid-template-columns:26px 1fr auto;width:100%;gap:4px 8px;padding:8px 10px;border-radius:8px;align-items:baseline}.opt:hover,.opt.on{background:var(--lift)}.opt small{color:var(--dim)}
+code,.code{font:12px/1.55 var(--mono)}.code{display:block;white-space:pre-wrap;background:var(--sealed);border-radius:8px;padding:10px 12px;margin:6px 0}body.light .code{background:#E9E6DE}
+.code .add{display:block;background:var(--add)}.code .del{display:block;background:var(--del)}
+/* the plan in full */
+.plan{display:grid;grid-template-columns:1fr;position:relative}.plan .pr{display:grid;grid-template-columns:236px minmax(0,1fr) 110px minmax(0,1fr);align-items:center;width:100%;min-height:66px;padding:10px 20px;position:relative}
+.plan .pr:hover{background:var(--lift)}.plan .pr .ti b{font-weight:600;display:block}.plan .pr .ti small{color:var(--dim)}.plan .ta{text-align:right}.plan .join{grid-column:2/5;justify-self:center;background:var(--lift);border:1px solid var(--line);border-radius:8px;padding:7px 14px;max-width:440px;text-align:center;z-index:2;position:relative}
+.plan .join.ok{box-shadow:0 0 0 1px var(--text);border-color:var(--text)}.plan .join.over{border-color:var(--need)}.plan .join.me{border-color:var(--mint)}.plan .join.but::after{content:"";position:absolute;right:-6px;top:50%;margin-top:-6px;border:6px solid transparent;border-left-color:var(--b);border-right-width:0}.plan .pr.narrow{grid-template-columns:170px minmax(0,1fr) 90px minmax(0,1fr)}
+.cols{display:flex;min-height:0;flex:1}.cols>*{min-width:0}.side{width:430px;border-left:1px solid var(--hair);display:flex;flex-direction:column;min-height:0}
+.side.topic{flex:none;border-top:0}
+.minds{display:block;width:100%}
+/* pages in a blind round */
+.web{flex:1;min-width:0;background:#FFFFFF;color:#1F2430;font:13px/1.5 var(--ui);display:flex;flex-direction:column}.web .addr{background:var(--bar);color:var(--dim);padding:7px 12px;font:12px var(--mono);display:flex;gap:10px;border-bottom:1px solid var(--hair)}
+.web .b{padding:18px 20px}.web .f{display:flex;gap:6px;margin:10px 0 12px;align-items:center}.web .f button{padding:5px 12px;border-radius:14px;border:1px solid #C9CED8;background:#FFFFFF;color:#1F2430}.web .f button.on{background:#27406F;color:#FFFFFF;border-color:#27406F}.web.y .f button{border-radius:4px}.web li{padding:8px 0;border-top:1px solid #E4E7EC;list-style:none;display:flex;gap:10px}.web ul{margin:0;padding:0}.web li i{font-style:normal;width:58px;color:#5B6272}
+/* phones */
+.phones{position:absolute;inset:0;background:var(--desk);border-radius:14px;display:flex;justify-content:center;gap:54px;align-items:center}
+.ph{--bg:#F8F4EC;--card:#FFFDF8;--ink2:#26221C;--mut:#6B6357;--ac:#A8472A;--on2:#FFFFFF;--sunk:#EEE8DB;--ln:#DDD5C5;--pa:#A8472A;--pb:#0B6B58;--said:#F6E4DB;
+width:372px;height:806px;border-radius:44px;border:9px solid #24221F;background:var(--bg);color:var(--ink2);font:15px/1.45 Figtree,var(--ui);overflow:hidden;display:flex;flex-direction:column;position:relative}
+body:not(.light) .ph{--bg:#141414;--card:#212121;--ink2:#FFFFFF;--mut:#ABABAB;--ac:#F2A184;--on2:#26120A;--sunk:#2B2B2B;--ln:#3A3A3A;--pa:#F2A184;--pb:#4FD1B0;--said:#3A2820;border-color:#3A3A3A}
+.ph .top{padding:30px 16px 8px;display:flex;align-items:center;gap:10px}.ph .top b{font-weight:600;font-size:16px;display:block;line-height:1.25}.ph .top small{color:var(--mut);font-size:13px}
+.ph .bd{flex:1;overflow:auto;padding:4px 14px 12px;min-height:0}.ph .cd{background:var(--card);border:1px solid var(--ln);border-radius:20px;padding:13px 15px;margin:0 0 11px}
+.ph .q{background:var(--ac);color:var(--on2);border-radius:24px;padding:15px 17px;margin:0 0 12px;width:100%;display:block}.ph .q h3,.ph h3.se{font:500 22px/1.22 var(--serif);margin:3px 0 7px}.ph .q small{font-size:13px;font-weight:600}.ph .q p{margin:0;font-size:14px}
+.ph .rr{display:block;width:100%;min-height:50px;padding:6px 0 6px 42px;font-size:15px;line-height:1.3}.ph .rr small{display:block;color:var(--mut);font-size:12.5px}.ph .rows{position:relative}
+.ph .pbtn{display:block;width:100%;height:52px;border-radius:26px;text-align:center;font-weight:600;position:relative;overflow:hidden;margin-top:9px}.ph .pbtn.go{background:var(--ac);color:var(--on2)}.ph .pbtn.out{border:1px solid var(--mut)}.ph .pbtn i{position:absolute;inset:0;background:rgba(0,0,0,.25);width:0}.ph .pbtn span{position:relative}
+.ph .reply{margin:6px 12px 20px;height:52px;border-radius:26px;background:var(--card);border:1px solid var(--ln);display:flex;align-items:center;padding:0 18px;color:var(--mut)}
+.ph .pos{padding:10px 0 10px 12px;border-left:3px solid var(--pa);margin:8px 0}.ph .pos.y{border-color:var(--pb)}.ph .pos b{font-weight:600}.ph .pos p{margin:2px 0 3px}.ph .pos small,.ph .mut{color:var(--mut);font-size:13px}
+.ph .nav{height:60px;border-top:1px solid var(--ln);display:flex;justify-content:space-around;align-items:center;font-size:12px;color:var(--mut)}.ph .nav b{color:var(--ac);font-weight:600}
+@media(max-width:820px){body{display:block;overflow:auto;height:auto}#rail{max-height:38vh;border-right:0;border-bottom:1px solid var(--hair)}#main{padding:12px}#notes{grid-template-columns:1fr}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style></head>
+<body><nav id="rail" aria-label="States"><h1>NyX Council</h1><p>Every state, as a picture with notes. <a href="index.html" style="color:var(--blue)">To the live prototype</a></p>
+<div class="sw"><button data-set="light" aria-pressed="false">Light</button><button data-set="calm" aria-pressed="false">Less motion</button><button data-set="nopins" aria-pressed="true">Numbers</button></div><div id="list"></div></nav>
+<main id="main"><div id="fit"><div id="stage"></div></div><section id="notes" aria-live="polite"></section></main><script>// The figure: one function for the seam, the plan and the phone.
+// box: positioned element whose children [data-k] are the rows; cx: middle; d: how far the threads part.
+const C=v=>`var(--${v})`;
+function threads(box,{cx,d,lanes=['a','b'],blind=false,tight=false,ink='text',ground='surf',need='need',mint='mint'}){
+  const rows=[...box.querySelectorAll(':scope>[data-k]')].map(e=>({k:e.dataset.k,y:e.offsetTop,h:e.offsetHeight}));
+  if(!rows.length)return;
+  const gap=tight?7:11;for(let i=rows.length-1;i>0;i--)if(rows[i].k=='dispute'&&rows[i-1].k=='dispute'&&rows[i].h>gap*3){rows[i-1].h-=gap;rows.splice(i,0,{k:'pinch',y:rows[i].y-gap,h:gap*2});rows[i+1].y+=gap;rows[i+1].h-=gap}
+  const H=box.scrollHeight,[a,b]=lanes.map(C),t=C(ink),near=tight?1:1.2,out=[];
+  const X={agree:[0,0],ok:[-near*1.6,near*1.6],but:[0,0],part:[-d*.38,d*.38],dispute:[-d,d],a:[-d*.38,d],b:[-d,d*.38],open:[-d*.6,d*.6],sealed:[-d,d],me:[0,0],old:[0,0],shaken:[0,0],end:[-d,d],over:[0,d*.8],later:[-d*.5,d*.5],solo:[-d*.7,d*.7],pinch:[-d*.35,d*.35]};
+  const one=k=>['agree','but','ok','me','old','shaken'].includes(k);
+  const line=(D,c,w=1.6,x='')=>out.push(`<path d="${D}" fill="none" stroke="${c}" stroke-width="${w}" stroke-linecap="round" ${x}/>`);
+  const turn=tight?7:11;
+  rows.forEach((r,i)=>{
+    const y0=i?r.y:0,y1=i==rows.length-1?H:r.y+r.h,m=(y0+y1)/2,[xa,xb]=X[r.k].map(v=>cx+v),n=rows[i+1]&&X[rows[i+1].k].map(v=>cx+v);
+    const top=i&&one(rows[i-1].k)!=one(r.k)||i&&X[rows[i-1].k][0]!=X[r.k][0]||i&&X[rows[i-1].k][1]!=X[r.k][1]?turn:0;
+    if(r.k=='sealed'&&box.dataset.wall!=='no')out.push(`<rect x="${cx-d+2}" y="${y0}" width="${2*d-4}" height="${y1-y0}" fill="${C('sealed')}"/>`);
+    const px=i?X[rows[i-1].k].map(v=>cx+v):[xa,xb];
+    const lane=(x,p,c,dash,op='')=>{const g=r.k=='open'?(tight?5:9):0;
+      const s=top&&p!=x?`M${p} ${y0-turn}C${p} ${y0} ${x} ${y0-turn*.2} ${x} ${y0+turn}`:`M${x} ${y0-(i?0:0)}`;
+      const from=top&&p!=x?y0+turn:y0, to=n&&X[rows[i+1].k].some((v,j)=>v!=X[r.k][j])?y1-turn:y1;
+      const body=g?`${s}L${x} ${m-g}M${x} ${m+g}L${x} ${to}`:`${s}L${x} ${Math.max(from,to)}`;
+      line(body,c,1.7,(dash?'stroke-dasharray="5 4" ':'')+op)};
+    const merged=one(r.k);
+    const ca=merged?t:blind?t:a,cb=merged?t:blind?t:b;
+    if(merged&&top&&!one(rows[i-1].k)){ // the two come in with their own colours
+      line(`M${px[0]} ${y0-turn}C${px[0]} ${y0} ${cx} ${y0-turn*.2} ${xa} ${y0+turn}`,blind?t:a,1.7);
+      line(`M${px[1]} ${y0-turn}C${px[1]} ${y0} ${cx} ${y0-turn*.2} ${xb} ${y0+turn}`,blind?t:b,1.7,blind?'stroke-dasharray="5 4"':'');
+      const to=n&&X[rows[i+1].k].some((v,j)=>v!=X[r.k][j])?y1-turn:y1;
+      (r.k=='ok'?[xa,xb]:[cx]).forEach(x=>line(`M${x} ${y0+turn}L${x} ${Math.max(y0+turn,to)}`,t,r.k=='ok'?1.4:2,r.k=='old'?'stroke-dasharray="2 4"':''));
+    }else if(merged&&r.k!='ok'){
+      const to=n&&X[rows[i+1].k].some((v,j)=>v!=X[r.k][j])?y1-turn:y1;
+      line(top?`M${(px[0]+px[1])/2} ${y0-turn}L${cx} ${to}`:`M${cx} ${y0}L${cx} ${to}`,t,2,r.k=='old'?'stroke-dasharray="2 4"':'');
+    }else{ if(r.k=='later'){lane(xa,px[0],ca,true);lane(xb,px[1],cb,true)}else{ lane(xa,px[0],r.k=='over'?t:ca,false,r.k=='b'?'opacity=".45"':''); lane(xb,px[1],cb,blind,r.k=='a'?'opacity=".45"':r.k=='end'?'opacity="0"':'');} }
+    if(r.k=='part')[-1,0,1].forEach(j=>{const y=m+j*(tight?5:7);line(`M${xa} ${y}L${xb} ${y}`,t,1.1)});
+    if(r.k=='but'){out.push(`<path d="M${cx-4} ${m-4}L${cx+4} ${m}L${cx-4} ${m+4}Z" fill="${C(ground)}" stroke="${blind?t:b}" stroke-width="1.4"/>`)}
+    if(r.k=='open'&&!tight)out.push(`<text x="${cx}" y="${m+4}" text-anchor="middle" font-size="12" fill="${C(need)}">?</text>`);
+    if(r.k=='over'||r.k=='me')out.push(`<path d="M${tight?0:Math.max(0,cx-d-4)} ${m}L${cx} ${m}" stroke="${C(mint)}" stroke-width="2.4"/><circle cx="${cx}" cy="${m}" r="${tight?2.4:3.4}" fill="${C(mint)}"/>`);
+    if(r.k=='shaken')out.push(`<path d="M${cx-5} ${m-9}l7 6l-6 5l8 7" fill="none" stroke="${C(ground)}" stroke-width="5"/><path d="M${cx} ${m-11}l4 7l-7 4l7 5l-4 7" fill="none" stroke="${C(need)}" stroke-width="1.8"/>`);
+    if(r.k=='end')out.push(`<path d="M${xb} ${y0}L${xb} ${m}M${xb-3} ${m}L${xb+3} ${m}" stroke="${b}" stroke-width="1.7"/>`);
+  });
+  const svg=`<svg class="thr" width="${cx+d+8}" height="${H}" aria-hidden="true">${out.join('')}</svg>`;
+  box.querySelector(':scope>svg.thr')?.remove();box.insertAdjacentHTML('afterbegin',svg);
+}
+const WORD={agree:'= agreed',ok:'= agreed',but:'=! 1 concern',part:'~ in part',over:'+ yours, Codex objects',dispute:'<> disputed',a:'< only Claude',b:'> only Codex',open:'? open',sealed:'sealed',me:'+ yours',old:'x replaced',shaken:'! shaken',end:'ended'};
+// Representative data. No number here was measured.
+const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const P=[ // the plan of scenario A
+ ['agree','Ids of findings never change'],['agree','The channel the phone has'],['dispute','What is sent'],['part','How many changes may wait'],
+ ['dispute','Who wins when both changed it'],['open','What a refused change looks like'],['b','Only send when reconnecting'],['but','Old phones keep working'],['a','Waiting changes survive a restart']];
+const plan=(...ch)=>P.map((r,i)=>{const c=ch.find(c=>c[0]==i);return c?[c[1],c[2]||r[1]]:r});
+const AGREED=plan([2,'but'],[3,'agree'],[4,'agree'],[5,'over'],[6,'agree'],[7,'agree'],[8,'agree']);
+const SEALED=[['sealed','']];
+const who=(l,n,m,s)=>`<div class="who"><b class="${l}">${n}</b><span>${m}</span><span>${s||''}</span></div>`;
+const pane=(l,name,model,state,body,{foc=false,typed='',title=''}={})=>`<section class="pane ${foc?'':'quiet'}" aria-label="${name}" ${title}>${who(l,name,model,state)}<pre>${body}</pre><div class="in ${foc?'':'off'}">› ${typed}<span></span></div></section>`;
+const CL=(b,o={})=>pane('A','Claude Code','Opus 5.6',o.st||'',b,o), CX=(b,o={})=>pane('B','Codex','GPT-6.2 Sol',o.st||'',b,o);
+const a1=`<span class="D">●</span> Read(src/app/remote/findings.rs)
+  <span class="D">⎿  166 lines</span>
+<span class="D">●</span> Search("fn finding_")
+  <span class="D">⎿  14 matches in 6 files</span>
+
+The phone asks the Mac for each act and waits for
+the answer. Without a connection there is nothing
+to wait for, so what it did has to be kept as
+something the Mac can carry out later.
+
+<span class="D">●</span> Read(crates/nyx-review/src/reviewer.rs)
+  <span class="D">⎿  FindingId { by, id }</span>
+
+Ids are chosen once by the reviewer and stay. That
+is enough to send single operations.
+`;
+const b1=`<span class="D">•</span> Ran rg -n "Findings" crates/nyx-remote/src
+  <span class="D">└ 31 lines</span>
+<span class="D">•</span> Read topic.rs, request.rs, latest.rs
+
+Findings already go to the phone as a whole, latest
+only. The other direction could work the same way:
+the phone keeps its copy, and both compare versions
+when they meet.
+
+<span class="D">•</span> Ran cargo test -p nyx-remote latest
+  <span class="D">└ 9 passed</span>
+`;
+const a2=a1+`
+<span class="M">●</span> nyx council propose
+  <span class="D">⎿  sealed. 6 claims. The other participant is not
+     told.</span>
+<span class="M">●</span> nyx council wait
+  <span class="D">⎿  waiting…</span>`;
+const b2=b1+`
+<span class="D">•</span> Working through what happens when two phones
+  come back at the same time…`;
+const a3=a1+`
+<span class="M">●</span> nyx council inbox
+  <span class="D">⎿  d3 needs an answer</span>
+
+It is right that a phone which missed one answer
+would drift without anyone noticing. My answer to
+each operation does not cover a crash in between.
+
+<span class="M">●</span> nyx council say d3 --kind concede
+  <span class="D">⎿  ok  seq 38, next: the other participant</span>`;
+const b3=b1+`
+<span class="M">•</span> nyx council inbox
+  <span class="D">└ d3: a counter, cites b.1</span>
+
+Two phones that were both away: the second to come
+back writes over the first. I have no answer to
+that with whole reviews. How often does it happen?
+
+<span class="M">•</span> nyx council say d3 --kind question
+  <span class="D">└ ok  seq 40</span>`;
+const t=(l,who,kind,text,cite='',as=false)=>`<div class="turn ${l}${as?' as':''}"><div><b class="${l=='p'?'M':l.toUpperCase()}">${who}</b> ${kind}</div><p>${text}</p>${cite?`<span class="cite">${cite}</span>`:''}</div>`;
+const field=(to,text,cls='',n='')=>`<div class="field ${cls}" ${n?`data-n="${n}"`:''}><span class="to">${to}</span><span class="t">${text}</span><kbd>Fn</kbd><kbd>↩</kbd></div>`;
+const k=x=>`<kbd>${x}</kbd>`,btn=(x,key,go='',at='')=>`<button class="btn ${go}" ${at}>${x} ${key?k(key):''}</button>`;
+const TOPIC={
+ 0:['Ids of findings never change','agreed, revision 1',t('a','Claude Code','claim','FindingId is the reviewer and the id it chose itself. Nothing in the store changes it.','crates/nyx-review/src/reviewer.rs')+t('b','Codex','claim','The same. A repeated add with another text is a new revision of the same id.')],
+ 1:['The channel the phone has','agreed, revision 1',t('b','Codex','claim','The paired, encrypted channel. A new feature name, so old phones are not sent it.','crates/nyx-remote/src/wire.rs')],
+ 2:['What is sent','disputed, 4 turns',t('b','Codex','counters','With operations, a phone that missed one drifts for ever. Nothing in your proposal would notice.','to claim a.1')+t('a','Claude Code','concedes','True. Answering each one does not cover a crash between the two.','to claim b.3')+t('a','Claude Code','counters','A whole review overwrites. Two phones were away, both change something, and the second to return wins everything.','to claim b.1')+t('b','Codex','asks','How often does that happen?')],
+ 3:['How many changes may wait','agreed in part',t('a','Claude Code','claim','At most 500. After that the phone says so.')+t('b','Codex','claim','A limit, yes. But of bytes, since a note can be long.')],
+ 4:['Who wins when both changed it','disputed: one of you thinks you agree',t('a','Claude Code','claim','The last change wins: the last one to <b>arrive</b>.')+t('b','Codex','claim','The last change wins: the last one to be <b>made</b>.')],
+ 5:['What a refused change looks like','open',t('a','Claude Code','asks you','This is a question of taste. Neither of us has evidence.')],
+ 6:['Only send when reconnecting','only Codex',t('b','Codex','claim','No timer on the phone. It sends when the link is back, and when something is written.')],
+ 7:['Old phones keep working','agreed, 1 concern',t('b','Codex','signs, with a concern','Agreed. But nothing tests it. It should become a test with a phone that does not name the feature.')],
+ 8:['Waiting changes survive a restart','only Claude',t('a','Claude Code','claim','A small file, written before the change is shown.')]};
+// Each scene: id, name, group, seam form, rows, panes, body, notes, keys.
+const bound=(w,say,n='')=>`<div class="bound" ${n?`data-n="${n}"`:''}><b>${w}</b><span>${say}</span></div>`;
+const S=[];const add=(id,name,group,o)=>S.push({id,name,group,...o});
+const planRow=(r,i,l,rt,join,cls='')=>`<button class="pr ${cls}" data-k="${r[0]}" data-i="${i}"><span class="ti"><b>${r[1]}</b><small>${WORD[r[0]]}</small></span>${join?`<span class="join ${r[0]}">${join}</span>`:`<span class="ta">${l}</span><span></span><span>${rt}</span>`}</button>`;
+const FULL=[
+ ['','','Each finding keeps the id its reviewer gave it. Operations name it.'],['','','The paired channel, under a new feature name.'],
+ ['<span class="A">Each change as an operation</span> with an id, in order','<span class="B">The whole review</span> with a version'],
+ ['At most 500 changes','A limit, but of bytes'],['The last to arrive','The last to be made'],['<span class="D">Asks you</span>','<span class="D">Asks you</span>'],
+ ['<span class="D">did not name it</span>','When the link is back, never by a timer'],['','','A phone that does not name the feature gets what it gets today.'],['In a small file, before it is shown','<span class="D">did not name it</span>']];
+const fullPlan=(rows,over={})=>`<div class="plan" data-thr="plan">${rows.map((r,i)=>{const f=over[i]||FULL[i];return planRow(r,i,f[0],f[1],f[2])}).join('')}</div>`;
+const startPane=`<section class="pane" style="flex:0 0 620px">${who('A','Claude Code','Opus 5.6','41 minutes in this session')}<pre>${a1}</pre><div class="in off">› <span></span></div></section>`;
+const startForm=(x='')=>`<div class="seam focus" style="background:var(--surf)"><div class="pad" style="padding:26px 34px">${x}</div></div>`;
+
+add('01','Creating a Council','Start',{raw:startPane+startForm(`
+<h3>Start a Council</h3><p class="D">Two agents think alone, then compare. You decide.</p>
+<div class="field me" style="margin:14px 0 18px" data-n="1"><span class="t" style="min-height:44px">What is it about?<span class="caret"></span></span><kbd>Fn</kbd></div>
+<table class="t" data-n="2"><tr><td class="D" style="width:110px">Members</td><td><span class="A">Claude Code</span>, this session, and a new <span class="B">Codex</span> beside it</td><td>${k('m')}</td></tr>
+<tr><td class="D">Mode</td><td>Build. Plan together, then each builds a part</td><td>${k('o')}</td></tr>
+<tr><td class="D">Where</td><td>nyx, from main. Codex in a worktree of its own, Claude Code where it is</td><td>${k('w')}</td></tr>
+<tr><td class="D">They know</td><td>Nothing of each other. <span class="N">Claude Code starts with 41 minutes of talk, Codex without.</span></td><td>${k('k')}</td></tr>
+<tr><td class="D">Talking</td><td>At checkpoints. NyX may wake both, at most 20 times: allowed for this Council. It types nothing</td><td>${k('t')}</td></tr></table>
+<p style="margin:18px 0" data-n="3">What one publishes, the other reads. So proposals of Claude Code go to OpenAI, and those of Codex to Anthropic.</p>
+<div class="acts">${btn('Start','⌘↩','go')}${btn('New session for both','n')}<span class="D">${k('Esc')} leaves everything as it was</span></div>`),
+ notes:['One question is enough to start. The field has the keys.','Everything else has a default made from what is in the tab. One letter opens a line for change.','Said once for each Council, before anything is sent: until now each company saw only its own sessions.'],keys:[['⌘↩','Start'],['n','Both as new sessions'],['Esc','Close']]});
+
+add('02','Selecting participants','Start',{raw:startPane+startForm(`
+<h3>Who takes part?</h3><p class="D">Two to five. Two of the same program are fine.</p>
+<table class="t" data-n="1"><tr><th></th><th>Running in this window</th><th>Model</th><th>Knows</th></tr>
+<tr><td class="M">✓ a</td><td><span class="A">Claude Code</span> · this pane</td><td>Opus 5.6</td><td>41 min of talk</td></tr>
+<tr><td class="D">&nbsp; </td><td>Claude Code · tab "docs"</td><td>Sonnet 5.6</td><td>2 h, context 71 %</td></tr>
+<tr><td class="D">&nbsp; </td><td class="D">Codex · tab "web"</td><td class="D">GPT-6.2 Sol</td><td class="N">In another Council</td></tr>
+<tr><th></th><th style="padding-top:18px">New</th><th></th><th></th></tr>
+<tr><td class="M">✓ b</td><td><span class="B">Codex</span></td><td>GPT-6.2 Sol, high</td><td>Nothing</td></tr><tr><td></td><td>Claude Code</td><td>Opus 5.6</td><td>Nothing</td></tr></table>
+<h4>An instruction for Codex only</h4><div class="field" style="margin:4px 0 16px" data-n="2"><span class="t">Think of phones on a bad network first.</span></div>
+<h4>The seal</h4><p data-n="3">Held by NyX: proposals, names, messages. <span class="N">Depends on the agents: that they do not read each other's folder or transcript.</span> They work in different folders.</p>
+<div class="acts">${btn('Use these two','↩','go')}${btn('Back','Esc')}</div>`),
+ notes:['Agents that run already say how much they have talked, since that is what makes them unequal.','Part of the brief of this seat. The other agent does not see it.','What is guaranteed and what is not stands here in two sentences, before the start.'],keys:[['↑ ↓','Move'],['Space','Choose'],['i','Instruction']]});
+
+add('03','Entering the objective','Start',{raw:startPane+startForm(`
+<h3>Start a Council</h3>
+<div class="field me" style="margin:14px 0 10px;display:block" data-n="1"><div>The phone can work on findings without a connection, and both agree again when it is back. Look at <span class="K">A</span> first. Nothing may be lost without a word.<span class="caret"></span></div>
+<div style="margin-top:12px;font-size:12px" data-n="2"><span class="K">A</span> src/app/remote/findings.rs:61-88 &nbsp; <span class="D">28 lines, from the editor</span> &nbsp; ${k('⌫')}</div></div>
+<p class="D">${k('⇧⌘P')} point at something &nbsp; ${k('Fn')} speak &nbsp; 143 of 4,000</p>
+<h4>Both get exactly this</h4><div class="code" data-n="3">Objective, revision 1
+  The phone can work on findings without a connection, …
+Reference A
+  src/app/remote/findings.rs:61-88 at 85e4d4b
+Rules
+  Work alone until the reveal. Your permissions do not change.
+Your folder
+  <span class="D">differs for each</span></div>
+<div class="acts" style="margin-top:16px">${btn('Start','⌘↩','go')}${btn('Members','m')}</div>`),
+ notes:['Free text, in the words of the person. NyX does not rewrite it.','Pilot works here as in any draft: what was pointed at is a reference with its source.','What is sent can be read before it is sent. The only line that differs is the folder.'],keys:[['⌘↩','Start'],['⇧⌘P','Point at something'],['Fn','Speak']]});
+
+add('04','Independent planning','Alone',{form:'rest',seal:true,rows:SEALED,L:CL(a1,{foc:true}),Rt:CX(b1),status:'Council: both think alone',
+ notes:{seam:'The boundary is the seam itself. Two threads with dark ground between them: they cannot touch.',chip:'The chip is there while there is a Council.',status:'In words as well, in the status line.'},keys:[['⇧⌘U','Names and states'],['type','Goes to the terminal, as ever']]});
+add('05','One is ready before the other','Alone',{form:'compact',seal:true,rows:SEALED,L:CL(a2),Rt:CX(b2,{foc:true}),status:'Council: Claude Code is ready, Codex works',
+ body:`<div class="bound" data-n="1"><b>Sealed</b><br>Neither sees the other's work.</div><div style="padding:14px 12px 0 46px;position:relative"><b class="A">Claude Code</b><br>Ready. 6 claims<br><span class="D">after 11 min</span><br><br><b class="B">Codex</b><br>Works<br><span class="D">Runs tests. 14 min</span></div><div style="margin-top:auto;padding:12px" data-n="2"><div class="D" style="font-size:12px;margin-bottom:8px">It opens when both are in. Codex is not told that Claude Code is ready.</div>${btn('Reveal now','v')}</div>`,
+ notes:['The line in words is always there when the seam is open.','The person can open early. Then the late proposal is marked "not independent" for good.'],keys:[['v','Reveal now'],['Esc','Back to rest']]});
+add('06','Simultaneous reveal','Alone',{form:'focus',reveal:true,status:'Council: both proposals are open',L:'',Rt:'',
+ body:`${bound('Revealed','Both at once, 10:04. Each now says alone how the other\'s claims stand to its own.','1')}<div class="cols"><div class="pad from-l" style="flex:1" data-n="2"><h3 class="A">Claude Code</h3><p><b>Send operations, not states.</b></p><table class="t">${[['solution','Each change is an operation with an id, sent in order'],['assumes','Ids of findings never change'],['solution','At most 500 wait on the phone'],['solution','They are kept in a small file'],['rejected','Send the whole review: two phones overwrite each other'],['risk','A phone that missed an answer sends again']].map(r=>`<tr><td class="D" style="width:76px">${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><p style="margin-top:14px" class="D">Would change its mind if operations of two phones cannot be put in order.</p></div>
+ <div class="pad from-r" style="flex:1;border-left:1px solid var(--hair)"><h3 class="B">Codex</h3><p><b>Send the review, compare versions.</b></p><table class="t">${[['solution','The phone keeps a copy and sends it whole, with a version'],['assumes','Ids of findings never change'],['solution','Sent only when the link is back'],['solution','A limit of bytes for what waits'],['rejected','Operations: a phone that missed one drifts unseen'],['risk','212 KB for a large review on a slow network']].map(r=>`<tr><td class="D" style="width:76px">${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><p style="margin-top:14px" class="D">Would change its mind if whole reviews lose even one edit.</p></div></div><div class="acts" style="padding:12px 20px;border-top:1px solid var(--hair)" data-n="3">${btn('To the plan','↩','go')}${btn('Hold back a claim','h')}${btn('Another round, sealed','a')}</div>`,
+ notes:['One event opens both. Neither agent, and no person, sees one before the other.','Proposals are short claims with reasons. What was rejected and what would change the mind stand beside them.','A claim can be held back from the other agent; it is told that something was, not what.'],keys:[['↩','To the plan'],['h','Hold back'],['a','Another round']]});
+
+add('07','The living plan','Discuss',{form:'focus',rows:null,status:'Council: 9 points, 4 to settle',
+ body:`${bound('Open','What is published is shared. 3 agreed, 2 disputed, 1 in part, 1 open, 2 from one side.','1')}<div class="cols"><div style="flex:1;overflow:auto;padding:10px 0" data-n="2">${fullPlan(P)}</div><aside class="side topic" data-topic="4"></aside></div>`,sel:4,
+ notes:['How much is shared, in words.','Claude Code comes from the left, Codex from the right. Where they agree, one line runs through one text. Where not, the line opens.','Both wrote "the last change wins", and meant different things. Found because each made its own map of the two proposals.'],pin:[['.pr[data-i="4"]',3]],keys:[['j k','Rows'],['n p','Open points'],['o','Original claims'],['w','Both terminals to the source'],['H','Replaced rows']]});
+add('08','The seam at rest','Discuss',{form:'rest',rows:P,need:5,L:CL(a3,{foc:true,typed:'also check what the editor does'}),Rt:CX(b3),status:'Council: 2 disputed, 1 asks you',
+ notes:{seam:'14 points wide. Each stretch is a row of the plan: one line is agreed, a lens is disputed, ties are in part, a gap is open.',chip:'Orange: something needs a person. The seam does not open by itself.'},keys:[['⇧⌘U','Compact, then open'],['Space','Peek without resizing'],['click','That row']]});
+add('08b','Compact','Discuss',{form:'compact',rows:P,L:CL(a3,{foc:true}),Rt:CX(b3),status:'Council: 2 disputed, 1 asks you',
+ body:`<div class="bound" data-n="1"><b>Open</b><br>4 points to settle</div><div class="rows" data-thr="compact">${P.map((r,i)=>`<button class="r" data-k="${r[0]}" data-i="${i}"><small class="x">${r[1]}</small><small class="${r[0]=='open'?'n':''}">${WORD[r[0]]}</small></button>`).join('')}</div>`,
+ notes:['The same figure with names. Every shape also has a sign and a word.'],keys:[['j k n p','Move'],['↩','Open the topic'],['Esc','Back to rest']]});
+const openPlan=(rows,sel)=>`<div class="rows" data-thr="open">${rows.map((r,i)=>`<button class="r ${i==sel?'sel':''}" data-k="${r[0]}" data-i="${i}"><b>${r[1]}</b><small class="${r[0]=='open'?'n':''}">${WORD[r[0]]}</small></button>`).join('')}</div>`;
+add('09','The discussion','Discuss',{form:'open',rows:P,sel:2,L:CL(a3),Rt:CX(b3),status:'Council: What is sent, 4 turns',
+ body:`${bound('Open','4 points to settle')}<div data-n="1">${openPlan(P,2)}</div><div class="topic" data-topic="2" data-n="2"></div>`,
+ notes:['The plan stays above the talk, so it is always clear what the talk is about.','One topic, one point. Four turns for each agent, and each has to bring something new.','Both terminals are still there. They are resized once, when the seam has come to rest.'],pin:[['.pane:last-child .who',3]],keys:[['r','Write'],['⇥','To both, one, or sealed'],['t','Turning points'],['s x e E i z','The moves'],['w','Both terminals to the source']]});
+add('10','Focused','Discuss',{form:'focus',sel:2,status:'Council: What is sent',
+ body:`${bound('Open','4 points to settle <span class="g"></span>')}<div class="cols"><div style="flex:1;overflow:auto;padding:10px 0" data-n="1">${fullPlan(P)}</div><aside class="side topic" data-topic="2" data-n="2"></aside></div>`,
+ notes:['For reading and deciding. The terminals are behind it and run on.','⇧⌘↩ again, or Esc, and both terminals are back at their size.'],keys:[['⇧⌘↩','Back'],['n','Next open point'],['⌘↩','Approve, when it can be']]});
+add('11','Taking part','Discuss',{form:'open',rows:P,sel:3,L:CL(a3,{}),Rt:CX(b3),status:'Council: you write to Claude Code only',
+ body:`${bound('Open','4 points to settle')}${openPlan(P,3)}<div class="topic"><h3>How many changes may wait <small>in part</small></h3><div class="scroll">${t('a','Claude Code','claim','At most 500. After that the phone says so.')}${t('b','Codex','claim','A limit, yes. But of bytes, since a note can be long.')}${t('p','You','to both','Think of someone on a train for three hours. What would they have to do to reach either?','A  src/app/remote/findings.rs:61')}</div><div style="padding:0 16px;font-size:12px" class="A" data-n="2">Only Claude Code gets this. Codex is told nothing.</div>${field('to Claude Code','Is 500 from a measurement, or a feeling?<span class="caret"></span>','priv','1')}</div>`,
+ notes:['⇥ changes who gets it: both, Claude Code, Codex, both sealed, or the plan itself. A private note has a dashed edge.','Said in words while it is written, not after.'],keys:[['⇥','Receiver'],['P','Publish a private note later'],['⇧⌘P','Add a reference'],['Fn','Speak']]});
+
+add('12','Sealed opinion','Moves',{form:'open',rows:P,sel:4,L:CL(a3),Rt:CX(b3),status:'Council: a sealed question, 1 of 2 in',
+ body:`${bound('Open','but this question is sealed')}${openPlan(P.map((r,i)=>i==4?['sealed',r[1]]:r),4)}<div class="topic" style="background:var(--sealed)"><h3>Who should win if a clock is wrong? <small>round 2</small></h3><div class="scroll"><p>You asked both, with the same words. They do not discuss it.</p><table class="t" data-n="1"><tr><th></th><th>Round 1</th><th>Round 2</th></tr><tr><td class="A">Claude Code</td><td>The last to arrive<br><span class="D">sure</span></td><td><b>In.</b> Sealed<br><span class="D">knew 9 turns</span></td></tr><tr><td class="B">Codex</td><td>The last to be made<br><span class="D">quite sure</span></td><td>Not yet<br><span class="D">knew 9 turns</span></td></tr></table><p style="margin-top:14px" class="D" data-n="2">Both have read this discussion, so this is not a fresh view. A clean witness has not.</p><div class="acts">${btn('Open now','v')}${btn('Ask a clean witness','C')}</div></div></div>`,
+ notes:['It shows who answered, never what. Rounds stand beside each other.','What each had read when it answered is recorded by NyX. The clean witness is a new session with the question, the evidence and nothing else.'],keys:[['s','Ask sealed'],['v','Open now'],['C','Clean witness']]});
+add('13','Switch sides','Moves',{form:'open',rows:P,sel:2,L:CL(a3),Rt:CX(b3),status:'Council: sides switched on What is sent',
+ body:`${bound('Open','sides switched for one turn each')}${openPlan(P,2)}<div class="topic"><h3>What is sent <small>sides switched</small></h3><div class="scroll" data-n="1">${t('a','Claude Code','assigned: speaks for the whole review','One message, one version, nothing to replay. A bug in an operation cannot poison the next forty. Weakest spot: two phones away at once.','',true)}${t('b','Codex','assigned: speaks for operations','Small, and the Mac can refuse one and keep the rest. A person sees exactly what was not taken. Weakest spot: nobody notices when one is missing.','',true)}<h4 style="margin:16px 0 4px">What do they think themselves?</h4><table class="t" data-n="2"><tr><td class="A">Claude Code</td><td>Operations, as before. "But its weakest spot is real."</td></tr><tr><td class="B">Codex</td><td><b>Leaning to operations</b>, if drift is noticed</td></tr></table></div></div>`,
+ notes:['Dotted edge and the word "assigned": a speech for the other side is never counted as an opinion, and cannot be cited as one.','Afterwards both answer sealed, for themselves. Only this changes the plan.'],keys:[['x','Switch sides, once for each point']]});
+add('14','Third idea','Moves',{form:'open',rows:plan([2,'but','What is sent']),sel:2,L:CL(a3),Rt:CX(b3),status:'Council: a third idea is signed',
+ body:`${bound('Open','3 points to settle')}${openPlan(plan([2,'but','What is sent']),2)}<div class="topic"><h3>What is sent <small>a third idea, from both</small></h3><div class="scroll"><p data-n="1"><b>Operations in order. Each answer carries a digest of the review. When it differs, the whole review is fetched.</b></p><table class="t" data-n="2"><tr><td class="D">Answers Claude Code's objection</td><td>"Two phones overwrite each other": single changes, so nothing is overwritten</td></tr><tr><td class="D">Answers Codex's objection</td><td>"Nobody notices drift": the digest differs, at the next answer</td></tr><tr><td class="D">New, in neither proposal</td><td>The digest</td></tr><tr><td class="D">What it costs</td><td>One hash for each answer</td></tr></table>${t('b','Codex','signs, with a concern','The digest must not depend on the order of keys.','becomes a test: digest_ignores_order')}</div></div>`,
+ notes:['One text that both signed, word for word. It has two parents, and both proposals stay readable.','The three questions that tell a new idea from an average. If nothing is new, it is called a compromise.'],keys:[['i','Ask for a third idea'],['o','The two parents']]});
+add('15','Comparing evidence','Moves',{form:'focus',status:'Council: evidence for What is sent',
+ body:`${bound('Open','Evidence for "What is sent"')}<div class="cols"><div class="pad" style="flex:1"><h3>Operations lost no edit. Whole reviews lost three.</h3><p class="D">500 changes from two phones that were both away. Seed 7. Example data.</p><table class="t" style="margin-top:14px;max-width:760px" data-n="1"><tr><th>What was agreed to measure</th><th style="text-align:right;padding-right:18px">Operations</th><th style="text-align:right;padding-right:18px">Whole review</th><th>Speaks for</th></tr><tr><td>Edits lost</td><td class="num">0</td><td class="num R">3</td><td class="A">operations</td></tr><tr><td>Sent</td><td class="num">41 KB</td><td class="num">212 KB</td><td class="A">operations</td></tr><tr><td>Noticed a missed answer</td><td class="num R">no</td><td class="num">yes</td><td class="B">whole review</td></tr></table>
+ <h4>Who saw it</h4><table class="t" style="max-width:760px" data-n="2"><tr><td style="width:60px">E2</td><td><span class="A">Claude Code</span> ran it at 9f2c41. Exit 0</td><td class="M">seen by NyX</td></tr><tr><td>E3</td><td><span class="B">Codex</span> ran the same again. Same numbers</td><td class="M">seen by NyX</td></tr></table>
+ <div class="code" data-n="3">$ cargo run --example replay -- --seed 7
+two phones, 500 changes, both away
+operations    sent 41 812    lost 0    drift noticed 0/1
+whole review  sent 217 340   lost 3    drift noticed 1/1
+<span class="D">60 of 412 lines. ↩ opens all of it in a pane</span></div></div><aside class="side topic"><h3>What it changed</h3><div class="scroll">${t('b','Codex','changes its stance, because of E2','I give up whole reviews. That drift is not noticed stays open.')}${t('a','Claude Code','keeps its stance, because of E2','And takes over the objection: drift has to be noticed.')}</div></aside></div>`,
+ notes:['Only what both agreed to measure before. A row can speak against the winner.','NyX sees in the hooks that the command ran and how it ended. What it did not see is marked "only told".','Output is shown as text, 60 lines. Links in it are not followed.'],keys:[['↩','The whole output'],['j k','Evidence'],['R','Ask the other to repeat it']]});
+add('16','An experiment runs','Moves',{form:'open',rows:P,sel:2,L:CL(`<span class="M">●</span> nyx council experiment begin x1
+  <span class="D">⎿  ok. Both have signed.</span>
+<span class="D">●</span> Bash(cargo run --example replay -- --seed 7)
+  <span class="D">⎿     Compiling nyx-review v0.1.0
+         Compiling nyx-remote v0.1.0
+         Running 1 of 2: operations
+         312 of 500 changes</span>`),Rt:CX(`<span class="D">•</span> Goes on with "How many changes may wait"
+
+A note can have 1,200 characters. 500 of them are
+at most 600 KB, which is fine for a phone. So
+either limit would do.
+
+<span class="M">•</span> nyx council say d4 --kind narrow
+  <span class="D">└ ok  seq 44</span>`),status:'Council: experiment x1, 2 min 10 s of 10',
+ body:`${bound('Open','1 experiment runs')}${openPlan(P,2)}<div class="topic"><h3>Prove it: no edit is lost <small>signed by both</small></h3><div class="scroll"><table class="t" data-n="1"><tr><td class="D">Claim</td><td>Operations lose no edit when two phones were away</td></tr><tr><td class="D">Holds if</td><td>edits lost = 0</td></tr><tr><td class="D">Fails if</td><td>edits lost &gt; 0</td></tr><tr><td class="D">Limits</td><td>10 min, 4 threads, no network</td></tr></table><h4 style="margin:14px 0 4px">What each would do with it</h4><table class="t" data-n="2"><tr><td></td><td class="D">if it holds</td><td class="D">if it fails</td></tr><tr><td class="A">Claude Code</td><td>keeps operations</td><td>takes the whole review</td></tr><tr><td class="B">Codex</td><td>gives up the whole review</td><td>keeps it</td></tr></table><p style="margin-top:14px" data-n="3"><b>Running</b> in Claude Code's worktree, with Claude Code's permissions. 2 min 10 s.</p><div class="acts">${btn('Stop it','⌘.')}</div></div></div>`,
+ notes:['Agreed on before the result is known.','If no result would change a mind, NyX says that the experiment is not worth running.','An agent runs it, by its own means. NyX runs no command that an agent wrote, so every question for permission stays as it is.'],keys:[['E','Prove it'],['⌘.','Stop']]});
+add('17','Deadlock','Moves',{form:'open',rows:AGREED.concat([['dispute','May an agent acknowledge a finding?']]),sel:9,L:CL(a3),Rt:CX(b3),status:'Council: one question for you',
+ body:`<div class="card" style="margin-top:12px"><h4 data-n="1">May an agent acknowledge a finding?</h4><p>You agree on: only a person dismisses one.</p></div><div class="scroll" style="padding:0 16px" data-n="2">${t('a','Claude Code','','Yes, for what it repaired itself. Else a long list hides what is new.','would change if: agents were often wrong about it')}${t('b','Codex','','No. The word means that a person saw it, and the review counts on that.','would change if: there were another word for it')}<p class="D" style="margin:12px 0 8px" data-n="3">Two turns without anything new, so the talk has ended. A wrong choice can be changed today. t6 waits for it, all else goes on.</p>${[['1','Yes','Claude Code'],['2','No','Codex'],['3','Better evidence','what would convince each'],['4','Another idea','not used yet'],['5','Keep both','build each up to a test'],['6','Later','t6 waits'],['7','In my own words','']].map((o,i)=>`<button class="opt ${i==6?'on':''}">${k(o[0])}<span>${o[1]}</span><small>${o[2]}</small></button>`).join('')}</div>${field('the plan','No. Add a state "repaired" that agents may set.<span class="caret"></span>','me')}`,
+ notes:['One sentence, and what is settled already, so that only the rest has to be decided.','In the words of each agent. Both confirmed that they are put fairly.','Why it stopped, what a mistake would cost, and what is waiting.'],keys:[['1 to 7','Choose'],['↩','Both topics in full']]});
+add('18','Approving the plan','Moves',{form:'focus',status:'Council: the plan waits for you',plan2:true,
+ body:`${bound('Open','All 9 points are settled. 1 concern, 1 objection.')}<div class="cols"><div style="flex:1;overflow:auto;padding:10px 0" data-n="1">${fullPlan(AGREED,{2:['','','Operations in order. Each answer carries a digest. When it differs, the whole review is fetched.'],3:['','','At most 500 changes, and the phone says when it is near.'],4:['','','The last to be made. Each change carries its time.'],5:['','','It stays in the list, grey, with the reason, until it is tapped.'],6:['','','When the link is back, never by a timer.'],8:['','','In a small file, before it is shown.']})}</div><aside class="side" style="overflow:auto"><div class="pad"><h3>Approve this plan?</h3><p class="D">Plan revision 3 · <code>7be2</code></p><table class="t"><tr><td class="num">7</td><td>agreed by both</td></tr><tr><td class="num">1</td><td>agreed, with a concern</td></tr><tr><td class="num N">1</td><td class="N">decided by you, over an objection of Codex</td></tr><tr><td class="num">0</td><td>still open</td></tr></table><h4>Who builds what</h4><table class="t" data-n="2"><tr><td class="A">Claude Code</td><td>The Mac takes operations and answers<br><span class="D">crates/nyx-remote, src/app/remote</span></td></tr><tr><td class="B">Codex</td><td>The phone keeps, sends and shows them<br><span class="D">android/…/findings</span></td></tr></table><h4>Checks that will run</h4><div class="code" data-n="3">cargo test -p nyx-remote
+cargo test -p nyx-review
+./gradlew :app:testDebugUnitTest --tests '*Findings*'</div><h4>What stays</h4><p><span class="B">Codex</span> objects to “What a refused change looks like”: the list may grow.</p><p><span class="B">Codex</span>: the digest must not depend on the order of keys. It becomes the test <code>digest_ignores_order</code>.</p><div class="acts" style="margin-top:18px">${btn('Approve','⌘↩','go','data-act="approve"')}${btn('Reject…','⌘⌫')}</div><p class="D" style="margin-top:12px;font-size:12px">They build in their own folders. Nothing reaches your branch before you land it.</p></div></aside></div>`,
+ notes:['What both agreed on is one line. Where Codex objects its thread stays beside it, also after the approval.','Parts and the files each may change. Both agents proposed the split on their own first.','The commands are approved by their text. Another command needs another approval.'],keys:[['⌘↩','Approve'],['⌘⌫','Reject, with a reason'],['n','Next concern']]});
+
+const BUILD=[['agree','Findings keep their id'],['but','Operations and a digest'],['agree','At most 500 wait'],['agree','C1 Messages of the queue'],['over','A refused one stays, grey']];
+const ba=`<span class="D">●</span> Update(crates/nyx-remote/src/findings.rs)
+  <span class="D">⎿  +88 −12</span>
+<span class="D">●</span> Bash(cargo test -p nyx-remote ops_)
+  <span class="D">⎿</span>  <span class="M">14 passed</span>
+<span class="M">●</span> nyx council task progress t2
+  <span class="D">⎿  ok</span>
+
+Now the answer of the Mac when the review is
+finished already.`;
+const bb=`<span class="D">•</span> Edited android/…/findings/Sync.kt
+  <span class="D">└ +140</span>
+<span class="D">•</span> Ran ./gradlew :app:testDebugUnitTest
+  <span class="D">└</span> <span class="M">31 passed</span>
+
+The queue is written to its file before the list
+changes. Next: what is shown while it waits.`;
+add('19','Building side by side','Build',{form:'open',rows:BUILD,sel:-1,L:CL(ba,{foc:true,st:'council/offline/claude'}),Rt:CX(bb,{st:'council/offline/codex'}),status:'Council: 2 of 6 tasks done',
+ body:`${bound('Building','Each in its own folder and branch')}${openPlan(BUILD,-1)}<div class="topic"><div class="scroll" data-n="1"><table class="t"><tr><th>Task</th><th>Now</th></tr>
+ <tr><td><span class="A">t1</span> Digest of a review</td><td class="M">done · 2 commits</td></tr><tr><td><span class="A">t2</span> The Mac takes operations</td><td>edits findings.rs</td></tr><tr><td><span class="A">t3</span> Test with an old phone</td><td class="D">after t2</td></tr>
+ <tr><td><span class="B">t4</span> The phone keeps them</td><td class="M">done · 1 commit, by you</td></tr><tr><td><span class="B">t5</span> Shown while it waits</td><td>runs tests</td></tr><tr><td><span class="B">t6</span> Shown when refused</td><td class="D">after C1, t5</td></tr></table>
+ <p style="margin-top:16px" data-n="2"><span class="N">Codex changed src/remote/host.rs</span>, which is not in its task. It was asked to take it back or to ask for it.</p></div></div>`,
+ notes:['What they do comes from the hooks. There are no percentages, since nobody knows them.','NyX compares changed files with the task when a turn ends. It undoes nothing.'],keys:[['n p','Tasks that need something'],['d','Changes of a task'],['↩','Its decision']]});
+add('20','A contract has to change','Build',{form:'open',rows:BUILD.map((r,i)=>i==3?['dispute',r[1]]:r),sel:3,L:CL(ba+`
+
+<span class="M">●</span> nyx council contract change C1
+  <span class="D">⎿  ok. C1 is open. Go on with something else.</span>`,{st:'council/offline/claude'}),Rt:CX(bb+`
+<span class="D">•</span> Ran ./gradlew :app:compileDebugKotlin
+  <span class="K">NyX Council: an answer is due on C1.
+  Look in your council inbox.</span>`,{st:'council/offline/codex',foc:true}),status:'Council: C1 is open, 1 task held',
+ body:`${bound('Building','C1 is open. t6 waits, 3 tasks go on')}${openPlan(BUILD.map((r,i)=>i==3?['dispute',r[1]]:r),3)}<div class="topic"><h3>C1 Messages of the queue <small>revision 3 → 4</small></h3><div class="scroll"><span class="code" data-n="1">enum OpReply {
+    Done { digest: Digest },
+<span class="del">-   Refused { why: String },</span><span class="add">+   Refused { why: Refusal },</span>}
+<span class="add">+enum Refusal { Finished, Gone, NotYours }</span></span>${t('a','Claude Code','asks for a change','Without it the phone sends for ever, when a review is finished.','breaks Sync.kt:88')}${t('b','Codex','counters','Yes, but make it a kind and not a text. The phone has to say it in its own language.')}<div class="acts" style="margin-top:12px" data-n="2"><span>Both signed revision 4.</span>${btn('Agree','⌘↩','go')}</div></div></div>`,
+ notes:['The shape as a diff. The lines on both sides that it breaks are named by who asked.','With checkpoints the person agrees as well. Only t6 was held; nothing was stopped in the middle.','Codex hears of it after its command has ended: one fixed line, without a word of Claude Code in it.'],pin:[['.pane:last-child pre .K',3]],keys:[['⌘↩','Agree'],['d','What it breaks']]});
+add('21','Cross-review','Build',{form:'open',rows:BUILD,sel:-1,L:CL(`<span class="D">●</span> Read(android/…/findings/Sync.kt)
+<span class="D">●</span> nyx review add r_8 --json -
+  <span class="D">⎿  sync-grows. Sequence 1</span>
+<span class="D">●</span> nyx review finish r_8`),Rt:CX(`<span class="D">•</span> nyx review add r_7 --json -
+  <span class="D">└ digest-order. Sequence 1</span>
+<span class="D">•</span> nyx review add r_7 --json -
+  <span class="D">└ late-answer. Sequence 2</span>
+<span class="D">•</span> nyx review finish r_7`),status:'Council: reviews are open, 1 disputed',
+ body:`${bound('Cross-review','Each read the other\'s part, sealed until both were done')}<div class="scroll"><h4 style="margin:10px 0 2px"><span class="B">Codex</span> on Claude Code's part</h4><table class="t" data-n="1"><tr><td>An answer that comes late is taken twice<br><span class="D">findings.rs:214</span></td><td class="M">repaired, checked by Codex</td></tr><tr><td><b>Digest depends on the order of keys</b><br><span class="D">digest.rs:31 · the concern of decision 2</span></td><td class="M">repaired, test added</td></tr></table><h4 style="margin:20px 0 2px"><span class="A">Claude Code</span> on Codex's part</h4><table class="t"><tr><td><b>The queue grows without a limit</b><br><span class="D">Sync.kt:88 · decision 3</span></td><td class="N">disputed</td></tr></table><div data-n="2">${t('b','Codex','disputes','Decision 3 says 500, and Sync.kt:61 refuses the 501st.','android/…/Sync.kt:61')}${t('a','Claude Code','withdraws','Right. I had read only the part that adds.')}</div><h4 style="margin:20px 0 4px">Questions the review had to answer</h4><table class="t" data-n="3"><tr><td>Is there a test with an old phone?</td><td class="M">yes · old_phone.rs:12</td></tr><tr><td>Does a refused change keep its text?</td><td class="M">yes · Row.kt:40</td></tr></table></div>`,
+ notes:['Findings are those of nyx review, and stand in the Git panel on their lines too. Who found one checks it; who wrote the code cannot.','A disputed finding is a topic of at most two turns.','Each concern and each overruled objection comes back here as a question.'],keys:[['↩','The lines in the editor'],['g r','The Git panel']]});
+add('22','Final result','Build',{form:'focus',status:'Council: done, waits for you to land',
+ body:`<div class="cols"><div class="pad" style="flex:1;padding:22px 30px"><h3>The phone can work on findings without a connection</h3><p class="D">6 tasks, 9 decisions, 1 h 52 min. Nothing is on your branch yet.</p>
+ <h4>Does it work?</h4><table class="t" style="max-width:720px" data-n="1"><tr><td class="M" style="width:80px">passed</td><td>cargo test -p nyx-remote, -p nyx-review</td><td class="D">at 4be1c07, 11:48</td></tr><tr><td class="M">passed</td><td>Tests of the findings on the phone</td><td class="D">at 4be1c07, 11:51</td></tr><tr><td class="N">not run</td><td>On a real phone</td><td class="D">needs you</td></tr></table>
+ <h4>What is left for you</h4><p data-n="2">Codex kept a concern on "What is sent". It became the test <code>digest_ignores_order</code>, and passes. Nothing else is open.</p>
+ <h4>What was changed</h4><table class="t" style="max-width:720px"><tr><td class="A" style="width:110px">Claude Code</td><td>The Mac takes operations and answers with a digest</td><td class="num">8 files</td><td class="num M">+412</td><td class="num R">−67</td></tr><tr><td class="B">Codex</td><td>The phone keeps, sends and shows them</td><td class="num">11 files</td><td class="num M">+688</td><td class="num R">−40</td></tr></table>
+ <h4>What it took</h4><p>23 turns, 1 experiment, 1 contract changed. Claude Code $3.10. Codex does not tell its cost.</p><div class="acts" style="margin-top:16px" data-n="3">${btn('Land on main…','⌘↩','go')}${btn('Changes','d')}${btn('Export the decisions','x')}${btn('Keep the branch','Esc')}</div></div>
+ <aside class="side" style="width:470px"><div class="pad"><h3>Why is this line here?</h3><p class="D">${k('g w')} on any changed line</p><div class="code">findings.rs:214
+<span class="add">+ let digest = review.digest();</span></div><table class="t" data-n="4"><tr><td class="D">commit</td><td>4be1c07 Answer every operation with a digest</td></tr><tr><td class="D">task</td><td><span class="A">t2</span> The Mac takes operations</td></tr><tr><td class="D">decision</td><td>What is sent. Approved by you</td></tr><tr><td class="D">because</td><td>E2: whole reviews lost 3 edits</td></tr><tr><td class="D">from</td><td><span class="A">a.1</span> operations and <span class="B">b.1</span> versions, round 1</td></tr></table></div></aside></div>`,
+ notes:['First what everyone asks first. What was not checked is said as plainly as what was.','Every concern is listed with what became of it.','Landing is always an act of the person, and shows its Git commands before.','From a changed line back to the first idea.'],keys:[['⌘↩','Land, asks first'],['d','Changes'],['g w','Why this line']]});
+add('23','Interrupted and recovered','Trouble',{form:'open',rows:plan([2,'end']),sel:2,raw:null,L:`<section class="pane"><pre><span class="M">❯</span> </pre><div class="D" style="margin-top:14px">A shell. Claude Code ran here in
+~/.nyx/trees/nyx-7k/claude</div><div class="in off">❯ claude --resume 3f1c…<span></span></div></section>`,Rt:`<section class="pane"><pre><span class="M">❯</span> </pre><div class="D" style="margin-top:14px">A shell. Codex ran here in
+~/.nyx/trees/nyx-7k/codex</div><div class="in off">❯ codex resume 88d0…<span></span></div></section>`,status:'Council: interrupted',
+ body:`${bound('Paused','NyX was ended while they talked')}${openPlan(plan([2,'end']),2)}<div class="topic"><h3>Where it stood at 10:31</h3><div class="scroll"><table class="t" data-n="1"><tr><td class="A">Claude Code</td><td>Session found. 1 file is not committed</td><td>${btn('Resume','1')}</td></tr><tr><td class="B">Codex</td><td class="N">Session not found. Folder is clean</td><td>${btn('Replace','2')}</td></tr></table><p style="margin-top:14px" data-n="2">Everything that was answered with "ok" is here: 6 settled points, 5 turns on "What is sent". An answer of Codex was due.</p><p class="D">A new Codex gets the brief. It has not signed what the last one signed, and is asked once whether it objects.</p><div class="acts" style="margin-top:14px" data-n="3">${btn('Resume both','⌘↩','go')}${btn('Only read','Esc')}</div></div></div>`,
+ notes:['What NyX finds when it looks: sessions, folders, Git. Not what it expected to find.','The thread of the one who is missing has ended. What it signed stays.','Nothing starts again by itself.'],keys:[['⌘↩','Resume'],['1 2','One at a time']]});
+
+const phone=(inner)=>`<div class="ph">${inner}</div>`;
+const prow=(r,i,sm)=>`<button class="rr" data-k="${r[0]}" data-i="${i}">${r[1]}<small>${sm||WORD[r[0]].replace(/^\S+ /,'')}</small></button>`;
+const back=(a,b)=>`<div class="top"><span style="font-size:22px;color:var(--mut)">‹</span><div><b>${a}</b><small>${b}</small></div></div>`;
+add('24','Phone: overview','Phone',{phones:[
+ phone(`<div class="top"><div><b style="font-size:22px">Workspace</b><small>MacBook Pro · connected</small></div></div><div class="bd"><button class="q" data-n="1"><small>Council needs you</small><h3>What does the phone show when a change was refused?</h3><p>Both agree that it is taken back. 2 positions.</p></button><div class="cd"><b>Findings without a connection</b><div class="mut">Claude Code and Codex · 9 points, 4 to settle</div><div class="mut" style="margin-top:6px">Claude Code answers. Codex runs tests.</div></div><div class="cd"><b>docs</b><div class="mut">1 pane · Finished</div></div></div><div class="nav"><b>Workspace</b><span>Changes</span><span>Findings</span><span>Settings</span></div>`),
+ phone(`${back('Findings without a connection','Discussing · 42 min')}<div class="bd"><div class="cd" style="padding:6px 12px" data-n="2"><div class="rows" data-thr="phone">${P.map((r,i)=>prow(r,i)).join('')}</div></div><div class="cd"><span style="color:var(--pa);font-weight:600">Claude Code</span> <span class="mut">answers on "What is sent"</span><br><span style="color:var(--pb);font-weight:600">Codex</span> <span class="mut">runs tests</span></div></div><div style="display:flex;gap:8px;padding:0 14px 20px"><button class="pbtn out" style="margin:0">Pause</button><button class="pbtn out" style="margin:0">Write to both</button></div>`)],
+ notes:['What needs a person comes first, as the one card that is filled with the accent.','The same figure as on the Mac, as a rail. Each row is at least 48 dp high, and says its state in words.'],keys:[['tap','Opens the point'],['swipe','Between the two proposals']]});
+add('25','Phone: discussion','Phone',{phones:[
+ phone(`${back('What is sent','Disputed · 14 turns')}<div class="bd"><div class="cd" data-n="1"><b>What changed minds</b><div class="pos y"><b style="color:var(--pb)">Codex</b><p>Gives up the whole review.</p><small>Because 3 edits were lost when two phones were away</small></div><div class="pos"><b style="color:var(--pa)">Claude Code</b><p>Drift has to be noticed.</p><small>Because of Codex's objection</small></div><small class="mut">11 more turns</small></div><div class="cd"><b>Evidence</b><div style="display:flex;gap:22px;margin-top:6px"><div><div style="font-size:26px;font-weight:600">0</div><small class="mut">edits lost with operations</small></div><div><div style="font-size:26px;font-weight:600">3</div><small class="mut">with whole reviews</small></div></div></div></div><div class="reply" data-n="2">To both</div>`),
+ phone(`${back('What is sent','Disputed · 15 turns')}<div class="bd"><div style="background:var(--said);border-radius:20px;padding:12px 15px;margin:4px 0 12px 56px">Is the order kept when two phones were away?</div><div class="pos"><b style="color:var(--pa)">Claude Code</b> <small>answers</small><p>Within one phone yes. Between two the time of each change decides.</p></div><div class="mut" style="margin:12px 0">Codex has not answered yet. It runs a test.</div></div><div style="padding:0 14px"><div class="cd" style="margin:0" data-n="3"><small class="mut">Who gets it?</small><div style="display:flex;gap:8px;margin-top:8px"><span style="padding:8px 13px;border-radius:18px;background:var(--ac);color:var(--on2)">Both</span><span style="padding:8px 13px;border-radius:18px;background:var(--sunk)">Claude</span><span style="padding:8px 13px;border-radius:18px;background:var(--sunk)">Codex</span><span style="padding:8px 13px;border-radius:18px;background:var(--sunk)">Sealed</span></div></div></div><div class="reply" style="color:var(--ink2)">And if a clock is wrong?</div>`)],
+ notes:['It opens with the turning points. All turns are one tap away.','Write or speak. Nothing is sent by itself after a lost connection.','A long press on the field shows who gets it. "Sealed" asks both without letting them see each other\'s answer.'],keys:[]});
+const pos=`<div class="pos"><b style="color:var(--pa)">Claude Code</b><p>Take it back and say so in a note. The list stays clean.</p><small>Would change if people miss the note</small></div><div class="pos y"><b style="color:var(--pb)">Codex</b><p>Leave it in the list, in red, until it is dealt with.</p><small>Would change if the list grew long</small></div>`;
+add('26','Phone: approving a decision','Phone',{phones:[
+ phone(`${back('Needs you','Asked 6 min ago')}<div class="bd"><h3 class="se" style="font-size:26px">What does the phone show when a change was refused?</h3><p class="mut">You agree on: the change is taken back, and its text is kept. Waiting for this: 2 agents, 1 task. All else goes on.</p>${pos}<div class="cd" style="margin-top:14px" data-n="1"><small class="mut">Your words, revision 2</small><div style="margin-top:3px">Keep it in the list, grey, with the reason, until I tap it.</div></div></div><div style="padding:0 14px 22px"><button class="pbtn go" data-hold data-n="2"><i></i><span>Hold to approve</span></button><button class="pbtn out">Say something else</button></div>`),
+ phone(`${back('Needs you','No longer')}<div class="bd"><h3 class="se" style="font-size:26px">What does the phone show when a change was refused?</h3><div class="cd" data-n="3"><b>Decided on the Mac, 10:42</b><div style="margin-top:5px">It stays in the list, grey, with the reason, until it is tapped.</div><div class="mut" style="margin-top:8px">Your words, revision 2. Codex objects: the list may grow. It becomes a question for the review.</div></div><div class="cd"><b>Next</b><div class="mut">2 points are still open. Nothing else needs you.</div></div></div><div style="padding:0 14px 22px"><button class="pbtn out">Open the plan</button></div>`)],
+ notes:['Exactly the text that is approved, with its revision. Not a summary.','Held for 0.6 s. With TalkBack it is two presses. Try it.','If the Mac was first, the button is gone and the card says who decided. An approval for an old revision is never taken.'],keys:[['hold','Approve']]});
+
+add('27','Turning points','Original',{form:'open',rows:plan([2,'but']),sel:2,L:CL(a3),Rt:CX(b3),status:'Council: What is sent, agreed',
+ body:`${bound('Open','3 points to settle')}${openPlan(plan([2,'but']),2)}<div class="topic"><h3>What is sent <small>14 turns, 3 turning points</small></h3><div class="scroll"><svg class="minds" viewBox="0 0 404 150" data-n="1" role="img" aria-label="Claude Code goes from operations to operations with a digest. Codex goes from the whole review, after E1 and E2, to the same."><g fill="none" stroke-width="2"><path d="M8 34H286C306 34 306 74 326 74H396" stroke="var(--a)"/><path d="M8 114H150C166 114 166 98 182 98H212C232 98 232 74 252 74H326" stroke="var(--b)"/></g><g fill="var(--win)" stroke-width="2"><circle cx="158" cy="107" r="5" stroke="var(--b)"/><circle cx="234" cy="84" r="5" stroke="var(--b)"/><circle cx="306" cy="54" r="5" stroke="var(--a)"/></g><g font-size="12" fill="var(--dim)"><text x="8" y="24" fill="var(--a)">operations</text><text x="8" y="134" fill="var(--b)">whole review</text><text x="146" y="134">1</text><text x="230" y="112">2</text><text x="312" y="44">3</text><text x="330" y="94" fill="var(--text)">both</text></g></svg>
+ <table class="t"><tr><td>1</td><td><span class="B">Codex</span> is less sure. 212 KB against 41 KB for 500 changes</td><td class="cite">E1</td></tr><tr><td>2</td><td><span class="B">Codex</span> gives up the whole review. 3 edits were lost</td><td class="cite">E2</td></tr><tr><td>3</td><td><span class="A">Claude Code</span> adds the digest. Nobody would have noticed drift</td><td class="cite">d3.1</td></tr></table><button class="opt" style="margin-top:10px" data-n="2">${k('t')}<span class="D">All 14 turns</span></button></div></div>`,
+ notes:['Where a mind changed, and what changed it. Exact, since each stance is signed and names its reason.','The default view of what is over. Most people will read only this.'],keys:[['t','All turns'],['↩','The evidence']]});
+add('28','A decision is shaken','Original',{form:'compact',rows:BUILD.map((r,i)=>i==1?['shaken',r[1]]:r),L:CL(`<span class="D">●</span> Bash(cargo test -p nyx-review)
+  <span class="D">⎿  test replay_two_phones ...</span> <span class="R">FAILED</span>
+     <span class="D">left: 499, right: 500</span>
+
+One edit is gone when both phones send in the same
+millisecond.`,{foc:true}),Rt:CX(bb),status:'Council: "Operations and a digest" is shaken',
+ body:`<div class="bound"><b>Closed</b><br>12 days ago</div><div class="rows" data-thr="compact">${BUILD.map((r,i)=>`<button class="r" data-k="${i==1?'shaken':r[0]}" ${i==1?'data-n="1"':''}><small class="x">${r[1]}</small><small class="${i==1?'n':''}">${WORD[i==1?'shaken':r[0]]}</small></button>`).join('')}</div><div style="margin-top:auto;padding:12px;background:var(--needfill)" data-n="2"><b>It rests on a test that now fails.</b><div style="margin:4px 0 10px;font-size:12px">replay_two_phones, run by Claude Code, 2 min ago</div><div class="acts">${btn('Reopen','⌘↩')}${btn('Not this','Esc')}</div></div>`,
+ notes:['The line cracks. The decision still holds until a person reopens it.','NyX ran nothing. It saw in the hooks of Claude Code that a command failed which the decision names.'],keys:[['⌘↩','Reopen, with the output as evidence'],['Esc','The test failed for another reason']]});
+add('29','Blind comparison','Original',{blind:true,form:'rest',rows:[['sealed','']],status:'Council: two results, X and Y',
+ L:`<section class="web x" aria-label="Result X"><div class="addr"><b>X</b> localhost:4101/findings</div><div class="b"><h3 style="margin:0">Findings</h3><div class="f" data-f="x"></div><ul></ul></div></section>`,Rt:`<section class="web y" aria-label="Result Y"><div class="addr"><b>Y</b> localhost:4102/findings</div><div class="b"><h3 style="margin:0">Findings</h3><div class="f" data-f="y"></div><ul></ul></div></section>`,
+ foot:`<div style="display:flex;gap:26px;padding:12px 18px;border-top:1px solid var(--hair);background:var(--surf);font:13px/1.45 var(--ui);align-items:flex-start" data-n="3"><table class="t" style="width:520px"><tr><th></th><th>X</th><th>Y</th></tr><tr><td>Tests agreed on before</td><td>4 of 4</td><td>4 of 4</td></tr><tr><td>Filter 500 findings, by turns</td><td>3.1 ms</td><td>0.9 ms</td></tr></table><div style="flex:1"><div style="margin-bottom:8px">Which one, and why? The names appear after that. <span class="D">Style may give them away; NyX can only hide what it writes itself.</span></div><div class="field" style="margin:0 0 8px"><span class="t">It feels direct, and 3 ms is enough.</span></div><div class="acts" id="judge">${btn('X','x')}${btn('Y','y')}${btn('Parts of both','b')}</div></div></div>`,
+ notes:{seam:'One colour for both, one solid and one dashed. Which is which was drawn at random.',web:'What is clicked in one is done in the other. Try it: click a filter on either side.',foot:'The judgement is stored before the names appear. Choose X or Y to see them.'},keys:[['x y','Judge'],['=','Lay one over the other'],['b','Take parts of both']]});
+add('30','A narrow window','Original',{narrow:true,form:'open',rows:P,sel:2,L:CL(a3,{foc:true}),Rt:CX(b3),status:'Council: What is sent',
+ body:`${bound('Open','4 points to settle')}${openPlan(P,2)}<div class="topic" data-topic="2" data-n="1"></div>`,
+ notes:['With less than 60 columns for each, the surface lies over the pane that does not have the keys. The other keeps its size and nothing is drawn again.'],keys:[['⇥ in the head','The other side']]});
+const $=(s,e=document)=>e.querySelector(s),$$=(s,e=document)=>[...e.querySelectorAll(s)];
+let at=0,sel=-1,pins=true;const calm=()=>document.body.classList.contains('calm');
+const logo=`<svg width="14" height="16" viewBox="0 0 14 16" fill="none" stroke-width="1.7" aria-hidden="true"><path d="M7 0V3C7 5 2 5 2 8S7 11 7 13V16" stroke="var(--a)"/><path d="M7 0V3C7 5 12 5 12 8S7 11 7 13V16" stroke="var(--b)"/></svg>`;
+function draw(){
+  const s=S[at],blind=!!s.blind,needs=/asks you|for you|shaken|interrupt/.test(s.status||'');
+  sel=s.sel??-1;let html;
+  if(s.phones)html=`<div class="phones">${s.phones.join('')}</div>`;
+  else{
+    const seam=s.raw?'':`<div class="seam ${s.form} ${s.seal||blind?'sealed':''}" ${s.narrow?'style="position:absolute;right:0;top:0;bottom:0;width:470px;z-index:5"':''} role="region" aria-label="Council">${s.form=='rest'?`<div class="rows" data-thr="rest">${s.rows.map((r,i)=>`<div data-k="${r[0]}" data-i="${i}"></div>`).join('')}</div>`:s.body}</div>`;
+    const inner=s.raw||(s.form=='focus'?seam:`${s.L}${seam}${s.Rt}`);
+    html=`<div class="win" ${s.narrow?'style="left:250px;right:250px"':''}><header class="title"><span class="dots"><i></i><i></i><i></i></span><div class="tray"><div class="tab on">nyx</div><div class="tab">docs</div></div><span class="grow"></span>${s.raw?'':`<button class="chip ${needs?'need':'on'}" data-chip>${blind?'Council':logo+' Council'} <kbd>⇧⌘U</kbd></button>`}${s.narrow?'':`<span class="chip">Pilot <kbd>⇧⌘P</kbd></span><span class="chip">Git <kbd>⇧⌘G</kbd></span><span class="chip">Files <kbd>⌘P</kbd></span>`}</header>
+    <div class="area" style="flex-direction:column"><div class="area" style="flex:1">${inner}</div>${s.foot||''}</div><footer class="status"><b>main</b><span>2 panes</span><span class="${needs?'N':''}" data-status>${s.status||'No Council'}</span><span class="grow"></span>${s.narrow?'':'<span>87×38</span><span class="M">0.84 ms</span>'}</footer></div>`;
+  }
+  $('#stage').innerHTML=html;
+  if(s.seal&&s.form=='compact'){const r=$('.seam');const w=document.createElement('div');w.className='rows';w.dataset.thr='wall';w.style.cssText='position:absolute;left:0;top:66px;bottom:118px;width:44px';w.innerHTML='<div data-k="sealed" style="height:100%"></div>';r.append(w)}
+  $$('[data-topic]').forEach(e=>topic(e,+e.dataset.topic));
+  if(blind)web();
+  if(sel>=0)$$('.pr').forEach(e=>e.style.background=+e.dataset.i==sel?'var(--lift)':'');
+  figures();
+  if(s.reveal&&!calm()){$$('.from-l,.from-r').forEach((e,i)=>e.animate([{transform:`translateX(${i?60:-60}%)`,opacity:0},{transform:'none',opacity:1}],{duration:320,easing:'ease-out'}))}
+  notes(s);rail();fit();
+}
+function figures(){const blind=!!S[at].blind;$$('[data-thr]').forEach(b=>{const m=b.dataset.thr;
+  const w={rest:{cx:6,d:4.4,tight:true},compact:{cx:22,d:11},wall:{cx:22,d:11},open:{cx:28,d:13},plan:{cx:0,d:34},phone:{cx:17,d:9,lanes:['pa','pb'],ink:'ink2',ground:'card',need:'ac',mint:'ac'}}[m];
+  if(m=='plan'){const r=b.querySelector('.pr'),cs=getComputedStyle(r).gridTemplateColumns.split(' ').map(parseFloat);w.cx=20+cs[0]+cs[1]+cs[2]/2}
+  threads(b,{...w,blind})})}
+function topic(e,i){const [h,st,x]=TOPIC[i];e.innerHTML=`<h3>${h} <small>${st}</small></h3><div class="scroll">${x}</div>${field('to both ▾','Join in<span class="caret" style="opacity:0"></span>')}`}
+function pick(i){const rows=$$('.r[data-i],.pr[data-i]');if(!rows.length)return;sel=(i+rows.length)%rows.length;rows.forEach(r=>{const on=+r.dataset.i==sel;r.classList.toggle('sel',on);if(r.matches('.pr'))r.style.background=on?'var(--lift)':''});rows[sel].focus({preventScroll:true});const t=$('[data-topic]');if(t&&TOPIC[sel]){topic(t,sel);place()}}
+function next(step){const rows=$$('.r[data-i],.pr[data-i]');let i=sel;for(let n=0;n<rows.length;n++){i=(i+step+rows.length)%rows.length;if(['dispute','open','part','shaken'].includes(rows[i].dataset.k))return pick(i)}}
+function notes(s){const n=Array.isArray(s.notes)?s.notes:Object.values(s.notes);
+  $('#notes').innerHTML=`<div><h2>${s.id.replace(/^0/,'')}. ${s.name}</h2><ol>${n.map((x,i)=>`<li><b>${i+1}</b><span>${x}</span></li>`).join('')}</ol></div><div><table>${s.keys.map(r=>`<tr><td>${r[0].split(' ').map(k).join(' ')}</td><td>${r[1]}</td></tr>`).join('')}</table></div>`;place()}
+function place(){$$('.pin').forEach(e=>e.remove());const s=S[at],st=$('#stage'),z=st.getBoundingClientRect(),q=z.width/1440;const put=(e,n)=>{if(!e)return;const r=e.getBoundingClientRect(),p=document.createElement('span');p.className='pin';p.textContent=n;p.style.left=Math.min(1418,Math.max(4,(r.right-z.left)/q-11))+'px';p.style.top=Math.max(4,(r.top-z.top)/q-8)+'px';st.append(p)};
+  $$('[data-n]',st).forEach(e=>put(e,e.dataset.n));
+  (s.pin||[]).forEach(([c,n])=>put($(c,st),n));
+  if(!Array.isArray(s.notes))Object.keys(s.notes).forEach((w,i)=>{const e={seam:'.seam .rows',chip:'[data-chip]',status:'[data-status]',web:'.web .f'}[w];put($(e,st),i+1)})}
+function rail(){const gs=[...new Set(S.map(s=>s.group))];$('#list').innerHTML=gs.map(g=>`<h2>${g}</h2>`+S.map((s,i)=>s.group==g?`<button class="s" data-go="${i}" aria-current="${i==at}"><i>${s.id.replace(/^0/,'')}</i><span>${s.name}</span></button>`:'').join('')).join('');$('#list [aria-current=true]')?.scrollIntoView({block:'nearest'})}
+function fit(){const w=$('#main').clientWidth-40,h=innerHeight-210,q=Math.max(.5,Math.min(1,w/1440,Math.max(h/860,.72)));$('#stage').style.transform=`scale(${q})`;$('#fit').style.cssText=`width:${1440*q}px;height:${860*q}px`;place()}
+function go(i,hash=true){at=(i+S.length)%S.length;if(hash)history.replaceState(null,'','#'+S[at].id);draw()}
+const to=id=>go(S.findIndex(s=>s.id==id));
+// two pages in step
+const ITEMS=[['High','A second click submits twice'],['High','An edit is lost when two phones return'],['Medium','The header covers the first row'],['Low','A label has no colour in Foil'],['Medium','The queue is read twice']];let flt='All';
+function web(){for(const s of ['x','y']){const b=$(`.web.${s}`);$('.f',b).innerHTML=['All','High','Medium','Low'].map(f=>`<button class="${f==flt?'on':''}" data-w="${f}">${f}${s=='x'?'':' '+(f=='All'?5:ITEMS.filter(i=>i[0]==f).length)}</button>`).join('');$('ul',b).innerHTML=ITEMS.filter(i=>flt=='All'||i[0]==flt).map(i=>s=='x'?`<li><i>${i[0]}</i>${i[1]}</li>`:`<li>${i[1]}<i style="margin-left:auto">${i[0]}</i></li>`).join('')}}
+let hold=0;
+document.addEventListener('click',e=>{const q=c=>e.target.closest(c);let x;
+  if(x=q('[data-go]'))return go(+x.dataset.go);
+  if(x=q('[data-w]')){flt=x.dataset.w;web();return}
+  if(x=q('#judge .btn')){$('#judge').innerHTML='<span>Stored. <b>X is Codex</b>, 18 min, cost not told. <b>Y is Claude Code</b>, 24 min, $2.10.</span>';return}
+  if(x=q('[data-act=approve]')){$('#stage .title [data-chip]').className='chip on';$$('.pr small').forEach(r=>{r.insertAdjacentHTML('beforeend',' <span class="M">✓</span>')});x.parentNode.innerHTML='<span class="M">Approved by you. They begin to build.</span>';return}
+  if(q('[data-chip]'))return cycle();
+  if(q('.seam.rest')&&!S[at].blind)return S[at].seal?to('05'):to('08b');
+  if(x=q('.r[data-i],.pr[data-i]')){if(S[at].id=='08b'){to('09')}pick(+x.dataset.i);return}
+  if(x=q('[data-set]')){const c=x.dataset.set,on=document.body.classList.toggle(c);x.setAttribute('aria-pressed',c=='nopins'?!on:on);if(c=='light')figures()}});
+document.addEventListener('pointerdown',e=>{const b=e.target.closest('[data-hold]');if(!b)return;const i=$('i',b),t0=performance.now();hold=1;(function f(t){if(!hold){i.style.width=0;return}const p=Math.min(1,(t-t0)/600);i.style.width=Math.max(0,p*100)+'%';if(p<1)requestAnimationFrame(f);else{$('span',b).textContent='Approved';hold=0;i.style.width=0}})(t0)});
+addEventListener('pointerup',()=>hold=0);
+function cycle(){const id=S[at].id;to({ '04':'05','05':'04','08':'08b','08b':'09','09':'08','10':'09'}[id]||'08')}
+document.addEventListener('keydown',e=>{if(e.target.matches('input,textarea'))return;const c=e.key,cmd=e.metaKey||e.ctrlKey;
+  if(cmd&&e.shiftKey&&c.toLowerCase()=='u'){e.preventDefault();return cycle()}
+  if(cmd&&e.shiftKey&&c=='Enter'){e.preventDefault();return to(S[at].id=='10'?'09':'10')}
+  if(cmd&&c=='Enter'){$('#stage .btn.go')?.click();return}
+  if(cmd||e.altKey)return;
+  const m={ArrowRight:()=>go(at+1),ArrowLeft:()=>go(at-1),j:()=>pick(sel+1),k:()=>pick(sel-1),ArrowDown:()=>pick(sel+1),ArrowUp:()=>pick(sel-1),n:()=>next(1),p:()=>next(-1),v:()=>S[at].seal&&to('06'),t:()=>to(S[at].id=='27'?'09':'27'),s:()=>to('12'),x:()=>to('13'),i:()=>to('14'),e:()=>to('15'),E:()=>to('16'),Escape:()=>({'10':'09','09':'08b','08b':'08','05':'04'})[S[at].id]&&to({'10':'09','09':'08b','08b':'08','05':'04'}[S[at].id])}[c];
+  if(m){e.preventDefault();m()}});
+addEventListener('resize',fit);addEventListener('hashchange',()=>{const i=S.findIndex(s=>s.id==location.hash.slice(1));if(i>=0)go(i,false)});
+if(matchMedia('(prefers-reduced-motion:reduce)').matches)document.body.classList.add('calm');
+go(Math.max(0,S.findIndex(s=>s.id==(location.hash.slice(1)||'08'))),false);
+</script></body></html>
