@@ -6,11 +6,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -22,9 +24,13 @@ import kotlinx.coroutines.delay
 
 /** What the field for a reply offers while a "/" is typed, or a "$" to Codex. Without a [book] it offers nothing. */
 @Stable
-class CommandOffer(private val book: CommandBook?, private val draft: Draft) {
+class CommandOffer(
+    private val book: CommandBook?,
+    private val draft: Draft,
     /** The text for which the list went away: one was taken, or it was put away. */
-    private var settled by mutableStateOf("")
+    kept: MutableState<String>,
+) {
+    private var settled by kept
 
     /** One was just taken. A second tap on the same button must not send it. */
     var isFresh by mutableStateOf(false)
@@ -73,7 +79,9 @@ class CommandOffer(private val book: CommandBook?, private val draft: Draft) {
 
 @Composable
 internal fun rememberCommandOffer(book: CommandBook?, draft: Draft): CommandOffer {
-    val offer = remember(book, draft) { CommandOffer(book, draft) }
+    // It is kept like the text it belongs to, also while the phone is turned.
+    val kept = rememberSaveable { mutableStateOf("") }
+    val offer = remember(book, draft) { CommandOffer(book, draft, kept) }
     LaunchedEffect(offer, offer.asks) { if (offer.asks) offer.look() }
     LaunchedEffect(offer.isFresh) {
         if (offer.isFresh) {

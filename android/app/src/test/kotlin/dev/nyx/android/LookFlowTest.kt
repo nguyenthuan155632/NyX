@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -66,6 +67,15 @@ class LookFlowTest {
 
     private fun sees(text: String) = compose.onNodeWithText(text).assertExists()
 
+    /** A picture is decoded beside the main thread, which takes longer on a computer that is busy. */
+    private fun seesPicture(described: String) {
+        repeat(20) {
+            if (compose.onAllNodesWithContentDescription(described).fetchSemanticsNodes().isNotEmpty()) return
+            settle(200)
+        }
+        compose.onNodeWithContentDescription(described).assertExists()
+    }
+
     private fun back() {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         settle()
@@ -81,7 +91,7 @@ class LookFlowTest {
     @Test
     fun `a web page opens as its picture, and can be tapped and typed into`() {
         toPage()
-        compose.onNodeWithContentDescription("Picture of Checkout").assertExists()
+        seesPicture("Picture of Checkout")
         compose.onNodeWithContentDescription("Picture of Checkout").performTouchInput { click() }
         settle()
         compose.onNodeWithContentDescription("Type it").assertIsNotEnabled()
@@ -120,7 +130,7 @@ class LookFlowTest {
         tap("Look at the Mac")
         listOf("Pages", "Windows", "Screens").forEach(::sees)
         tap("Built-in display")
-        compose.onNodeWithContentDescription("Picture of Built-in display").assertExists()
+        seesPicture("Picture of Built-in display")
         sees("View only")
         tap("Built-in display")
         tap("Studio Display")
@@ -136,7 +146,7 @@ class LookFlowTest {
         settle()
         compose.onNodeWithContentDescription("Look at what it works on").performClick()
         settle()
-        compose.onNodeWithContentDescription("Picture of Checkout").assertExists()
+        seesPicture("Picture of Checkout")
         back()
         compose.onNodeWithContentDescription("Look at what it works on").assertExists()
     }
@@ -149,7 +159,7 @@ class LookFlowTest {
         compose.onNodeWithContentDescription("Picture of Checkout").assertDoesNotExist()
         compose.onNodeWithContentDescription("Look at what it works on").performClick()
         settle()
-        compose.onNodeWithContentDescription("Picture of Checkout").assertExists()
+        seesPicture("Picture of Checkout")
         compose.onNodeWithText("Terminal").assertDoesNotExist()
         compose.onRoot().captureRoboImage("build/outputs/roborazzi/look-beside-agent.png")
         compose.onNodeWithContentDescription("Look at what it works on").performClick()

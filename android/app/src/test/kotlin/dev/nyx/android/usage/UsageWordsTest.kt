@@ -5,7 +5,9 @@ import dev.nyx.android.link.Usage
 import dev.nyx.android.link.UsageWindow
 import dev.nyx.android.words.phoneWords
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,10 +30,10 @@ class UsageWordsTest {
     private fun resets(left: Long?) = window(left = left).resets(NOW, words)
 
     @Test
-    fun `a window is called by its length or by its model`() {
-        val names = listOf(300 to null, 10_080 to null, 45 to null, 90 to null, 1_500 to null, 43_200 to null, 10_080 to "Opus", 300 to " ")
+    fun `a window is called by its length, and after its model`() {
+        val names = listOf(300 to null, 10_080 to null, 45 to null, 90 to null, 1_500 to null, 43_200 to null, 10_080 to "Opus", 300 to "Opus", 300 to " ")
             .map { (minutes, label) -> window(minutes, label = label).name(words) }
-        assertEquals(listOf("5h", "7d", "45m", "1h 30m", "1d 1h", "30d", "Opus", "5h"), names)
+        assertEquals(listOf("5h", "7d", "45m", "1h 30m", "1d 1h", "30d", "Opus · 7d", "Opus · 5h", "5h"), names)
     }
 
     @Test
@@ -59,10 +61,11 @@ class UsageWordsTest {
     }
 
     @Test
-    fun `the last one that is over is told, and none while all count`() {
-        fun last(vararg left: Long?) = Usage(listOf(ProgramUsage("claude", left.map { window(left = it) }))).lastOver(NOW)
-        assertNull(last(5, null, HOUR))
-        assertEquals(NOW - 3, last(-3, -90, null, 5))
+    fun `one that is over is found, and its time can be left out`() {
+        fun usage(vararg left: Long?) = Usage(listOf(ProgramUsage("codex"), ProgramUsage("claude", left.map { window(left = it) })))
+        assertFalse(usage(5, null, HOUR).hasOver(NOW))
+        assertTrue(usage(null, 5, 0).hasOver(NOW))
+        assertEquals(usage(null, null, 5), usage(-3, null, 5).withoutPast(NOW))
     }
 
     @Test

@@ -6,12 +6,20 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -31,17 +39,31 @@ import dev.nyx.android.design.TagShape
 fun ThemeSheet(theme: ThemeChoice, onChoose: (ThemeChoice) -> Unit, onDismiss: () -> Unit) = NyxSheet(onDismiss) {
     BarsFollowTheme()
     val phoneIsDark = isSystemInDarkTheme()
+    // Not the one that is chosen here: that is in view, and the list stays where it is.
+    val before = remember { theme }
     Text(stringResource(R.string.settings_theme), Modifier.semantics { heading() }, style = NyxType.question)
     SettingsGroup(null, Modifier.selectableGroup()) {
         for (choice in ThemeChoice.entries) {
             if (choice.ordinal > 0) RowDivider()
-            ChoiceRow(
-                stringResource(choice.label),
-                chosen = choice == theme,
-                sample = { Swatches(choice.palette(phoneIsDark).colors) },
-            ) { onChoose(choice) }
+            Box(if (choice == before) Modifier.broughtIntoView() else Modifier) {
+                ChoiceRow(
+                    stringResource(choice.label),
+                    chosen = choice == theme,
+                    sample = { Swatches(choice.palette(phoneIsDark).colors) },
+                ) { onChoose(choice) }
+            }
         }
     }
+}
+
+/** Once, with the rows above and below it, which say that there is more. */
+@Composable
+private fun Modifier.broughtIntoView(): Modifier {
+    val row = remember { BringIntoViewRequester() }
+    var height by remember { mutableIntStateOf(0) }
+    val isLaidOut = height > 0
+    LaunchedEffect(row, isLaidOut) { if (isLaidOut) row.bringIntoView(Rect(0f, -height.toFloat(), 1f, 2f * height)) }
+    return bringIntoViewRequester(row).onSizeChanged { height = it.height }
 }
 
 /** The main colours of a theme, side by side. Its name stands beside them, so they are decoration. */

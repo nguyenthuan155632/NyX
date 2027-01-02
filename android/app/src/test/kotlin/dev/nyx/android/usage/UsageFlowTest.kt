@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import dev.nyx.android.MainActivity
 import dev.nyx.android.NyxApplication
 import dev.nyx.android.link.Feature
@@ -72,7 +73,7 @@ class UsageFlowTest {
         sees("Updated 3 min ago")
         sees("Max plan")
         sees("12%")
-        sees("Opus")
+        sees("Opus · 7d")
         sees("As it was 2 h ago")
         sees("From the status line on your Mac: as new as the agent’s last turn.")
         sees("Codex is not signed in on the Mac with a ChatGPT account: run codex login there.")
@@ -139,16 +140,59 @@ class UsageFlowTest {
         assertEquals(emptyList<Boolean>(), mac.asked)
     }
 
-    /** The Mac leaves it out the next time. This one says it again, which must not be asked for without end. */
-    @Test
-    fun `a window that is over is unknown, and is asked for again once`() {
-        mac.told = Usage(listOf(ProgramUsage("claude", listOf(UsageWindow(300, 88, 1_000)), ProgramUsage.ACCOUNT, 900)))
-        open()
+    /** What waits on the page goes by the clock of the composition. */
+    private fun later(millis: Long) {
+        compose.mainClock.advanceTimeBy(millis)
         pause()
+    }
+
+    private fun used(percent: Int, resetsAt: Long, now: Long?) =
+        Usage(listOf(ProgramUsage("claude", listOf(UsageWindow(300, percent, resetsAt)), ProgramUsage.ACCOUNT, 900)), now)
+
+    /** The Mac leaves it out as soon as it is over there. */
+    @Test
+    fun `a window that is over is unknown, and is asked for again each minute until the Mac has the next one`() {
+        mac.told = used(88, 1_000, now = 1_000)
+        open()
         pause()
         sees("?")
         gone("88%")
+        assertEquals("not at once", listOf(false), mac.asked)
+        later(60_000)
         assertEquals(listOf(false, false), mac.asked)
+        mac.told = used(2, 90_000, now = 1_060)
+        later(60_000)
+        sees("2%")
+        assertEquals(listOf(false, false, false), mac.asked)
+        later(120_000)
+        assertEquals("nothing is over any more", 3, mac.asked.size)
+    }
+
+    @Test
+    fun `it is not asked for again while the page is out of view`() {
+        mac.told = used(88, 1_000, now = 1_000)
+        open()
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        later(180_000)
+        assertEquals(listOf(false), mac.asked)
+    }
+
+    @Test
+    fun `a clock that is wrong hides nothing`() {
+        mac.told = used(88, 1_000 + 2 * 3_600 + 30, now = 1_000)
+        open()
+        sees("88%")
+        sees("Resets in 2h")
+        sees("Updated 1 min ago")
+    }
+
+    @Test
+    fun `from an older Mac a window that seems to be over keeps its percentage`() {
+        mac.told = used(88, 1_000, now = null)
+        open()
+        sees("88%")
+        gone("?")
+        gone("Begun anew, not known yet")
     }
 
     @Test

@@ -117,7 +117,7 @@ private val WITH_ERRORS = Usage(
     listOf(
         ProgramUsage(
             "claude",
-            listOf(UsageWindow(300, 88, NOW - 60), UsageWindow(10_080, 41, NOW + 96 * HOUR), UsageWindow(10_080, 3, NOW + 96 * HOUR, "A-Model-With-A-Long-Name")),
+            listOf(UsageWindow(300, 88, NOW - 60), UsageWindow(300, 20, NOW + HOUR, "Opus"), UsageWindow(10_080, 55, NOW + 96 * HOUR, "Opus"), UsageWindow(10_080, 41, NOW + 96 * HOUR), UsageWindow(10_080, 3, NOW + 96 * HOUR, "A-Model-With-A-Long-Name")),
             ProgramUsage.ACCOUNT,
             NOW - 3 * HOUR - 300,
             "max",

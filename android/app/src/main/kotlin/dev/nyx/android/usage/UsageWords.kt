@@ -6,10 +6,13 @@ import dev.nyx.android.link.UsageWindow
 import dev.nyx.android.words.Words
 import dev.nyx.android.words.elapsed
 
-// The words of the page. Times are in Unix seconds.
+// The words of the page. Times are in Unix seconds, by the clock of the Mac.
 
-/** "5h" and "7d", or the model that the limit is for. */
-fun UsageWindow.name(words: Words): String = label?.takeIf { it.isNotBlank() } ?: span(minutes, words)
+/** "5h" and "7d", and "Opus · 7d" of a limit for one model, which can have several. */
+fun UsageWindow.name(words: Words): String {
+    val span = span(minutes, words)
+    return if (label.isNullOrBlank()) span else words.text(R.string.usage_of_model, label, span)
+}
 
 /** "Resets in 1d 11h". Null when nobody said when. */
 fun UsageWindow.resets(now: Long, words: Words): String? {

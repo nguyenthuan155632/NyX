@@ -42,7 +42,19 @@ private fun onMain(what: () -> Unit) {
 /** Keeps the conversation open while the phone is turned, and closes it with the screen. */
 private class OpenConversation(agents: AgentLink, pane: Long) : ViewModel() {
     val session: AgentSession = agents.open(pane)
-    val commands = CommandBook { session.commands() }
+    private var program: String? = null
+    private var commands = newBook()
+
+    private fun newBook() = CommandBook { session.commands() }
+
+    /** Another [program] in the pane has other commands. Null while no agent is known to be there: the last one may go on. */
+    fun commandsOf(program: String?): CommandBook {
+        if (program != null && program != this.program) {
+            if (this.program != null) commands = newBook()
+            this.program = program
+        }
+        return commands
+    }
 
     /** For each menu that the agent has opened: whether the page leaves for it. */
     private val _menus = Channel<Boolean>(Channel.CONFLATED)
@@ -94,6 +106,8 @@ fun AgentScreen(
     val now = currentTime(workspace)
     val tab = workspace?.windows.orEmpty().flatMap { it.tabs }.find { tab -> tab.panes.any { it.id == pane } }
     val shown = tab?.panes?.find { it.id == pane }
+    val program = shown?.takeIf { it.kind == Pane.Kind.Agent }?.name
+    val commands = remember(open, program) { open.commandsOf(program) }
     val unnamed = stringResource(R.string.agent_unnamed)
     // Its name stays when the pane is closed while the conversation is open.
     var name by rememberSaveable(pane) { mutableStateOf<String?>(null) }
@@ -150,7 +164,7 @@ fun AgentScreen(
             pictures = open.pictures,
             attaching = attaching,
             newSession = newSession,
-            commands = open.commands,
+            commands = commands,
         )
     }
 }

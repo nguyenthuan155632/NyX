@@ -114,9 +114,10 @@ class AgentScreenshots(private val theme: String) {
     @Test
     fun replyInWords() = picture("agent-reply-in-words", taps = listOf("Reply with something else")) { Page(permission) }
 
-    private fun typed(name: String, text: String, fontScale: Float = 1f, take: String? = null) {
+    private fun typed(name: String, text: String, fontScale: Float = 1f, take: String? = null, toCodex: Boolean = false) {
         compose.show(dark = theme == "dark", fontScale, keyboard = 300) {
-            Page(view(AgentStatus.Finished, sample.finished), commands = CommandBook { SampleCommands.all })
+            val agent = if (toCodex) "codex" else "claude"
+            Page(view(AgentStatus.Finished, sample.finished, name = agent), commands = CommandBook { if (toCodex) SampleCommands.codex else SampleCommands.all })
         }
         pause(TapGate.RISE_MS + 100)
         compose.onNodeWithContentDescription("Reply").performTextReplacement(text)
@@ -130,6 +131,12 @@ class AgentScreenshots(private val theme: String) {
 
     @Test
     fun commandsLike() = typed("agent-commands-like", "/co")
+
+    @Test
+    fun skills() = typed("agent-skills", "$", toCodex = true)
+
+    @Test
+    fun skillsLike() = typed("agent-skills-like", "\$ti", toCodex = true)
 
     @Test
     fun commandsLargeFont() = typed("agent-commands-large-font", "/", fontScale = 2f)

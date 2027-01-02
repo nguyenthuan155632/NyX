@@ -46,7 +46,7 @@ class FakeUsageLink(private val link: NyxLink, private val now: () -> Long = { S
             plan = "max",
         )
         val codex = ProgramUsage(SessionProgram.CODEX, error = "Codex is not signed in on the Mac with a ChatGPT account: run codex login there.")
-        return Usage(listOf(claude, codex))
+        return Usage(listOf(claude, codex), now)
     }
 
     private companion object {

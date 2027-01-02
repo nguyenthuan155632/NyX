@@ -25,6 +25,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasStateDescription
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -49,6 +50,8 @@ import dev.nyx.android.agent.commands.CommandBook
 import dev.nyx.android.attach.Attaching
 import dev.nyx.android.attach.Source
 import dev.nyx.android.attach.Unfit
+import dev.nyx.android.design.NyxPalette
+import dev.nyx.android.design.NyxTheme
 import dev.nyx.android.link.AgentCommand
 import dev.nyx.android.link.AgentInfo
 import dev.nyx.android.link.AgentItem.Message
@@ -283,6 +286,35 @@ class AgentPageTest {
         tapOn("Send")
         assertEquals(listOf("reply \$tidy-up", "reply $5 is the price"), calls.made)
         assertEquals("asked once", 1, asked)
+    }
+
+    @Test
+    fun `what was taken or put away is not offered again after the phone is turned`() {
+        offered = SampleCommands.codex
+        val turning = StateRestorationTester(compose)
+        shown = view(AgentStatus.Finished)
+        compose.mainClock.autoAdvance = false
+        turning.setContent { NyxTheme(NyxPalette.of(false)) { Page(shown, speech, calls, commands = commands) } }
+        pause(1_000)
+        fun staysAway(text: String) {
+            compose.onNodeWithTag("commands").assertDoesNotExist()
+            // The page has to go before it comes back, which takes a frame.
+            compose.mainClock.autoAdvance = true
+            turning.emulateSavedInstanceStateRestore()
+            compose.mainClock.autoAdvance = false
+            pause(1_000)
+            holds(text)
+            compose.onNodeWithTag("commands").assertDoesNotExist()
+        }
+        type("\$ti")
+        tap("\$tidy-up")
+        staysAway("\$tidy-up")
+        type("/")
+        Espresso.pressBack()
+        pause()
+        staysAway("/")
+        type("/m")
+        sees("/model")
     }
 
     @Test

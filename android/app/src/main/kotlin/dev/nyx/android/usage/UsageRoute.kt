@@ -12,7 +12,6 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import dev.nyx.android.AppContainer
 import dev.nyx.android.link.LinkState
-import dev.nyx.android.link.valueOrNull
 import dev.nyx.android.main.backFrom
 import dev.nyx.android.main.currentTime
 import dev.nyx.android.main.from
@@ -33,11 +32,13 @@ fun NavGraphBuilder.usagePage(nav: NavHostController, container: AppContainer, m
         LaunchedEffect(model, online) {
             if (online) owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.read() } else model.lost()
         }
-        // A window that is over while it is shown is asked for again, once.
-        val over = model.usage.valueOrNull()?.lastOver(now)
-        LaunchedEffect(model, over) { if (over != null && online) model.read() }
+        // A window that is over while it is shown is asked for again, until the Mac knows the next one.
+        val outdated = online && model.isOutdated(now)
+        LaunchedEffect(model, outdated) {
+            if (outdated) owner.repeatOnLifecycle(Lifecycle.State.STARTED) { model.keepReading() }
+        }
         UsageScreen(
-            UsageView(macName, online, (link as? LinkState.Reconnecting)?.lastSeen, model.usage, model.busy, model.refused, now),
+            UsageView(macName, online, (link as? LinkState.Reconnecting)?.lastSeen, model.usage, model.busy, model.refused, now, model.ahead),
             bottom,
             UsageActions(nav.backFrom(entry), model::refresh, model::readAgain, container.link::retry) { nav.from(entry, openSettings) },
         )

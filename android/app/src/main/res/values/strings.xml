@@ -1106,6 +1106,8 @@
     <string name="usage_minutes">%1$dm</string>
     <!-- "1d 11h" -->
     <string name="usage_two_parts">%1$s %2$s</string>
+    <!-- "Opus · 7d" -->
+    <string name="usage_of_model">%1$s · %2$s</string>
     <string name="usage_percent">%1$d%%</string>
     <!-- In the place of the percentage -->
     <string name="usage_unknown">?</string>

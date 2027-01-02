@@ -26,4 +26,5 @@ fun currentTime(data: Any?): Long {
     return now
 }
 
-private fun clock(): Long = System.currentTimeMillis() / 1000
+/** The Unix time in seconds, by the clock of the phone. */
+internal fun clock(): Long = System.currentTimeMillis() / 1000

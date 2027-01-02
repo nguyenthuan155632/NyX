@@ -43,6 +43,8 @@ class UsageView(
     /** Why there is nothing newer than [usage]. */
     val refused: String?,
     val now: Long,
+    /** By how many seconds the clock of the Mac is ahead of [now]. All times in [usage] are by that clock. */
+    val ahead: Long = 0,
 )
 
 class UsageActions(
@@ -78,7 +80,7 @@ fun UsageScreen(view: UsageView, bottom: Dp, actions: UsageActions) = Column(Mod
     when {
         usage is Loaded.Ready && usage.value.programs.isEmpty() ->
             EmptyState(Glyphs.Gauge, stringResource(R.string.usage_none), stringResource(R.string.usage_none_text), tone = Tone.Quiet, bottom = bottom)
-        usage is Loaded.Ready -> SettingsColumn(bottom, 18.dp) { usage.value.programs.forEach { ProgramSection(it, view.now) } }
+        usage is Loaded.Ready -> SettingsColumn(bottom, 18.dp) { usage.value.programs.forEach { ProgramSection(it, view.now + view.ahead) } }
         !view.online ->
             EmptyState(Glyphs.Gauge, stringResource(R.string.usage_unread), stringResource(R.string.usage_unread_text), tone = Tone.Quiet, bottom = bottom)
         usage is Loaded.Failed ->

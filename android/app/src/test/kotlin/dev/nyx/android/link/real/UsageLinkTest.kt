@@ -79,6 +79,16 @@ class UsageLinkTest {
     }
 
     @Test
+    fun `the clock of the Mac is read, and what is no time is passed over`() = with { link ->
+        suspend fun TestScope.now(json: String): Long? {
+            says("""{"programs":[{"program":"claude"}],"now":$json}""")
+            return ask(link).getOrThrow().also { assertEquals(1, it.programs.size) }.now
+        }
+        assertEquals(listOf(1_800_000_007L, 1_800_000_007L), listOf("1800000007", "1800000007.9").map { now(it) })
+        assertEquals(List(7) { null }, listOf("null", "\"soon\"", "{}", "[1]", "0", "-5", "1800000007000").map { now(it) })
+    }
+
+    @Test
     fun `it is asked anew only when the person wants that`() = with { link ->
         says("""{"programs":[]}""")
         ask(link)

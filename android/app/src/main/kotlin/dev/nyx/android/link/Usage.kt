@@ -15,9 +15,18 @@ interface UsageLink {
 }
 
 @Serializable
-data class Usage(val programs: List<ProgramUsage> = emptyList()) {
-    /** When the last of those windows was over that are so by [now]. Null while all of them count. */
-    fun lastOver(now: Long): Long? = programs.flatMap { it.windows }.filter { it.isOver(now) }.mapNotNull { it.resetsAt }.maxOrNull()
+data class Usage(
+    val programs: List<ProgramUsage> = emptyList(),
+    /** What the clock of the Mac said when it answered, in Unix seconds. Null from an older one. */
+    @Serializable(with = ClockTime::class) val now: Long? = null,
+) {
+    /** Whether one of the windows is over by [now]. */
+    fun hasOver(now: Long): Boolean = programs.any { program -> program.windows.any { it.isOver(now) } }
+
+    /** Without the times that are past by [now]. What is used stays. */
+    fun withoutPast(now: Long): Usage = copy(
+        programs = programs.map { program -> program.copy(windows = program.windows.map { if (it.isOver(now)) it.copy(resetsAt = null) else it }) },
+    )
 }
 
 /** That of one agent. There can be an [error] beside [windows]: then they are not the newest. Times are in Unix seconds. */
