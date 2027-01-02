@@ -53,8 +53,10 @@ import dev.nyx.android.words.rememberWords
 fun TerminalBar(place: TerminalPlace, status: TermStatus, actions: FrameActions) {
     val agent = place.current?.takeIf { it.kind == Pane.Kind.Agent }
     if (agent != null && actions.conversation != null) {
-        val line = statusLine(agent, place.tab?.title, online = status !is TermStatus.ReadOnly, rememberWords())
-        AgentTopBar(agent.name, line, AgentSide.Terminal, actions.back, { actions.conversation.invoke() }, onLook = actions.look)
+        // The tab says which session it is, so it is the name; the state then does not say it again.
+        val title = place.tab?.title?.takeIf { it.isNotBlank() }
+        val line = statusLine(agent, place.tab?.title.takeIf { title == null }, online = status !is TermStatus.ReadOnly, rememberWords())
+        AgentTopBar(title ?: agent.name, line, AgentSide.Terminal, actions.back, { actions.conversation.invoke() }, onLook = actions.look)
         return
     }
     Row(

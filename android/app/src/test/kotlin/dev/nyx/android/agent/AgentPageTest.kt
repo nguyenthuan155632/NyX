@@ -131,6 +131,16 @@ class AgentPageTest {
     private val long = (1..40).map { Message("$it", "Message number $it") }
 
     @Test
+    fun `the tab names the session over it, and the program where the tab has no name`() {
+        val resting = view(AgentStatus.Finished, sample.tested)
+        assertEquals("api-server", resting.title)
+        assertEquals("claude", resting.copy(place = " ").title)
+        assertEquals("claude", resting.copy(place = null).title)
+        open(resting)
+        sees("api-server")
+    }
+
+    @Test
     fun `an approval names its ask and is given once`() {
         open(permission)
         tap("Approve once")

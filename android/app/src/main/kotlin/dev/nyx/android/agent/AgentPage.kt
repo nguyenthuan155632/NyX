@@ -95,7 +95,13 @@ data class AgentView(
     val closed: Boolean = false,
     /** It waits for something that only its terminal shows. */
     val dialog: Boolean = false,
-)
+) {
+    /** The tab says which session this is, where it has a name. */
+    val titled: Boolean get() = !place.isNullOrBlank()
+
+    /** What stands over it: the name of its tab, else the program. */
+    val title: String get() = place?.takeIf { it.isNotBlank() } ?: name
+}
 
 class AgentActions(
     val back: () -> Unit,
@@ -269,13 +275,13 @@ private fun Chat(
     var showsInfo by rememberSaveable { mutableStateOf(false) }
     val top: @Composable () -> Unit = {
         AgentTopBar(
-            name = view.name,
+            name = view.title,
             status = if (view.closed) {
                 StatusLine(stringResource(R.string.agent_closed), StatusTone.Quiet)
             } else if (view.info?.shortLine(rememberWords()) != null) {
                 shortStatusLine(view.status, rememberWords())
             } else {
-                statusLine(view.status, view.place, rememberWords(), view.since, view.now)
+                statusLine(view.status, view.place.takeUnless { view.titled }, rememberWords(), view.since, view.now)
             },
             side = AgentSide.Chat,
             onBack = actions.back.takeIf { switch },
